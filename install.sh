@@ -137,7 +137,7 @@ REPO_DIR="${JABALI_REPO_DIR:-/opt/jabali-panel}"
 # owns /etc/resolv.conf and pdns-recursor recurses through 1.1.1.1 +
 # 9.9.9.9 via UDP.
 DNS_FORWARDER="${JABALI_DNS_FORWARDER:-}"
-GO_VERSION="${JABALI_GO_VERSION:-1.27.3}"
+GO_VERSION="${JABALI_GO_VERSION:-1.27.4}"
 # SHA-256 of the pinned Go tarballs, from https://go.dev/dl/?mode=json.
 # Pinned HERE rather than in install/ because install_go runs BEFORE
 # clone_or_update_repo — on a fresh install $REPO_DIR does not exist yet, so a
@@ -147,8 +147,8 @@ GO_VERSION="${JABALI_GO_VERSION:-1.27.3}"
 # Bump together with GO_VERSION. An unpinned version (JABALI_GO_VERSION
 # override, or the CDN-gap fallback) verifies against go.dev's published
 # checksum instead — see install_go.
-GO_SHA256_AMD64="${JABALI_GO_SHA256_AMD64:-65efbc80fdc1fa2cd2631cad5b481777a68e8725f34e89f50fc6ac714e379b40}"
-GO_SHA256_ARM64="${JABALI_GO_SHA256_ARM64:-a06e99309dbcbdca1a8ccd2282c3ee146e55930886e26b4f1193269587165f49}"
+GO_SHA256_AMD64="${JABALI_GO_SHA256_AMD64:-7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840}"
+GO_SHA256_ARM64="${JABALI_GO_SHA256_ARM64:-3392582988a273a87ab5043ee1b2c9c17a2c3c00580bf9326c47a2e0aaaeac92}"
 GO_ROOT="${JABALI_GO_ROOT:-/usr/local/go}"
 SERVICE_USER="${JABALI_SERVICE_USER:-jabali}"
 SERVICE_NAME="${JABALI_SERVICE_NAME:-jabali-panel}"
@@ -207,6 +207,9 @@ UNINSTALL FLAGS
   --dry-run            Print the module install plan (which optional modules
                        would install vs skip for JABALI_MODULES) and exit
                        without changing anything.
+  --preflight-only     Check the server meets the requirements (root, OS,
+                       CPU, systemd, RAM, free disk) and exit without
+                       changing anything.
   --uninstall          Remove Jabali (see above). Confirms unless --yes.
   --install-module KEY Install one optional module (quota|dns|mail|security|ftp)
                        onto an already-installed host, then exit.
@@ -233,6 +236,7 @@ _cli_token=""
 _cli_debug=""
 _cli_uninstall=""
 _cli_dry_run=""
+_cli_preflight_only=""
 _cli_yes=""
 _cli_purge_packages=""
 _cli_install_module=""
@@ -250,6 +254,7 @@ while [[ $# -gt 0 ]]; do
     --install-module)   _cli_install_module="${2:-}"; shift 2 ;;
     --yes|-y)     _cli_yes=1; shift ;;
     --dry-run)    _cli_dry_run=1; shift ;;
+    --preflight-only) _cli_preflight_only=1; shift ;;
     -h|--help)    usage; exit 0 ;;
     --)           shift; while [[ $# -gt 0 ]]; do _positional+=("$1"); shift; done ;;
     --*)          printf 'install.sh: unknown flag: %s\n' "$1" >&2; exit 64 ;;
@@ -276,34 +281,72 @@ REPO_TOKEN="${_cli_token:-${JABALI_GITHUB_TOKEN:-${JABALI_GITEA_TOKEN:-${_positi
 JABALI_DEBUG="${_cli_debug:-${JABALI_DEBUG:-}}"
 export JABALI_DEBUG
 
-# Per-run log file — always on, independent of --debug. Captures every
+# The install log — always on, independent of --debug. Captures every
 # _log/_ok/_warn/_err/_die line AND every _spin wrapped command's output,
 # so a post-mortem after install stalls or errors doesn't depend on
-# scrollback. Filename is timestamped so reruns don't clobber. Lives in
-# /root because install.sh already requires root (preflight() asserts
-# EUID==0); if touch fails (fallback for weird jails / testing) we try
-# /tmp and emit a warning later. Mode 0600 — the log may echo hostnames,
-# IPs, and package lists but never secrets (we redact/avoid passwords).
-# Canonical log dir for everything jabali writes locally. logrotate
-# drop-in (install/logrotate/jabali) rotates /var/log/jabali/*.log
-# weekly, keeps 8. Falls back to /tmp on a weird jail where /var/log
-# isn't writable so we still get a post-mortem trail.
+# scrollback. Mode 0600 — the log may echo hostnames, IPs, and package
+# lists but never secrets (we redact/avoid passwords).
+#
+# One file, like any other program's log: every install.sh run, and every
+# `source install.sh` step of `jabali update`, appends to
+# /var/log/jabali/install.log, and logrotate (install/logrotate/jabali)
+# rotates it. Each run opens with a header line, so runs stay apart.
+# Until 2026-11 every run wrote its own install-<ts>.log, about 26 a night
+# from the update steps alone, and logrotate never removed them;
+# fold_legacy_install_logs folds those into install.log.1.
+#
+# Falls back to a per-run file in /tmp on a weird jail where /var/log
+# isn't writable, so we still get a post-mortem trail. Per-run there
+# (mktemp), not one fixed name: a fixed name in a world-writable
+# directory is one another user can create first.
 LOG_DIR="/var/log/jabali"
-mkdir -p "$LOG_DIR" 2>/dev/null || true
-chmod 0750 "$LOG_DIR" 2>/dev/null || true
-LOG_FILE="$LOG_DIR/install-$(date +%Y-%m-%d_%H-%M-%S).log"
-if ! touch "$LOG_FILE" 2>/dev/null; then
-  LOG_FILE="/tmp/jabali_install-$(date +%Y-%m-%d_%H-%M-%S).log"
-  touch "$LOG_FILE" 2>/dev/null || LOG_FILE=""
-fi
-if [[ -n "$LOG_FILE" ]]; then
-  chmod 0600 "$LOG_FILE" 2>/dev/null || true
-  # Keep a stable "latest" symlink so docs/runbooks can reference
-  # /var/log/jabali/install.log without a timestamp.
-  if [[ "$LOG_FILE" == "$LOG_DIR/"* ]]; then
-    ln -sfn "$(basename "$LOG_FILE")" "$LOG_DIR/install.log" 2>/dev/null || true
+
+# _install_log_run_label says what this process is running, for the header:
+# the install mode for a run of install.sh, or the command that sourced it
+# (`jabali update` runs `bash -c "source install.sh && <function>"`). Never the
+# raw arguments: --token carries a secret.
+_install_log_run_label() {
+  if [[ -n "${BASH_SOURCE[0]:-}" && "${BASH_SOURCE[0]}" != "$0" ]]; then
+    local by="${BASH_EXECUTION_STRING:-}"
+    if [[ -n "$by" ]]; then
+      printf 'sourced: %s' "${by:0:200}"
+    else
+      printf 'sourced'
+    fi
+    return 0
   fi
-fi
+  local mode="install"
+  if [[ -n "${_cli_uninstall:-}" ]]; then
+    mode="--uninstall"
+    [[ -n "${_cli_purge_packages:-}" ]] && mode+=" --purge-packages"
+  elif [[ -n "${_cli_install_module:-}" ]]; then
+    mode="--install-module ${_cli_install_module:0:40}"
+  fi
+  [[ -n "${_cli_dry_run:-}" ]] && mode+=" --dry-run"
+  [[ -n "${JABALI_DEBUG:-}" ]] && mode+=" --debug"
+  printf 'run: %s' "$mode"
+}
+
+# _init_install_log sets LOG_FILE and writes this run's header line.
+_init_install_log() {
+  local dir="$1" tmpdir="${2:-/tmp}"
+  mkdir -p "$dir" 2>/dev/null || true
+  chmod 0750 "$dir" 2>/dev/null || true
+  LOG_FILE="$dir/install.log"
+  # install.log used to be a symlink to the newest install-<ts>.log;
+  # appending through it would write into that old file.
+  if [[ -L "$LOG_FILE" ]]; then
+    rm -f "$LOG_FILE" 2>/dev/null || true
+  fi
+  if ! touch "$LOG_FILE" 2>/dev/null; then
+    LOG_FILE="$(mktemp "$tmpdir/jabali_install-XXXXXXXX.log" 2>/dev/null)" || LOG_FILE=""
+  fi
+  [[ -n "$LOG_FILE" ]] || return 0
+  chmod 0600 "$LOG_FILE" 2>/dev/null || true
+  printf '\n===== %s install.sh[%s] %s =====\n' \
+    "$(date -Iseconds)" "$$" "$(_install_log_run_label)" >> "$LOG_FILE" 2>/dev/null || true
+}
+_init_install_log "$LOG_DIR"
 
 if [[ -n "$JABALI_DEBUG" ]]; then
   # Dim + line-tagged so xtrace output is visually distinct from the
@@ -563,8 +606,9 @@ run_if_mail() {
 # reconstruct_server_env_from_db below to repopulate the identity env from the
 # server_settings DB row (main() gets it from prompts). mail additionally
 # requires the dns module (pdns self-zone), asserted at the top of
-# install_module_mail. security needs no identity env (server-wide) and no
-# cross-module dependency.
+# install_module_mail. security needs no identity env (server-wide; its
+# CrowdSec self-whitelist reads server_settings itself) and no cross-module
+# dependency.
 install_module() {
   local key="${1:-}"
   # Refuse to run if the panel isn't installed — this mode adds a module to an
@@ -873,6 +917,10 @@ install_module_mail() {
 # the whole stack; a hard mid-sequence failure surfaces in the agent log + is
 # retryable from the operator toggle.
 install_module_security() {
+  # Turning the module off masked and disabled these (GH #2640); install_crowdsec
+  # starts them. A unit not installed yet fails here and its package enables it.
+  systemctl unmask crowdsec.service >/dev/null 2>&1 || true
+  systemctl enable crowdsec.service crowdsec-firewall-bouncer.service >/dev/null 2>&1 || true
   install_crowdsec
   configure_crowdsec_mariadb
   install_crowdsec_appsec
@@ -1612,13 +1660,13 @@ preflight() {
   if [[ -f /etc/os-release ]]; then
     # shellcheck disable=SC1091
     . /etc/os-release
-    case "${ID:-}" in
-      debian|ubuntu) _ok "OS: $PRETTY_NAME" ;;
-      *) _warn "untested OS: ${PRETTY_NAME:-unknown}. Continuing anyway." ;;
-    esac
+    _ok "OS: ${PRETTY_NAME:-unknown}"
   else
-    _warn "no /etc/os-release; continuing blind"
+    _warn "no /etc/os-release"
   fi
+  # Only a first install: a server already installed (an older Ubuntu 24.04
+  # install included) keeps re-running this script and updating.
+  [[ -d "$REPO_DIR" ]] || check_install_os "${ID:-}" "${VERSION_ID:-}" "${PRETTY_NAME:-unknown}"
 
   # Architecture gate. jabali-panel ships amd64 only — Kratos, Stalwart,
   # Stalwart-CLI, Bulwark webmail, and YARA-X are vendored as pinned
@@ -1651,6 +1699,36 @@ preflight() {
   if [[ ! -d /run/systemd/system ]]; then
     _die "this host is not systemd-managed (/run/systemd/system missing). jabali requires systemd as PID 1 — provision a systemd-based VPS image."
   fi
+
+  local mem_kb
+  mem_kb=$(awk '/^MemTotal:/ {print $2}' /proc/meminfo 2>/dev/null || echo 0)
+  if [[ "${mem_kb:-0}" -gt 0 && "${mem_kb:-0}" -lt 1572864 ]]; then
+    _warn "$((mem_kb / 1024)) MB RAM is below the 2 GB minimum — the build may run out of memory"
+  fi
+  # Only a first install: a re-run on an installed box needs far less room.
+  [[ -d "$REPO_DIR" ]] || check_install_disk
+}
+
+# check_install_os ID VERSION_ID PRETTY_NAME stops a fresh install on anything
+# but Debian 13. Ubuntu 24.04 and Debian 12 are not supported (owner,
+# 2026-12-05): their OpenSSL 3.0 is untested under the panel's defaults.
+check_install_os() {
+  [[ "$1" == debian && "$2" == 13 ]] && return 0
+  _die "unsupported OS: $3. jabali-panel installs on Debian 13 (Trixie) only."
+}
+
+# check_install_disk stops a fresh install before it changes anything when /
+# or /var has less than 10 GB free (GH #2612): packages, the build and its
+# caches take most of that, and the documented minimum is a 20 GB disk.
+check_install_disk() {
+  local mnt free_mb
+  for mnt in / /var; do
+    free_mb=$(df -Pm "$mnt" 2>/dev/null | awk 'NR==2 {print $4}' || true)
+    [[ "$free_mb" =~ ^[0-9]+$ ]] || continue
+    if [[ $free_mb -lt 10240 ]]; then
+      _die "only ${free_mb} MB free on $mnt — a fresh install needs at least 10 GB free (20 GB disk minimum). Free some space or grow the disk, then run install.sh again."
+    fi
+  done
 }
 
 # ---------- step 0.5: server identity prompts -------------------------------
@@ -2483,19 +2561,36 @@ EARLYDNS
     fi
   done
 
-  # Install Composer from getcomposer.org using the configured PHP binary.
-  # Do NOT use the Debian `composer` apt package — it depends on php-cli meta
-  # which re-installs php8.4-cli and fights our update-alternatives settings.
-  #
-  # GH #1332 item 13: provide TWO selectable versions. composer-latest and
-  # composer-lts (2.2 LTS, for legacy/older-PHP apps) are installed side by side,
-  # and /usr/local/bin/composer becomes a small dispatcher that reads the tenant's
-  # chosen channel (/etc/jabali-panel/user-composer/<user>, written by the agent)
-  # and execs the matching phar — defaulting to latest for anyone (incl. root)
-  # with no choice. Idempotent: only (re)download when a version binary is missing.
+  ensure_composer_versions "php${primary_version}"
+
+  _ok "base packages ready"
+}
+
+# ensure_composer_versions PHP [BIN_DIR] — install Composer from
+# getcomposer.org with the given PHP binary. Do NOT use the Debian `composer`
+# apt package — it depends on php-cli meta which re-installs php8.4-cli and
+# fights our update-alternatives settings.
+#
+# GH #1332 item 13: provide TWO selectable versions. composer-latest and
+# composer-lts (2.2 LTS, for legacy/older-PHP apps) are installed side by side,
+# and /usr/local/bin/composer becomes a small dispatcher that reads the tenant's
+# chosen channel (/etc/jabali-panel/user-composer/<user>, written by the agent)
+# and execs the matching phar — defaulting to latest for anyone (incl. root)
+# with no choice. Idempotent: only (re)download when a version binary is missing.
+#
+# Composer's installer refuses to run without HOME or COMPOSER_HOME ("The HOME
+# or COMPOSER_HOME environment variable must be set for composer to run
+# correctly"), and install.sh is not always started from a login shell:
+# systemd-run leaves HOME unset. Both versions failed there, the dispatcher
+# was never installed, and the box had no `composer` at all. HOME falls back
+# to /root (install.sh runs as root). provision_new_software calls this too,
+# so `jabali update` brings Composer back on a box installed that way.
+ensure_composer_versions() {
+  local _php="$1" _bin="${2:-/usr/local/bin}"
+  local _home="${HOME:-/root}"
   local _need_composer=0
-  [[ -x /usr/local/bin/composer-latest ]] || _need_composer=1
-  [[ -x /usr/local/bin/composer-lts ]] || _need_composer=1
+  [[ -x "$_bin/composer-latest" ]] || _need_composer=1
+  [[ -x "$_bin/composer-lts" ]] || _need_composer=1
   if [[ "$_need_composer" == 1 ]]; then
     _log "installing Composer versions (latest + LTS 2.2) from getcomposer.org"
     local _composer_tmp
@@ -2515,11 +2610,12 @@ EARLYDNS
         rm -f "$_composer_tmp"
         _err "composer installer checksum mismatch (expected $_composer_sig, got $_composer_sum) — NOT executing it"
       else
-        "php${primary_version}" "$_composer_tmp" \
-          --install-dir=/usr/local/bin --filename=composer-latest --quiet \
-          && _ok "composer-latest installed (installer signature verified)"
-        "php${primary_version}" "$_composer_tmp" \
-          --install-dir=/usr/local/bin --filename=composer-lts --2.2 --quiet \
+        HOME="$_home" "$_php" "$_composer_tmp" \
+          --install-dir="$_bin" --filename=composer-latest --quiet \
+          && _ok "composer-latest installed (installer signature verified)" \
+          || _warn "composer-latest install failed — no composer command until the next update retries it"
+        HOME="$_home" "$_php" "$_composer_tmp" \
+          --install-dir="$_bin" --filename=composer-lts --2.2 --quiet \
           && _ok "composer-lts (2.2) installed" \
           || _warn "composer-lts install failed — LTS channel will fall back to latest"
         rm -f "$_composer_tmp"
@@ -2533,7 +2629,7 @@ EARLYDNS
   fi
 
   # Install (or refresh) the dispatcher at /usr/local/bin/composer. Idempotent.
-  if [[ -x /usr/local/bin/composer-latest ]]; then
+  if [[ -x "$_bin/composer-latest" ]]; then
     install -d -m 0755 /etc/jabali-panel/user-composer
     local _disp
     _disp="$(mktemp)"
@@ -2549,12 +2645,10 @@ if [ -r "$_choice" ]; then
 fi
 exec /usr/local/bin/composer-latest "$@"
 COMPOSER_DISPATCH
-    install -m 0755 "$_disp" /usr/local/bin/composer
+    install -m 0755 "$_disp" "$_bin/composer"
     rm -f "$_disp"
     _ok "composer dispatcher installed (latest + LTS selectable per user)"
   fi
-
-  _ok "base packages ready"
 }
 
 # Note: systemd-resolved is installed, unmasked, enabled, started, and
@@ -3373,6 +3467,27 @@ d /run/jabali-webdav 0755 root root -'
   _ok "jabali slices installed"
 }
 
+# ensure_fpm_process_control_timeout — GH #2680: a php-fpm master lets running
+# requests finish for up to 10 s on a reload. At the default 0 a request in
+# flight during `systemctl reload jabali-fpm@<slug>` was left hanging. The agent
+# writes the line into every master it writes (writePerUserFPMConfig) and
+# install_phpmyadmin_fpm_pool into pma.conf; this adds it to masters written
+# before. No reload here: it takes effect once a master reloads or restarts.
+ensure_fpm_process_control_timeout() {
+  local f
+  for f in /etc/jabali-panel/fpm/*.conf; do
+    [[ -f "$f" ]] || continue
+    if grep -q '^process_control_timeout' "$f"; then
+      continue
+    fi
+    if sed -i '/^\[global\]$/a process_control_timeout = 10s' "$f"; then
+      _log "fpm: process_control_timeout = 10s added to $f"
+    else
+      _warn "fpm: could not add process_control_timeout to $f"
+    fi
+  done
+}
+
 # Install the FPM pool config template. Must run AFTER
 # clone_or_update_repo because the template file lives under $REPO_DIR.
 # The agent reads this path at runtime via php.pool.apply.
@@ -3400,7 +3515,7 @@ install_php_pool_template() {
   # skips already-active pools and only NEW pools would pick up the change.
   if [[ "$template_changed" == 1 ]] && command -v mariadb >/dev/null 2>&1; then
     if mariadb -N -e "SELECT 1 FROM information_schema.tables WHERE table_schema='jabali_panel' AND table_name='php_pools' LIMIT 1" 2>/dev/null | grep -q 1; then
-      mariadb jabali_panel -e "UPDATE php_pools SET status='pending' WHERE status='active';" 2>/dev/null \
+      mariadb jabali_panel -e "UPDATE php_pools SET status='pending' WHERE status IN ('active','ready');" 2>/dev/null \
         && _ok "pool template changed — flagged active pools for re-render" \
         || _warn "could not flag pools for re-render (non-fatal)"
     fi
@@ -3727,32 +3842,32 @@ mailrelay_account_ok() {
 # still absent, and mail() stays broken until some later release touches
 # panel-agent again. Seen live on the .165 stable box. This runs from the
 # NEW repo's install.sh self-heal block on every update, so the gap closes
-# in the same run. SHA-marker-gated: a no-op when the installed shim was
-# built from the current checkout.
+# in the same run. It builds only when the shim is missing: this runs before
+# the update's binary step, which installs the current shim itself. root
+# builds it from the root-owned checkout with the caches outside it, as
+# build_backend does. (Built as the service user, which cannot write the
+# checkout, it failed and warned on every update.)
 ensure_jabali_sendmail_binary() {
   local dst=/usr/local/libexec/jabali/jabali-sendmail
-  local marker=/usr/local/libexec/jabali/.jabali-sendmail.sha
   local src_pkg="$REPO_DIR/panel-agent/cmd/jabali-sendmail"
   [[ -d "$src_pkg" ]] || return 0   # pre-JAB-230 checkout — nothing to build
-  local want
-  want="$(root_git rev-parse HEAD 2>/dev/null || echo unknown)"
-  if [[ -x "$dst" && -f "$marker" && "$(cat "$marker" 2>/dev/null)" == "$want" ]]; then
+  if [[ -x "$dst" ]]; then
     return 0
   fi
   local gobin="${GO_ROOT:-/usr/local/go}/bin"
   [[ -x "$gobin/go" ]] || gobin="$(dirname "$(command -v go 2>/dev/null || echo /usr/local/go/bin/go)")"
-  if sudo -u "$SERVICE_USER" -H env \
-      PATH="$gobin:/usr/bin:/bin" HOME="$REPO_DIR" \
-      GOCACHE="$REPO_DIR/.cache/go-build" GOMODCACHE="$REPO_DIR/.cache/go-mod" \
-      bash -c "cd '$REPO_DIR' && go build -trimpath -ldflags '-s -w' -o bin/jabali-sendmail.new ./panel-agent/cmd/jabali-sendmail"; then
-    install -d -m 0755 /usr/local/libexec/jabali
-    install -m 0755 -o root -g root "$REPO_DIR/bin/jabali-sendmail.new" "$dst"
-    rm -f "$REPO_DIR/bin/jabali-sendmail.new"
-    printf '%s\n' "$want" > "$marker"
+  local cache=/var/cache/jabali-build tmp=""
+  if mkdir -p "$cache" && tmp="$(mktemp "$cache/jabali-sendmail.XXXXXX")" &&
+    ( cd "$REPO_DIR" && env -i PATH="$gobin:/usr/bin:/bin" HOME="$cache" \
+        GOCACHE="$cache/go-build" GOMODCACHE="$cache/go-mod" \
+        "$gobin/go" build -trimpath -ldflags '-s -w' -o "$tmp" ./panel-agent/cmd/jabali-sendmail ) &&
+    install -d -m 0755 /usr/local/libexec/jabali &&
+    install -m 0755 -o root -g root "$tmp" "$dst"; then
     _ok "jabali-sendmail shim installed at $dst (JAB-230)"
   else
-    _warn "jabali-sendmail build failed — PHP mail() stays broken until the next update (non-fatal)"
+    _warn "jabali-sendmail build failed; $dst is still missing (non-fatal)"
   fi
+  [[ -z "$tmp" ]] || rm -f "$tmp"
 }
 
 # install_php_cli_sendmail_path — JAB-230: point CLI PHP's mail() at the
@@ -5138,6 +5253,15 @@ only-notify=
 # MariaDB socket, with the packet cache in front) the per-query backend
 # hit is unmeasurable; the zone cache exists for million-zone operators.
 zone-cache-refresh-interval=0
+
+# Simultaneous TCP connections. The default of 20 ran out on a server whose
+# IP had just changed: Let's Encrypt checked many names at once, pdns logged
+# "Limit of simultaneous TCP connections reached", and LE got SERVFAIL or
+# timeouts, so certificates failed. 200 in total gives room for that burst;
+# 50 per client (the default is no per-client limit) keeps one address from
+# taking every slot. ensure_pdns_tcp_limits carries both to existing boxes.
+max-tcp-connections=200
+max-tcp-connections-per-client=50
 PDNSCONF
 
   # Idempotency: if .new matches live, skip write + restart.
@@ -6035,7 +6159,7 @@ EOF
 }
 
 # ensure_go_toolchain_current — `jabali update` compiles with $GO_ROOT/bin/go:
-# jabali-sendmail whenever the shim is stale (ensure_jabali_sendmail_binary),
+# jabali-sendmail when the shim is missing (ensure_jabali_sendmail_binary),
 # and the panel and agent when no release tarball is available or with
 # --from-source. install_go runs only on install day, so a box keeps the Go it
 # was installed with. This brings it to the pinned GO_VERSION on update. Unlike install_go it downloads and verifies BEFORE it
@@ -6100,6 +6224,26 @@ ensure_go_toolchain_current() {
 
 # ---------- step 3: service user + dirs -------------------------------------
 
+# _svc_subdir MODE OWNER GROUP PATH — a folder inside one the service user owns.
+# `install -d` follows a symlink at the last component, so it would chown and
+# chmod wherever a link put there points. mkdir never follows one, and chown -h
+# changes only a link itself. A folder that exists keeps its mode; a link is
+# left alone and reported.
+_svc_subdir() {
+  local mode="$1" owner="$2" group="$3" path="$4"
+  if [[ ! -e "$path" && ! -L "$path" ]]; then
+    mkdir -p "$(dirname "$path")"
+    # umask 0022 clears no bit of these modes, so mkdir(2) makes the folder
+    # with them at once and mkdir(1) has no chmod to do afterwards.
+    (umask 0022 && mkdir -m "$mode" "$path") 2>/dev/null || true
+  fi
+  if [[ -L "$path" || ! -d "$path" ]]; then
+    _warn "$path is not a folder (a symbolic link or a file); left as it is"
+    return 0
+  fi
+  chown -h "$owner:$group" "$path"
+}
+
 ensure_user_and_dirs() {
   if ! id "$SERVICE_USER" >/dev/null 2>&1; then
     _log "creating system user '$SERVICE_USER'"
@@ -6157,17 +6301,23 @@ ensure_user_and_dirs() {
   install -d -m 0750 -o "$SERVICE_USER" -g "$SERVICE_USER" "$(dirname "$ENV_FILE")"
   # Working folder root (server_settings.working_folder default).
   # Migration staging + backup repo subdirs live underneath; admin can
-  # retarget via Settings → Storage after install.
-  install -d -m 0755 -o "$SERVICE_USER" -g "$SERVICE_USER" /var/lib/jabali
-  install -d -m 0750 -o "$SERVICE_USER" -g "$SERVICE_USER" /var/lib/jabali/migrations
-  install -d -m 0700 -o "$SERVICE_USER" -g "$SERVICE_USER" /var/lib/jabali/backups
-  install -d -m 0700 -o "$SERVICE_USER" -g "$SERVICE_USER" /var/lib/jabali/restore
+  # retarget via Settings → Storage after install. The folder itself is
+  # root's: the agent keeps its own state directly in it, and only root may
+  # rename what sits there. The panel writes only inside its own subfolders
+  # (migrations/, restore/), which stay the service user's.
+  install -d -m 0755 -o root -g root /var/lib/jabali
+  _svc_subdir 0750 "$SERVICE_USER" "$SERVICE_USER" /var/lib/jabali/migrations
+  # Backups are root's: the agent stages restores here and applies them as
+  # root. Group jabali lets the panel reach downloads/ and logs/; the agent
+  # keeps the folder at 0750 and restore-staging at root-only 0700.
+  _svc_subdir 0750 root "$SERVICE_USER" /var/lib/jabali/backups
+  _svc_subdir 0700 "$SERVICE_USER" "$SERVICE_USER" /var/lib/jabali/restore
   # M28 — operator-uploaded panel logos. Owned by the service user so
   # the POST /admin/settings/branding/logo handler can mkdir + atomic
   # rename on upload. 0755 so nginx (proxied GET falls back to panel-
   # api anyway, but keep it world-readable for future direct serving).
   install -d -m 0755 -o "$SERVICE_USER" -g "$SERVICE_USER" /var/lib/jabali-panel
-  install -d -m 0755 -o "$SERVICE_USER" -g "$SERVICE_USER" /var/lib/jabali-panel/branding
+  _svc_subdir 0755 "$SERVICE_USER" "$SERVICE_USER" /var/lib/jabali-panel/branding
   # GH #1145 — parent of every per-subaccount SFTP/FTPS isolation jail. Must be
   # root:root and NOT group/other-writable so it satisfies sshd's root-owned-
   # chroot-chain rule and vsftpd's secure-chroot rule; the agent creates the
@@ -6429,12 +6579,24 @@ protect_panel_docs() {
 
 # ---------- step 5a: build React SPA -----------------------------------
 
+# _swap_fit_mb WANT FREE MARGIN MIN prints a swap size in MB that leaves MARGIN
+# MB of FREE: WANT, halved until it fits, or 0 when MIN does not fit either.
+_swap_fit_mb() {
+  local want=$1 free=$2 margin=$3 min=$4
+  while [[ $want -ge $min && $((free - want)) -lt $margin ]]; do
+    want=$((want / 2))
+  done
+  [[ $want -ge $min ]] || want=0
+  echo "$want"
+}
+
 ensure_swap() {
   # Frontend build (vite + node) peaks at ~1.5 GB resident. On a low-RAM
   # host without swap the OOM killer fires mid-build, leaving the install
   # half-complete + the operator with a cryptic 'Killed' from npm. Add a
-  # 2 GB swap file ONLY when the host has ≤2 GB RAM and <2 GB swap is
-  # active. Idempotent: re-runs skip when swap is sufficient.
+  # swap file of up to 2 GB (sized to the free disk) ONLY when the host has
+  # ≤4 GB RAM and <2 GB swap is active. Idempotent: re-runs skip when swap
+  # is sufficient or the file is already on.
   local mem_kb want_swap_kb cur_swap_kb mem_mb
   mem_kb=$(awk '/^MemTotal:/ {print $2}' /proc/meminfo 2>/dev/null || echo 0)
   cur_swap_kb=$(awk '/^SwapTotal:/ {print $2}' /proc/meminfo 2>/dev/null || echo 0)
@@ -6454,17 +6616,31 @@ ensure_swap() {
     _log "build-swap: ${cur_swap_kb}kB swap already active, sufficient"
     return 0
   fi
-  local swap_file=/var/swap.jabali
-  _log "build-swap: provisioning 2 GB swap at $swap_file (this can take 30-60s on slow disks)"
+  local swap_file=/var/swap.jabali free_mb want_mb
+  # mkswap keeps a 4 KiB header page, so our own 2 GB file reads 2097148 kB and
+  # never passes the check above: without this, every call re-made it.
+  if awk -v f="$swap_file" '$1 == f {found=1} END {exit !found}' /proc/swaps 2>/dev/null; then
+    _log "build-swap: $swap_file already active"
+    return 0
+  fi
   # Clean up any half-baked prior attempt before re-creating.
   if [[ -e "$swap_file" ]]; then
     swapoff "$swap_file" 2>/dev/null || true
     rm -f "$swap_file"
   fi
-  if ! fallocate -l 2G "$swap_file" 2>/dev/null; then
+  # GH #2612: a 2 GB file on a small disk filled it, and the next write (sed -i
+  # /etc/hosts) failed. Size it so 8 GB stays free for the install, or skip it.
+  free_mb=$(df -Pm /var 2>/dev/null | awk 'NR==2 {print $4}' || echo 0)
+  want_mb=$(_swap_fit_mb 2048 "${free_mb:-0}" 8192 512)
+  if [[ $want_mb -eq 0 ]]; then
+    _warn "build-swap: only ${free_mb:-0}MB free on /var — no room for swap; the build may OOM on this host"
+    return 0
+  fi
+  _log "build-swap: provisioning ${want_mb} MB swap at $swap_file (this can take 30-60s on slow disks)"
+  if ! fallocate -l "${want_mb}M" "$swap_file" 2>/dev/null; then
     # fallocate fails on tmpfs / unsupported FS — fall back to dd.
-    dd if=/dev/zero of="$swap_file" bs=1M count=2048 status=none \
-      || { _warn "swap provision failed — vite build may OOM on this host"; return 0; }
+    dd if=/dev/zero of="$swap_file" bs=1M count="$want_mb" status=none \
+      || { _warn "swap provision failed — vite build may OOM on this host"; rm -f "$swap_file"; return 0; }
   fi
   chmod 0600 "$swap_file"
   mkswap "$swap_file" >/dev/null 2>&1 \
@@ -6482,11 +6658,11 @@ ensure_swap() {
   # without trading interactive latency for it.
   echo 'vm.swappiness=10' > /etc/sysctl.d/99-jabali-swappiness.conf
   sysctl -w vm.swappiness=10 >/dev/null 2>&1 || true
-  _ok "build-swap: 2 GB active at $swap_file (persists via /etc/fstab); vm.swappiness=10"
+  _ok "build-swap: ${want_mb} MB active at $swap_file (persists via /etc/fstab); vm.swappiness=10"
 }
 
 # ensure_fleet_swap — JAB-273. Distinct from the build-time ensure_swap above,
-# which only helps ≤4 GB build hosts. newaramaapp (18 GB RAM, 0 swap) wedged
+# which only helps ≤4 GB build hosts. A production box (18 GB RAM, 0 swap) wedged
 # into a kswapd death-spiral: once RAM filled on a swapless box the kernel had
 # nowhere to evict to, load hit ~385 on 8 cores, and sshd could not even
 # complete a login handshake — the operator was locked out mid-incident. Swap
@@ -6682,6 +6858,34 @@ ZONECACHE
       || _warn "pdns restart failed after zone-cache config — new setting applies on next pdns restart"
   else
     _log "pdns not active — zone-cache setting staged in $conf for next start"
+  fi
+}
+
+# ensure_pdns_tcp_limits — carry the TCP connection limits from the
+# install_powerdns template to existing boxes (install_powerdns does not run
+# on `jabali update`). Each setting is replaced in place or appended; pdns
+# restarts only when something changed and the unit is active.
+ensure_pdns_tcp_limits() {
+  local conf=/etc/powerdns/pdns.d/01-jabali-mysql.conf
+  [[ -f "$conf" ]] || return 0   # dns module never installed here
+  local changed=0 kv key
+  for kv in max-tcp-connections=200 max-tcp-connections-per-client=50; do
+    key="${kv%%=*}"
+    grep -qx "$kv" "$conf" && continue
+    if grep -q "^${key}=" "$conf"; then
+      sed -i "s/^${key}=.*/${kv}/" "$conf"
+    else
+      printf '\n# Appended by ensure_pdns_tcp_limits on update; see install_powerdns.\n%s\n' "$kv" >> "$conf"
+    fi
+    changed=1
+  done
+  (( changed )) || return 0
+  if systemctl is-active --quiet pdns 2>/dev/null; then
+    systemctl restart pdns \
+      && _ok "pdns TCP limits applied (max-tcp-connections=200, 50 per client)" \
+      || _warn "pdns restart failed after the TCP limits change — they apply on next pdns restart"
+  else
+    _log "pdns not active — TCP limits staged in $conf for next start"
   fi
 }
 
@@ -7935,7 +8139,7 @@ EOF
   # ReadWritePaths entry, and systemd refuses to start the unit when a
   # ReadWritePaths entry doesn't exist, so create it BEFORE the reload.
   # Owned by SERVICE_USER 0700: only the panel writes, the agent is root.
-  install -d -m 0700 -o "$SERVICE_USER" -g "$SERVICE_USER" /var/lib/jabali/restore
+  _svc_subdir 0700 "$SERVICE_USER" "$SERVICE_USER" /var/lib/jabali/restore
 
   install_uploads_reaper
 
@@ -8092,15 +8296,25 @@ seed_admin_env() {
     _warn "admin email '$admin_email' looks invalid — using admin@${_def_host}"
     admin_email="admin@${_def_host}"
   fi
+  # Login username: the installer's (JABALI_ADMIN_USERNAME, set by the TUI)
+  # when it is a valid username, else the one derived from the email. Always
+  # written, so the panel creates exactly the name the banner shows.
+  local admin_user="${JABALI_BOOTSTRAP_ADMIN_USERNAME:-${JABALI_ADMIN_USERNAME:-}}"
+  if [[ -n "$admin_user" && ! "$admin_user" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]]; then
+    _warn "admin username '$admin_user' is not a valid username (lowercase letters, digits, _ and -, starting with a letter or _) — using the one derived from the email"
+    admin_user=""
+  fi
+  [[ -n "$admin_user" ]] || admin_user="$(_derive_admin_username "$admin_email")"
   local admin_pass
   admin_pass="$(openssl rand -base64 18)"
 
-  _log "seeding panel admin bootstrap credentials (login username: $(_derive_admin_username "$admin_email"), contact email: $admin_email)"
+  _log "seeding panel admin bootstrap credentials (login username: $admin_user, contact email: $admin_email)"
   cat >>"$ENV_FILE" <<EOF
 
 # Admin bootstrap, read on first boot. The installer removes the password once
 # the admin exists (scrub_bootstrap_passwords).
 JABALI_BOOTSTRAP_ADMIN_EMAIL=$admin_email
+JABALI_BOOTSTRAP_ADMIN_USERNAME=$admin_user
 JABALI_BOOTSTRAP_ADMIN_PASSWORD=$admin_pass
 EOF
   # Drop the marker so no future re-provision re-prompts, even if
@@ -8110,6 +8324,7 @@ EOF
 
   # Store the generated password so the final banner can display it.
   JABALI_SEED_EMAIL="$admin_email"
+  JABALI_SEED_USERNAME="$admin_user"
   JABALI_SEED_PASS="$admin_pass"
 }
 
@@ -8437,17 +8652,16 @@ install_nginx_server_names_hash() {
 }
 
 install_nginx_ssl_hardening() {
-  # OpenSSL 3.5 enabled post-quantum hybrid key exchange (X25519MLKEM768,
-  # group 0x11ec) by DEFAULT for TLS 1.3. Cloudflare's origin pull (and
-  # some other middleboxes/older clients) don't support it: the TLS 1.3
-  # key_share negotiation fails with illegal_parameter and the connection
-  # is reset — surfaced to visitors of a CF-proxied site as error 525,
-  # even though the origin, cert, DNS and firewall are all fine (two
-  # OpenSSL-3.5 peers negotiate PQ happily, so it's invisible from a
-  # browser/curl and only breaks the CF<->origin hop). Pin the TLS 1.3
-  # groups to classical curves so every vhost stays compatible.
-  _log "writing nginx TLS curve hardening (disable OpenSSL 3.5 PQ groups)"
+  # Seeds the nginx TLS curve policy. Post-quantum hybrid X25519MLKEM768 is
+  # the default where OpenSSL 3.5+ supports it. Server Settings -> Nginx ->
+  # post-quantum TLS owns the policy after install: the agent rewrites this
+  # file, so an update must never overwrite it. History: on 2026-06-09 OpenSSL
+  # 3.5's default group list broke Cloudflare origin pulls (error 525), so
+  # the panel gained a switch to turn PQ off. The PQ line is one
+  # equal-preference tuple (colons, no "/") so no client gets a
+  # HelloRetryRequest; that is why the agent can apply it safely.
   local dst="/etc/nginx/conf.d/jabali-ssl-curves.conf"
+  _log "nginx TLS curve policy (seeded only when $dst is absent)"
 
   # Idempotency guard: a second ssl_ecdh_curve at conf.d/http scope is ALWAYS a
   # hard nginx error ("directive is duplicate"), which fails nginx -t and makes
@@ -8457,7 +8671,7 @@ install_nginx_ssl_hardening() {
   # curve policy in $dst, so purge ssl_ecdh_curve from every OTHER conf.d file
   # before writing: drop curve-only files outright, strip just the line from
   # multi-directive ones.
-  local f
+  local f purged=0
   for f in /etc/nginx/conf.d/*.conf; do
     [[ -f "$f" ]] || continue
     [[ "$f" == "$dst" ]] && continue
@@ -8471,25 +8685,57 @@ install_nginx_ssl_hardening() {
     if [[ "${_other:-0}" -gt 0 ]]; then
       sed -i '/^[[:space:]]*ssl_ecdh_curve/d' "$f"
       _warn "stripped stray ssl_ecdh_curve from $f (jabali manages it in $dst)"
+      purged=1
     else
       rm -f "$f"
       _warn "removed stray curve-only file $f (jabali manages curves in $dst)"
+      purged=1
     fi
   done
 
-  cat > "$dst" <<'CURVEEOF'
-# Managed by jabali. Pin TLS 1.3 groups to classical curves: OpenSSL 3.5's
-# default post-quantum group (X25519MLKEM768) breaks Cloudflare-fronted
-# origins (error 525) and some legacy clients. http{} scope -> all vhosts.
-ssl_ecdh_curve X25519:prime256v1:secp384r1;
-CURVEEOF
+  if [[ -f "$dst" ]]; then
+    # The panel owns the policy once the file exists, so an update leaves the
+    # admin's choice alone. Only a stray purge above changes what nginx loads.
+    _log "nginx TLS curve policy already set by the panel; leaving $dst alone"
+    if [[ "$purged" -eq 1 ]]; then
+      nginx -t >/dev/null 2>&1 || _die "nginx configuration test failed after removing a stray ssl_ecdh_curve"
+      systemctl reload nginx || systemctl restart nginx
+    fi
+    return 0
+  fi
+
+  # Fresh install. Post-quantum is chosen only when the OpenSSL CLI is 3.5+
+  # AND nginx accepts the line. nginx -t alone is not enough: it may validate
+  # the group only once a TLS server exists, so a 3.0 host could pass now and
+  # fail later. Debian 12 and Ubuntu 24.04 (OpenSSL 3.0) stay classical.
+  local header='# Managed by jabali (Server Settings → Nginx → post-quantum TLS).'
+  local pq_line='ssl_ecdh_curve X25519MLKEM768:X25519:prime256v1:secp384r1;'
+  local classical_line='ssl_ecdh_curve X25519:prime256v1:secp384r1;'
+  local ossl_ver ossl_major=0 ossl_minor=0
+  ossl_ver=$(openssl version 2>/dev/null | awk '{print $2}')
+  if [[ "$ossl_ver" =~ ^([0-9]+)\.([0-9]+) ]]; then
+    ossl_major=${BASH_REMATCH[1]}
+    ossl_minor=${BASH_REMATCH[2]}
+  fi
+  local line=$classical_line
+  if (( ossl_major > 3 || (ossl_major == 3 && ossl_minor >= 5) )); then
+    printf '%s\n%s\n' "$header" "$pq_line" > "$dst"
+    if nginx -t >/dev/null 2>&1; then
+      line=$pq_line
+    fi
+  fi
+  printf '%s\n%s\n' "$header" "$line" > "$dst"
   chmod 0644 "$dst"
-  if ! nginx -t 2>&1 | grep -q "successful"; then
+  if ! nginx -t >/dev/null 2>&1; then
     nginx -t 2>&1 >&2 || true
     _die "nginx configuration test failed (ssl curves)"
   fi
   systemctl reload nginx || systemctl restart nginx
-  _ok "nginx TLS curve hardening installed: $dst"
+  if [[ "$line" == "$pq_line" ]]; then
+    _ok "nginx TLS curve policy installed (post-quantum): $dst"
+  else
+    _ok "nginx TLS curve policy installed (classical; OpenSSL lacks X25519MLKEM768): $dst"
+  fi
 }
 
 install_nginx_tunables() {
@@ -9176,6 +9422,7 @@ POOLEOF
 pid = /run/php/jabali-pma/fpm.pid
 error_log = /var/log/php-fpm-pma.log
 daemonize = no
+process_control_timeout = 10s
 include=/etc/php/${pma_phpver}/fpm/pool.d/jabali-pma.conf
 FPMEOF
   chmod 0644 /etc/jabali-panel/fpm/pma.conf
@@ -9252,7 +9499,7 @@ install_adminer() {
   # other install.sh pin (phpMyAdmin, Stalwart, Kratos, …). Bump this one line,
   # then `scripts/deps-check.sh --refresh-sha adminer_version` to re-capture the
   # checksum.
-  local adminer_version="6.2.0"
+  local adminer_version="6.3.1"
   local adminer_dir="/var/www/jabali-adminer"
   local adminer_url="https://github.com/vrana/adminer/releases/download/v${adminer_version}/adminer-${adminer_version}.php"
   local adminer_stamp="${adminer_dir}/.adminer-version"
@@ -9361,7 +9608,7 @@ install_wp_cli() {
 
   # Version pin — must match the checksum file below.
   # Update both when upgrading wp-cli.
-  local wp_version="2.12.0"
+  local wp_version="3.0.1"
   local wp_root="/opt/wp-cli"
   local wp_phar="${wp_root}/wp-cli-${wp_version}.phar"
   local wp_link="${wp_root}/current"
@@ -10368,7 +10615,7 @@ install_migration_secrets_reaper() {
 # ---------- M30 backup foundation (ADR-0075) -------------------------------
 #
 # install_backup_foundation lays the restic-backed backup foundation:
-#   1. /var/lib/jabali-backups + /var/lib/jabali-backups/repo/  (root:jabali 0750)
+#   1. /var/lib/jabali-backups (root:jabali 0750) + repo/ (root:root 0700)
 #   2. /etc/jabali-panel/restic-repo.password                   (root:jabali 0640)
 #   3. `restic init` against the repo (idempotent — restic refuses to
 #      re-init an existing repo; that exit code is swallowed).
@@ -10399,8 +10646,9 @@ install_backup_foundation() {
   # 0600 packs that the jabali user could not read after a root-owned
   # backup left files behind). systemd hardening on the retention unit
   # (PrivateTmp, ProtectSystem=strict, ReadWritePaths) limits blast
-  # radius without needing a separate user.
-  install -d -m 0700 -o root -g root /var/lib/jabali-backups
+  # radius without needing a separate user. The folder itself is root's,
+  # group jabali 0750 (ensure_user_and_dirs), so the panel reaches downloads/.
+  [[ -e /var/lib/jabali-backups ]] || install -d -m 0750 -o root -g "$SERVICE_USER" /var/lib/jabali-backups
   install -d -m 0700 -o root -g root /var/lib/jabali-backups/repo
   # Cache dir for the retention timer. ProtectHome=read-only on the
   # unit blocks /root/.cache, so RESTIC_CACHE_DIR points here instead.
@@ -10451,7 +10699,8 @@ install_backup_foundation() {
   # Re-enforce ownership on existing repos that earlier install.sh
   # revisions chowned to jabali — flip back to root:root so retention
   # (which runs as root) and the agent (also root) share one identity.
-  chown -R root:root /var/lib/jabali-backups
+  # Only the repo and its cache: downloads/ and logs/ keep group jabali.
+  chown -R root:root /var/lib/jabali-backups/repo /var/lib/jabali-backups/.cache
 
   # Timer + service drop-ins. Same install pattern as install_sso_reaper_timer.
   local svc_src="${REPO_DIR}/install/systemd/jabali-backup-retention.service"
@@ -10911,7 +11160,9 @@ if [[ -f "$ngx" ]] && grep -qE '^API_URL=[[:space:]]*$' "$ngx"; then
   changed_ngx=1
 fi
 if [[ "$changed_fw" == 1 ]]; then
-  systemctl restart crowdsec-firewall-bouncer.service 2>/dev/null || true
+  # A masked crowdsec means the Security module is off (GH #2640).
+  [[ "$(systemctl is-enabled crowdsec.service 2>/dev/null)" == masked ]] \
+    || systemctl restart crowdsec-firewall-bouncer.service 2>/dev/null || true
 fi
 if [[ "$changed_ngx" == 1 ]]; then
   if nginx -t >/dev/null 2>&1; then
@@ -10933,6 +11184,57 @@ DPkg::Post-Invoke { "[ -x $script ] && $script || true"; };
 JABALI_APT_HOOK_EOF
   chmod 0644 "$apt_conf"
   _ok "crowdsec bouncer apt-heal hook installed ($script + $apt_conf)"
+}
+
+# crowdsec_masked — true when crowdsec is masked: the Security module is off
+# (GH #2640). Callers skip starting, restarting or reloading crowdsec and its
+# firewall bouncer (whose unit file sits in /etc/systemd/system, which systemctl
+# can't mask, and which needs crowdsec's API anyway); the config they write
+# loads once the module is turned back on.
+crowdsec_masked() {
+  [[ "$(systemctl is-enabled crowdsec.service 2>/dev/null || true)" == masked ]]
+}
+
+# converge_crowdsec_masking — run by `jabali update` before anything there
+# reloads crowdsec, for a server whose Security module was turned off before
+# the agent masked crowdsec (GH #2640). With server_settings.security_enabled =
+# 0 it masks a crowdsec that is disabled and stopped, which is what the switch
+# leaves, so the update's reloads, restarts and heals can't start it again. It
+# never stops a crowdsec that is enabled or running: before #2447, `install.sh
+# --install-module security` left the flag at 0 with CrowdSec meant to be on.
+# The firewall bouncer needs crowdsec, so it is stopped and disabled alongside
+# a masked crowdsec. With 1, the mask is lifted and the module reconciler
+# starts them. An unreadable flag changes nothing.
+converge_crowdsec_masking() {
+  command -v cscli >/dev/null 2>&1 || return 0
+  local flag=""
+  if command -v mariadb >/dev/null 2>&1; then
+    flag="$(mariadb jabali_panel -N -B -e \
+      "SELECT security_enabled FROM server_settings WHERE id=1;" 2>/dev/null || true)"
+  fi
+  case "$flag" in
+    0)
+      if ! crowdsec_masked; then
+        if systemctl is-enabled --quiet crowdsec.service 2>/dev/null \
+          || systemctl is-active --quiet crowdsec.service; then
+          _log "Security is off in Server Settings → Modules, but crowdsec is enabled or running, so it is left on; turn Security on and off again there to switch it off"
+          return 0
+        fi
+        systemctl mask crowdsec.service >/dev/null 2>&1 || true
+        _log "Security module off: crowdsec masked (GH #2640)"
+      fi
+      if systemctl is-active --quiet crowdsec-firewall-bouncer.service \
+        || systemctl is-enabled --quiet crowdsec-firewall-bouncer.service 2>/dev/null; then
+        systemctl disable --now crowdsec-firewall-bouncer.service >/dev/null 2>&1 || true
+      fi
+      ;;
+    1)
+      if crowdsec_masked; then
+        systemctl unmask crowdsec.service >/dev/null 2>&1 || true
+        _log "Security module on: crowdsec unmasked (GH #2640)"
+      fi
+      ;;
+  esac
 }
 
 # heal_crowdsec_firewall_bouncer — run by `jabali update` on every box.
@@ -10963,6 +11265,7 @@ heal_crowdsec_firewall_bouncer() {
   done
 
   local unit=crowdsec-firewall-bouncer.service
+  crowdsec_masked && return 0   # Security module off (GH #2640)
   systemctl cat "$unit" >/dev/null 2>&1 || return 0
   if ! systemctl is-enabled --quiet "$unit" 2>/dev/null; then
     systemctl enable "$unit" >/dev/null 2>&1 || true
@@ -11166,8 +11469,15 @@ install_crowdsec_appsec() {
   # "unchanged" when nothing changed); `_cs_dirty=1` triggers the
   # crowdsec reload at the end of this function (PR #55).
   install -d -m 0755 /etc/crowdsec/appsec-configs
-  local _appsec_out
-  if _appsec_out="$(/usr/local/bin/jabali-panel appsec render-config --reconcile 2>&1)"; then
+  # On a fresh install this first pass runs before build_backend, so there is
+  # no binary to render with yet; main() runs this function again after the
+  # build, and that pass renders the config and brings the listener up. Say
+  # so instead of warning three times about an expected state.
+  local _appsec_out _appsec_deferred=0
+  if [[ ! -x /usr/local/bin/jabali-panel ]]; then
+    _appsec_deferred=1
+    _log "jabali-appsec config: deferred until the panel binary is built"
+  elif _appsec_out="$(/usr/local/bin/jabali-panel appsec render-config --reconcile 2>&1)"; then
     _log "jabali-appsec config: ${_appsec_out}"
     if [[ "$_appsec_out" != "unchanged" ]]; then
       _cs_dirty=1
@@ -11203,6 +11513,16 @@ install_crowdsec_appsec() {
   local acquis_dir="/etc/crowdsec/acquis.d"
   install -d -m 0755 "$acquis_dir"
   local acquis_file="$acquis_dir/jabali-appsec.yaml"
+  # routines: requests the AppSec engine inspects at once — one per CPU, at
+  # most 4 (same as appseccfg.AppsecRoutines). CrowdSec's default is 1, and
+  # then one slow request holds up every other request on the box.
+  local _appsec_routines
+  _appsec_routines="$(nproc 2>/dev/null || echo 1)"
+  if ! [[ "$_appsec_routines" =~ ^[0-9]+$ ]] || [[ "$_appsec_routines" -lt 1 ]]; then
+    _appsec_routines=1
+  elif [[ "$_appsec_routines" -gt 4 ]]; then
+    _appsec_routines=4
+  fi
   # AppSec bot detection (CrowdSec 1.8) composes extra appsec-configs into
   # this acquis via the plural `appsec_configs:` key — written by the agent
   # (security.crowdsec.appsec.botdetection.set) and owned by it while on.
@@ -11211,15 +11531,24 @@ install_crowdsec_appsec() {
   # composition back to OFF on every `jabali update`; the `rm -f` (reachable
   # via `jabali repair` / a half-failed update / a hand-deleted config) would
   # delete the acquis entirely, leaving a bot-on box with NO AppSec listener
-  # after the next crowdsec restart. So on a plural acquis: touch nothing. The
-  # agent rewrites it to the singular form when the operator turns it off.
+  # after the next crowdsec restart. So on a plural acquis: touch nothing but
+  # the routines line, which the agent writes in the same place. The agent
+  # rewrites it to the singular form when the operator turns it off.
   if [[ -f "$acquis_file" ]] && grep -qE '^appsec_configs:' "$acquis_file"; then
-    _log "AppSec acquis is in bot-detection composition mode (agent-managed) — leaving it intact"
+    _log "AppSec acquis is in bot-detection composition mode (agent-managed) — keeping its composition"
+    if ! grep -qxF "routines: ${_appsec_routines}" "$acquis_file"; then
+      _log "AppSec acquis: routines: ${_appsec_routines}"
+      sed -i -e '/^routines:/d' -e "s/^source: appsec\$/routines: ${_appsec_routines}\\nsource: appsec/" "$acquis_file"
+    fi
   elif [[ ! -f "$_appsec_cfg" ]]; then
-    _warn "appsec config not present yet (binary not built — fresh install); skipping AppSec acquis. 'jabali update' will wire it after the build."
+    if [[ "$_appsec_deferred" -eq 1 ]]; then
+      _log "AppSec acquis: waits for the config (written after the panel binary is built)"
+    else
+      _warn "appsec config not present yet (binary not built — fresh install); skipping AppSec acquis. 'jabali update' will wire it after the build."
+    fi
     rm -f "$acquis_file"   # drop any stale singular acquis from a prior partial run
   else
-  local desired_acquis=$'# Managed by jabali install.sh — M27 AppSec geoblock.\n# TCP loopback listener. crowdsec-nginx-bouncer dials this via\n# APPSEC_URL=http://127.0.0.1:7422. Not exposed outside the host.\nappsec_config: crowdsecurity/jabali-appsec\nlabels:\n  type: appsec\nlisten_addr: 127.0.0.1:7422\nsource: appsec\n'
+  local desired_acquis=$'# Managed by jabali install.sh — M27 AppSec geoblock.\n# TCP loopback listener. crowdsec-nginx-bouncer dials this via\n# APPSEC_URL=http://127.0.0.1:7422. Not exposed outside the host.\nappsec_config: crowdsecurity/jabali-appsec\nlabels:\n  type: appsec\nlisten_addr: 127.0.0.1:7422\n'"routines: ${_appsec_routines}"$'\nsource: appsec\n'
   if [[ ! -f "$acquis_file" ]] || ! cmp -s <(printf '%s' "$desired_acquis") "$acquis_file"; then
     _log "writing $acquis_file"
     local tmp
@@ -11304,13 +11633,22 @@ install_crowdsec_appsec() {
   # still covered.
   local wl_parser_dir="/etc/crowdsec/parsers/s02-enrich"
   local wl_file="$wl_parser_dir/jabali-self-whitelist.yaml"
-  local -a wl_ips=()
+  local -a wl_ips=() _db_ips=()
   local _ip
-  for _ip in "${JABALI_SRV_IPV4:-}" "${JABALI_SRV_IPV6:-}" \
+  # `--install-module security` (Server Settings → Modules) gets no identity
+  # env from the prompts, so read server_settings here; in a subshell, so the
+  # rest of this run's env is unchanged. Without it a module run wrote only the
+  # first interface address: a NAT'd box lost its public IP, a box mid IP move
+  # lost the new one. The IP pool's default addresses too: promoting one
+  # (system.default_ipv4_rehost) adds it here without touching public_ipv4.
+  read -r -a _db_ips <<<"$(reconstruct_server_env_from_db; printf '%s %s ' "${JABALI_SRV_IPV4:-}" "${JABALI_SRV_IPV6:-}"
+    command -v mariadb >/dev/null 2>&1 && mariadb jabali_panel -Ns -e "SELECT address FROM managed_ips WHERE is_default=1" 2>/dev/null | tr '\n' ' ')" || true
+  for _ip in "${JABALI_SRV_IPV4:-}" "${JABALI_SRV_IPV6:-}" "${_db_ips[@]}" \
              "$(_detect_public_ipv4 2>/dev/null || true)" \
              "$(_detect_public_ipv6 2>/dev/null || true)"; do
     _ip="${_ip%%/*}"                       # strip any /prefix
     [[ -z "$_ip" || "$_ip" == "null" ]] && continue
+    [[ "$_ip" =~ ^[0-9A-Fa-f.:]+$ ]] || continue   # an address, nothing that could break the YAML
     # dedupe
     local _seen=0 _e
     for _e in "${wl_ips[@]}"; do [[ "$_e" == "$_ip" ]] && _seen=1 && break; done
@@ -11379,7 +11717,9 @@ install_crowdsec_appsec() {
   fi
 
   # Reload or restart to pick up acquis + config changes.
-  if ! { systemctl reload crowdsec 2>/dev/null || systemctl restart crowdsec; }; then
+  if crowdsec_masked; then
+    _log "crowdsec is masked (Security module off): config written, not reloaded"
+  elif ! { systemctl reload crowdsec 2>/dev/null || systemctl restart crowdsec; }; then
     _err "CrowdSec failed to reload/restart — last 30 journal lines:"
     journalctl -u crowdsec -n 30 --no-pager >&2 || true
     return 1
@@ -11388,12 +11728,16 @@ install_crowdsec_appsec() {
   # Wait for AppSec TCP listener to come up — `ss -lnt sport = :7422`
   # is the signal the goroutine bound. Cap at 10s.
   local i
-  for i in 1 2 3 4 5 6 7 8 9 10; do
+  crowdsec_masked || for i in 1 2 3 4 5 6 7 8 9 10; do
     if ss -lnt 'sport = :7422' 2>/dev/null | grep -q 127.0.0.1; then break; fi
     sleep 1
   done
-  if ss -lnt 'sport = :7422' 2>/dev/null | grep -q 127.0.0.1; then
+  if crowdsec_masked; then
+    :   # Security module off (GH #2640): no listener to wait for
+  elif ss -lnt 'sport = :7422' 2>/dev/null | grep -q 127.0.0.1; then
     _ok "CrowdSec AppSec live at 127.0.0.1:7422"
+  elif [[ "$_appsec_deferred" -eq 1 ]]; then
+    _log "CrowdSec AppSec listener starts once the config is written (after the panel binary is built)"
   else
     _warn "CrowdSec AppSec listener did not appear on :7422 — check journalctl -u crowdsec"
   fi
@@ -11770,6 +12114,9 @@ configure_crowdsec_mariadb() {
   [[ -f "$cs_cfg" ]] || { _warn "crowdsec config.yaml missing — skip MariaDB db_config"; return 0; }
   command -v mariadb >/dev/null 2>&1 || { _warn "mariadb client missing — skip crowdsec MariaDB migration"; return 0; }
   command -v yq >/dev/null 2>&1 || { _warn "yq missing — skip crowdsec MariaDB migration"; return 0; }
+  # The migration starts crowdsec. With the Security module off it waits for
+  # the module's install, which runs this again (GH #2640).
+  crowdsec_masked && return 0
 
   # Password store (hex, no YAML-special chars). Kept in db.env for stable
   # idempotent re-runs; the actual value is written INTO config.yaml (below)
@@ -11973,6 +12320,16 @@ install_crowdsec_jabali_stalwart_scenarios() {
       _log "wrote $dst"
     fi
   done
+  # A host on a Stalwart 1.2 build older than the parser fix (GH #2693) got
+  # the fix by hand as this separate file, the same parser under another name,
+  # since any `jabali update` rewrites jabali-stalwart-logs.yaml. It sorts
+  # before that file and would shadow later changes to it, so it goes once the
+  # real parser carries the fix.
+  if [[ -f /etc/crowdsec/parsers/s01-parse/jabali-stalwart-logs-hotfix12.yaml ]]; then
+    rm -f /etc/crowdsec/parsers/s01-parse/jabali-stalwart-logs-hotfix12.yaml
+    changed=1
+    _log "removed jabali-stalwart-logs-hotfix12.yaml (now part of jabali-stalwart-logs.yaml)"
+  fi
   # scenarios: SEED-ONLY. The panel-agent's
   # security.crowdsec.sensitivity.apply verb rewrites these at runtime
   # to apply relaxed/strict thresholds; write-on-diff here would clobber
@@ -12030,7 +12387,8 @@ install_crowdsec_jabali_kratos_scenarios() {
   # scenarios: SEED-ONLY. The panel-agent's security.crowdsec.sensitivity.apply
   # verb rewrites these at runtime to apply relaxed/strict thresholds; write-on-
   # diff here would clobber the operator's preset on every `jabali update`.
-  for f in "$src"/scenarios/jabali-kratos-*.yaml; do
+  for f in "$src"/scenarios/jabali-kratos-*.yaml \
+           "$src"/scenarios/jabali-mailbox-*.yaml; do
     [[ -e "$f" ]] || continue
     base="$(basename "$f")"
     dst="/etc/crowdsec/scenarios/$base"
@@ -12403,12 +12761,20 @@ install_malware_stack() {
     fi
     rm -rf "$tmp_lmd"
   fi
+  # LMD's installer adds and enables its own maldet.service (`maldet
+  # --monitor`), so after a reboot every box ran real-time scanning whatever
+  # the panel's toggle said, and the toggle's jabali-maldet-monitor.service
+  # then exited "existing monitor process detected" (GH #2636). Real-time
+  # scanning is that unit alone: mask LMD's on every run (its installer's
+  # `systemctl enable` fails quietly on a masked unit).
+  systemctl disable --now maldet.service >/dev/null 2>&1 || true
+  systemctl mask maldet.service >/dev/null 2>&1 || true
 
   # YARA-X (the `yr` binary) — Rust rewrite of YARA, full module support
   # including the `hash` module that libclamav YARA can't load. maldet
   # 2.0.1+ prefers `yr` over libyara when both are present.
-  local YARAX_VERSION="1.22.1"
-  local YARAX_SHA256="c0ff80408d57b94f8348b9b19b5c70fb03e6471e7fdd761c97e0b4876804eecf"
+  local YARAX_VERSION="1.25.0"
+  local YARAX_SHA256="d41f47bf8f22fd68c70ca4d72c1d26276a81b247b23afb48acc19944ac2a3cd8"
   if ! command -v yr >/dev/null 2>&1 || \
      [[ "$(yr --version 2>/dev/null | awk '{print $2}')" != "$YARAX_VERSION" ]]; then
     local tmp_yrx
@@ -12554,7 +12920,7 @@ YARA_EX
   # scripts/deps-check.sh in the monthly deps issue). signature-base has
   # no tagged releases, so the pin is a commit SHA. Pin bumps require a
   # PR review, same as LMD_VERSION/LMD_SHA256.
-  local SIGBASE_COMMIT="36ab70428fc5b52701b7ee6107c853ff019ed759" # 2026-10-29 "Merge pull request #432 from marius-benthin/fix-yara-ids"
+  local SIGBASE_COMMIT="a09dc48ba4078e10d725169e860ef6a7fa598d79" # 2026-11-30 "Merge pull request #443 from X-Junior/rule-updates-nov30-2026"
   #
   # Custom YARA scanner picks up rules via the maldet 2.0.1 drop-in dir
   # at /usr/local/maldetect/sigs/custom.yara.d/. We symlink:
@@ -13280,7 +13646,9 @@ install_per_user_egress() {
   fi
 
   install -d -m 0755 /etc/nftables.d
-  install -d -m 0750 /etc/jabali
+  # 0755 like everywhere else: tenant PHP-FPM masters read the Snuffleupagus
+  # rules under it as the tenant.
+  install -d -m 0755 -o root -g root /etc/jabali
 
   # First-run gate: choose default mode. New install (no /etc/jabali/installed
   # marker yet at this point in the script) → ENFORCED. Existing host
@@ -14126,17 +14494,47 @@ RESTARTCONF
 #
 # Idempotent: writes the helper script + template unit unconditionally,
 # only daemon-reloads when content changed.
-# prune_old_install_logs — every install.sh run, and every `source install.sh`
-# step of `jabali update`, writes its own install-<ts>.log. logrotate renames
-# each one to install-<ts>.log.1, and since no file keeps that name,
-# `rotate 8` never applies: the rotated files were kept forever (5,983 on .60
-# since May; tens of thousands on a host in a module-install retry loop,
-# GH #2056). Delete rotated install logs older than the 8 weeks the logrotate
-# drop-in keeps. Logs not yet rotated are left to logrotate.
-prune_old_install_logs() {
+# fold_legacy_install_logs — until 2026-11 every install.sh run, and every
+# `source install.sh` step of `jabali update`, wrote its own install-<ts>.log,
+# and logrotate renamed each to install-<ts>.log.1 and never removed it: one
+# box had 735 files in /var/log/jabali (5,983 on .60 before the old 8-week
+# prune; tens of thousands on a host in a module-install retry loop,
+# GH #2056). Everything now goes to install.log. Fold the old files, oldest
+# first and each under its old name, into install.log.1 — logrotate's
+# history slot, ahead of whatever is already there — then remove them. A
+# no-op once they are gone. Runs under install.sh's ERR trap, so nothing in
+# here may fail.
+fold_legacy_install_logs() {
   local dir="${1:-/var/log/jabali}"
   [[ -d "$dir" ]] || return 0
-  find "$dir" -maxdepth 1 -type f -name 'install-*.log.*' -mtime +56 -delete 2>/dev/null || true
+  local -a legacy=()
+  local f
+  while IFS= read -r f; do
+    legacy+=("$f")
+  done < <(find "$dir" -maxdepth 1 -type f -name 'install-*.log*' 2>/dev/null | LC_ALL=C sort || true)
+  (( ${#legacy[@]} > 0 )) || return 0
+  local hist="$dir/install.log.1" tmp
+  tmp="$(mktemp "$dir/.install.log.1.XXXXXXXX" 2>/dev/null)" || return 0
+  {
+    for f in "${legacy[@]}"; do
+      printf '\n===== %s =====\n' "${f##*/}"
+      if [[ "$f" == *.gz ]]; then
+        zcat -- "$f" 2>/dev/null || true
+      else
+        cat -- "$f" 2>/dev/null || true
+      fi
+    done
+    if [[ -f "$hist" ]]; then
+      cat -- "$hist" 2>/dev/null || true
+    fi
+  } > "$tmp" 2>/dev/null || true
+  chmod 0600 "$tmp" 2>/dev/null || true
+  if mv -f -- "$tmp" "$hist" 2>/dev/null; then
+    rm -f -- "${legacy[@]}" 2>/dev/null || true
+    _log "folded ${#legacy[@]} old install-<ts>.log files into $hist"
+  else
+    rm -f -- "$tmp" 2>/dev/null || true
+  fi
 }
 
 install_logrotate() {
@@ -14190,13 +14588,13 @@ install_logrotate() {
     fi
   fi
 
-  # JAB-104: the install logger falls back to /tmp/jabali_install-<ts>.log
-  # when /var/log/jabali can't be created (see LOG_FILE bootstrap). Those
+  # JAB-104: the install logger falls back to /tmp/jabali_install-*.log
+  # when /var/log/jabali can't be created (see _init_install_log). Those
   # fall outside every logrotate policy, so age them out opportunistically on
   # each install/update tick — the only events that create them — so they
   # can't accumulate forever on hosts with weak /tmp cleanup.
   find /tmp -maxdepth 1 -name 'jabali_install-*.log' -type f -mtime +14 -delete 2>/dev/null || true
-  prune_old_install_logs
+  fold_legacy_install_logs
 }
 
 install_pdns_local_address_helper() {
@@ -14323,7 +14721,7 @@ install_notify_template() {
 # STALWART_VERSION is the single pin for the Stalwart Mail server binary,
 # consumed by both install_stalwart (fresh install) and upgrade_stalwart_binary
 # (the jabali update path). Bump here + install/stalwart.sha256 together.
-STALWART_VERSION="1.0.2"
+STALWART_VERSION="1.2.2"
 
 # Stalwart 1.0 cannot open a 0.16 data store: a 0.16 host moves to 1.0 by
 # copying its data with Stalwart's migration tool (migrate_stalwart_to_v1),
@@ -14443,11 +14841,47 @@ _stalwart_installed_version() {
   echo "${v:-unknown}"
 }
 
+# _stalwart_with_role_permissions <start|restart> — starts jabali-stalwart with
+# STALWART_UPDATE_ROLE_PERMISSIONS=true for that start only. Stalwart writes
+# its default roles once, on a store's first start, so a store from an older
+# 1.x (or one the migration tool copied) lacks the permissions later releases
+# give those roles (1.1: passkeys; 1.2: mail rules, blocked/safe senders,
+# calendar settings, Exchange) until a start with this variable adds them. It
+# only adds; what the User-role lockdown disables stays disabled
+# (disabledPermissions wins over granted ones).
+_stalwart_with_role_permissions() {
+  local rc=0
+  systemctl set-environment STALWART_UPDATE_ROLE_PERMISSIONS=true || true
+  systemctl "$1" jabali-stalwart || rc=$?
+  systemctl unset-environment STALWART_UPDATE_ROLE_PERMISSIONS || true
+  return "$rc"
+}
+
+# _stalwart_relock_user_role — runs the User-role lockdown against the binary
+# that was just put live. The update's JMAP apply ran it earlier, against the
+# old binary, which refuses permissions it does not know (1.1's passkeys).
+_stalwart_relock_user_role() {
+  local token_file=/etc/jabali-panel/stalwart-admin.token probe port
+  [[ -r "$token_file" ]] || return 0
+  if ! probe="$(_stalwart_wait_jmap_port 30)"; then
+    _warn "Stalwart did not answer within 30s of the restart; the User-role lockdown runs on the next 'jabali update'"
+    return 0
+  fi
+  read -r port _ <<<"$probe"
+  converge_stalwart_user_role_lockdown "$port" "$(cat "$token_file")" || true
+}
+
 # _stalwart_restart_if_active <version> — puts a just-installed binary live.
 _stalwart_restart_if_active() {
   if systemctl is-active --quiet jabali-stalwart 2>/dev/null; then
-    systemctl restart jabali-stalwart \
-      || _warn "jabali-stalwart restart failed after binary upgrade — check 'journalctl -u jabali-stalwart'"
+    if [[ "$1" =~ ^[1-9] ]]; then
+      _stalwart_with_role_permissions restart \
+        || _warn "jabali-stalwart restart failed after binary upgrade — check 'journalctl -u jabali-stalwart'"
+      _stalwart_relock_user_role
+    else
+      systemctl restart jabali-stalwart \
+        || _warn "jabali-stalwart restart failed after binary upgrade — check 'journalctl -u jabali-stalwart'"
+    fi
     _ok "jabali-stalwart restarted on Stalwart $1"
   fi
 }
@@ -14845,6 +15279,16 @@ install_stalwart_apply() {
     FLUSH PRIVILEGES;
   "
   _ok "Stalwart MariaDB user provisioned: ${stalwart_db_user} (SELECT on mailboxes, domains, email_forwarders, mail_groups, mail_group_members, users(id, suspended))"
+  # GH #1833: queryRecipient reads mail_group_external_members (migration
+  # 000347), and a query on a table this user cannot read fails every lookup.
+  # The plan below writes that query on a fresh install, so grant the table
+  # first. On an update this runs before `migrate up` and the table may not
+  # exist yet: the Directory converger grants it once it does, and leaves it
+  # out of the query until then.
+  if [[ "$(mariadb -N -B -e "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = 'jabali_panel' AND TABLE_NAME = 'mail_group_external_members'" 2>/dev/null || true)" == "1" ]]; then
+    mariadb -e "GRANT SELECT ON jabali_panel.mail_group_external_members TO '${stalwart_db_user}'@'localhost'" \
+      || _warn "could not grant ${stalwart_db_user} SELECT on mail_group_external_members — the Directory converger retries"
+  fi
 
   local admin_token_file="/etc/jabali-panel/stalwart-admin.token"
   if [[ ! -f "$admin_token_file" ]]; then
@@ -15121,7 +15565,7 @@ print(sys.argv[1] if sys.argv[1] in sql else (sql[0] if sql else ""))' "$auth_di
   fi
 
   local query_login="SELECT m.email_cached, m.password_hash FROM mailboxes m JOIN domains d ON d.id = m.domain_id WHERE m.email_cached = ? AND m.is_disabled = 0 AND d.ownership_status = 'verified' AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = d.user_id AND u.suspended = 1)"
-  local query_recipient="SELECT u.email_cached, u.password_hash FROM (SELECT ? AS lookup) input JOIN (SELECT m.email_cached AS email_cached, m.password_hash AS password_hash, m.email_cached AS match_key FROM mailboxes m JOIN domains md ON md.id = m.domain_id WHERE m.is_disabled = 0 AND m.send_only = 0 AND md.ownership_status = 'verified' UNION ALL SELECT mb.email_cached, mb.password_hash, g.email_cached AS match_key FROM mail_groups g JOIN domains gd ON gd.id = g.domain_id JOIN mail_group_members gm ON gm.group_id = g.id JOIN mailboxes mb ON mb.id = gm.mailbox_id JOIN domains mbd ON mbd.id = mb.domain_id WHERE g.has_mailbox = 1 AND (g.group_kind <> 'distribution' OR g.internal_only = 1) AND mb.is_disabled = 0 AND mb.send_only = 0 AND gd.ownership_status = 'verified' AND mbd.ownership_status = 'verified') u ON (u.match_key = input.lookup OR u.email_cached = (SELECT mb2.email_cached FROM email_forwarders f JOIN domains d ON d.id = f.domain_id JOIN mailboxes mb2 ON mb2.id = f.mailbox_id WHERE f.enabled = 1 AND f.type = 'alias' AND f.mailbox_id IS NOT NULL AND d.ownership_status = 'verified' AND CONCAT(f.local_part, '@', d.name) = input.lookup AND NOT EXISTS (SELECT 1 FROM mailboxes xo WHERE xo.domain_id = f.domain_id AND xo.local_part = f.local_part) LIMIT 1) OR u.match_key = (SELECT pm.email_cached FROM domains pd JOIN domains hd ON hd.is_panel_primary = 1 JOIN mailboxes pm ON pm.domain_id = hd.id WHERE pm.local_part = 'postmaster' AND pd.email_enabled = 1 AND pd.ownership_status = 'verified' AND CONCAT('postmaster@', pd.name) = input.lookup AND NOT EXISTS (SELECT 1 FROM mailboxes xm WHERE xm.domain_id = pd.id AND xm.local_part = 'postmaster') AND NOT EXISTS (SELECT 1 FROM email_forwarders xf WHERE xf.domain_id = pd.id AND xf.local_part = 'postmaster') AND NOT EXISTS (SELECT 1 FROM mail_groups xg WHERE xg.email_cached = input.lookup) LIMIT 1))"
+  local query_recipient="SELECT u.email_cached, u.password_hash FROM (SELECT ? AS lookup) input JOIN (SELECT m.email_cached AS email_cached, m.password_hash AS password_hash, m.email_cached AS match_key FROM mailboxes m JOIN domains md ON md.id = m.domain_id WHERE m.is_disabled = 0 AND m.send_only = 0 AND md.ownership_status = 'verified' UNION ALL SELECT mb.email_cached, mb.password_hash, g.email_cached AS match_key FROM mail_groups g JOIN domains gd ON gd.id = g.domain_id JOIN mail_group_members gm ON gm.group_id = g.id JOIN mailboxes mb ON mb.id = gm.mailbox_id JOIN domains mbd ON mbd.id = mb.domain_id WHERE g.has_mailbox = 1 AND (g.group_kind <> 'distribution' OR g.internal_only = 1) AND mb.is_disabled = 0 AND mb.send_only = 0 AND gd.ownership_status = 'verified' AND mbd.ownership_status = 'verified' UNION ALL SELECT pm.email_cached, pm.password_hash, g.email_cached AS match_key FROM mail_groups g JOIN domains gd ON gd.id = g.domain_id JOIN domains hd ON hd.is_panel_primary = 1 JOIN mailboxes pm ON pm.domain_id = hd.id WHERE g.group_kind = 'distribution' AND pm.local_part = 'postmaster' AND gd.ownership_status = 'verified' AND EXISTS (SELECT 1 FROM mail_group_external_members xe WHERE xe.group_id = g.id)) u ON (u.match_key = input.lookup OR u.email_cached = (SELECT mb2.email_cached FROM email_forwarders f JOIN domains d ON d.id = f.domain_id JOIN mailboxes mb2 ON mb2.id = f.mailbox_id WHERE f.enabled = 1 AND f.type = 'alias' AND f.mailbox_id IS NOT NULL AND d.ownership_status = 'verified' AND CONCAT(f.local_part, '@', d.name) = input.lookup AND NOT EXISTS (SELECT 1 FROM mailboxes xo WHERE xo.domain_id = f.domain_id AND xo.local_part = f.local_part) LIMIT 1) OR u.match_key = (SELECT pm.email_cached FROM domains pd JOIN domains hd ON hd.is_panel_primary = 1 JOIN mailboxes pm ON pm.domain_id = hd.id WHERE pm.local_part = 'postmaster' AND pd.email_enabled = 1 AND pd.ownership_status = 'verified' AND CONCAT('postmaster@', pd.name) = input.lookup AND NOT EXISTS (SELECT 1 FROM mailboxes xm WHERE xm.domain_id = pd.id AND xm.local_part = 'postmaster') AND NOT EXISTS (SELECT 1 FROM email_forwarders xf WHERE xf.domain_id = pd.id AND xf.local_part = 'postmaster') AND NOT EXISTS (SELECT 1 FROM mail_groups xg WHERE xg.email_cached = input.lookup) LIMIT 1))"
   local query_aliases="SELECT a.alias FROM (SELECT ? AS lookup) input JOIN (SELECT CONCAT(f.local_part, '@', d.name) AS alias, m.email_cached AS owner FROM email_forwarders f JOIN domains d ON d.id = f.domain_id JOIN mailboxes m ON m.id = f.mailbox_id WHERE f.enabled = 1 AND f.type = 'alias' AND d.ownership_status = 'verified' AND NOT EXISTS (SELECT 1 FROM mailboxes xo WHERE xo.domain_id = f.domain_id AND xo.local_part = f.local_part) UNION ALL SELECT CONCAT('postmaster@', pd.name) AS alias, pm.email_cached AS owner FROM domains pd JOIN domains hd ON hd.is_panel_primary = 1 JOIN mailboxes pm ON pm.domain_id = hd.id WHERE pm.local_part = 'postmaster' AND pd.email_enabled = 1 AND pd.ownership_status = 'verified' AND NOT EXISTS (SELECT 1 FROM mailboxes xm WHERE xm.domain_id = pd.id AND xm.local_part = 'postmaster') AND NOT EXISTS (SELECT 1 FROM email_forwarders xf WHERE xf.domain_id = pd.id AND xf.local_part = 'postmaster') AND NOT EXISTS (SELECT 1 FROM mail_groups xg WHERE xg.email_cached = CONCAT('postmaster@', pd.name))) a ON a.owner = input.lookup"
 
   local have_ownership
@@ -15131,6 +15575,26 @@ print(sys.argv[1] if sys.argv[1] in sql else (sql[0] if sql else ""))' "$auth_di
     query_login="SELECT m.email_cached, m.password_hash FROM mailboxes m WHERE m.email_cached = ? AND m.is_disabled = 0 AND NOT EXISTS (SELECT 1 FROM domains d JOIN users u ON u.id = d.user_id WHERE d.id = m.domain_id AND u.suspended = 1)"
     query_recipient="SELECT u.email_cached, u.password_hash FROM (SELECT ? AS lookup) input JOIN (SELECT m.email_cached AS email_cached, m.password_hash AS password_hash, m.email_cached AS match_key FROM mailboxes m WHERE m.is_disabled = 0 AND m.send_only = 0 UNION ALL SELECT mb.email_cached, mb.password_hash, g.email_cached AS match_key FROM mail_groups g JOIN mail_group_members gm ON gm.group_id = g.id JOIN mailboxes mb ON mb.id = gm.mailbox_id WHERE g.has_mailbox = 1 AND (g.group_kind <> 'distribution' OR g.internal_only = 1) AND mb.is_disabled = 0 AND mb.send_only = 0) u ON (u.match_key = input.lookup OR u.email_cached = (SELECT mb2.email_cached FROM email_forwarders f JOIN domains d ON d.id = f.domain_id JOIN mailboxes mb2 ON mb2.id = f.mailbox_id WHERE f.enabled = 1 AND f.type = 'alias' AND f.mailbox_id IS NOT NULL AND CONCAT(f.local_part, '@', d.name) = input.lookup AND NOT EXISTS (SELECT 1 FROM mailboxes xo WHERE xo.domain_id = f.domain_id AND xo.local_part = f.local_part) LIMIT 1) OR u.match_key = (SELECT pm.email_cached FROM domains pd JOIN domains hd ON hd.is_panel_primary = 1 JOIN mailboxes pm ON pm.domain_id = hd.id WHERE pm.local_part = 'postmaster' AND pd.email_enabled = 1 AND CONCAT('postmaster@', pd.name) = input.lookup AND NOT EXISTS (SELECT 1 FROM mailboxes xm WHERE xm.domain_id = pd.id AND xm.local_part = 'postmaster') AND NOT EXISTS (SELECT 1 FROM email_forwarders xf WHERE xf.domain_id = pd.id AND xf.local_part = 'postmaster') AND NOT EXISTS (SELECT 1 FROM mail_groups xg WHERE xg.email_cached = input.lookup) LIMIT 1))"
     query_aliases="SELECT a.alias FROM (SELECT ? AS lookup) input JOIN (SELECT CONCAT(f.local_part, '@', d.name) AS alias, m.email_cached AS owner FROM email_forwarders f JOIN domains d ON d.id = f.domain_id JOIN mailboxes m ON m.id = f.mailbox_id WHERE f.enabled = 1 AND f.type = 'alias' AND NOT EXISTS (SELECT 1 FROM mailboxes xo WHERE xo.domain_id = f.domain_id AND xo.local_part = f.local_part) UNION ALL SELECT CONCAT('postmaster@', pd.name) AS alias, pm.email_cached AS owner FROM domains pd JOIN domains hd ON hd.is_panel_primary = 1 JOIN mailboxes pm ON pm.domain_id = hd.id WHERE pm.local_part = 'postmaster' AND pd.email_enabled = 1 AND NOT EXISTS (SELECT 1 FROM mailboxes xm WHERE xm.domain_id = pd.id AND xm.local_part = 'postmaster') AND NOT EXISTS (SELECT 1 FROM email_forwarders xf WHERE xf.domain_id = pd.id AND xf.local_part = 'postmaster') AND NOT EXISTS (SELECT 1 FROM mail_groups xg WHERE xg.email_cached = CONCAT('postmaster@', pd.name))) a ON a.owner = input.lookup"
+  fi
+
+  # GH #1833: a distribution list with outside addresses is a Group account
+  # whose Sieve redirects to its recipients, like an internal-only list, and
+  # Stalwart takes mail for a Group account's address only when this query
+  # returns a user row for it (ADR-0132). Such a list may have no member
+  # mailbox, so while it has an outside address its address resolves to the
+  # panel-primary postmaster row; delivery still goes to the list's own
+  # account, which owns the address. The branch reads
+  # mail_group_external_members (migration 000347). A query naming a table
+  # the Stalwart user cannot read fails every lookup, so the grant comes
+  # first, and while the table is missing (before `migrate up`) or the grant
+  # fails, the branch is left out.
+  local external_branch=" UNION ALL SELECT pm.email_cached, pm.password_hash, g.email_cached AS match_key FROM mail_groups g JOIN domains gd ON gd.id = g.domain_id JOIN domains hd ON hd.is_panel_primary = 1 JOIN mailboxes pm ON pm.domain_id = hd.id WHERE g.group_kind = 'distribution' AND pm.local_part = 'postmaster' AND gd.ownership_status = 'verified' AND EXISTS (SELECT 1 FROM mail_group_external_members xe WHERE xe.group_id = g.id)"
+  local have_external
+  have_external="$(mariadb -N -B -e "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = 'jabali_panel' AND TABLE_NAME = 'mail_group_external_members'" 2>/dev/null || true)"
+  if [[ "$have_external" != "1" ]] \
+    || ! mariadb -e "GRANT SELECT ON jabali_panel.mail_group_external_members TO 'jabali-stalwart-ro'@'localhost'" >/dev/null 2>&1; then
+    _warn "Stalwart cannot read mail_group_external_members yet (not migrated, or the grant failed) — a distribution list with outside addresses gets no mail until it can"
+    query_recipient="${query_recipient/"$external_branch"/}"
   fi
 
   local patch_json
@@ -15312,6 +15776,15 @@ PY
 # was disabled or lowered. Debug and trace both carry the debug events, so
 # either is left alone. ansi must stay off: colour codes break the parser.
 #
+# It also excludes the debug events no scenario reads (NOISE), which Stalwart
+# logs for every admin JMAP request the panel makes: on a busy box they were
+# most of the system journal, which then kept only hours of logs. The names
+# follow the Stalwart version: 1.0 renamed store.cache-hit to cache.hit (1.0.2
+# refuses the old name; checked on the test box, 2026-11-09). Excluding them
+# is best effort: a refused list is a warning, and the feed for CrowdSec
+# still counts as converged. Events an admin excluded stay excluded.
+# http.request-url stays: the HTTP scan scenario reads it.
+#
 # A new or changed tracer takes effect at the Stalwart restart that
 # _install_stalwart_apply_plan does right after the convergers.
 # Returns 1 when it could not converge.
@@ -15328,14 +15801,19 @@ converge_stalwart_stdout_tracer() {
   fi
 
   _log "converging the Stalwart log feed for CrowdSec (Stdout tracer at debug)"
+  local version
+  version="$("${JABALI_STALWART_BIN:-/usr/local/bin/stalwart}" --version 2>&1 | grep -oP '[0-9]+\.[0-9]+\.[0-9]+' | head -n1 || true)"
   local out rc=0
   out="$(STALWART_URL="http://127.0.0.1:${jmap_port}" \
     STALWART_USER="admin" \
     STALWART_PASSWORD="$admin_token" \
-    python3 - "$cli" 2>&1 <<'PY'
+    python3 - "$cli" "$version" 2>&1 <<'PY'
 import json, subprocess, sys
 
-cli = sys.argv[1]
+cli, version = sys.argv[1], sys.argv[2]
+# Debug events no CrowdSec scenario reads, one or more per admin JMAP request.
+NOISE = ("store.cache-hit" if version.startswith("0.") else "cache.hit",
+         "jmap.method-call", "http.connection-start", "http.connection-end")
 # The same tracer the apply plan creates (#jabali-mail-bf-stdout).
 WANT = {"@type": "Stdout", "enable": True, "level": "debug",
         "lossy": False, "ansi": False, "buffered": False}
@@ -15355,31 +15833,58 @@ def good(t):
     return t.get("enable") is True and t.get("level") in OK_LEVELS and t.get("ansi") is not True
 
 
+def quiet(t):
+    return t.get("eventsPolicy") == "exclude" and all((t.get("events") or {}).get(e) for e in NOISE)
+
+
+def stdout_tracers():
+    rows = [json.loads(l) for l in cli_run("query", "Tracer", "--json", "--fields", "@type,enable,level,ansi,eventsPolicy,events").splitlines() if l.strip()]
+    return [r for r in rows if r.get("@type") == "Stdout"]
+
+
+changed = []
 try:
-    rows = [json.loads(l) for l in cli_run("query", "Tracer", "--json", "--fields", "@type,enable,level,ansi").splitlines() if l.strip()]
-    stdout = [r for r in rows if r.get("@type") == "Stdout"]
-    if any(good(t) for t in stdout):
-        print("UNCHANGED")
-    elif stdout:
-        cli_run("update", "Tracer", stdout[0]["id"], "--stdin", payload=FIX)
-        print("CHANGED updated")
-    else:
+    stdout = stdout_tracers()
+    if not stdout:
         cli_run("create", "Tracer", "--stdin", payload=WANT)
-        print("CHANGED created")
+        changed.append("created")
+        stdout = stdout_tracers()
+    t = next((x for x in stdout if good(x)), stdout[0])
+    if not good(t):
+        cli_run("update", "Tracer", t["id"], "--stdin", payload=FIX)
+        changed.append("updated")
 except Exception as e:  # noqa: BLE001 - report any failure to the shell
     print("ERROR %s" % e)
     sys.exit(1)
+
+# Best effort, apart from the feed itself.
+refused = ""
+if not quiet(t):
+    events = dict(t.get("events") or {}) if t.get("eventsPolicy") == "exclude" else {}
+    events.update({e: True for e in NOISE})
+    try:
+        cli_run("update", "Tracer", t["id"], "--stdin", payload={"eventsPolicy": "exclude", "events": events})
+        changed.append("per-request debug events left out")
+    except Exception as e:  # noqa: BLE001
+        refused = str(e)
+print("CHANGED %s" % ", ".join(changed) if changed else "UNCHANGED")
+if refused:
+    print("NOISE %s" % refused)
 PY
   )" || rc=$?
-  case "$rc:$out" in
+  local first="${out%%$'\n'*}"
+  case "$rc:$first" in
     0:UNCHANGED*)
       _ok "Stalwart log feed for CrowdSec already in place" ;;
     0:CHANGED*)
-      _ok "Stalwart log feed for CrowdSec ${out#CHANGED } (Stdout tracer at debug); takes effect at the Stalwart restart" ;;
+      _ok "Stalwart log feed for CrowdSec: ${first#CHANGED } (Stdout tracer at debug); takes effect at the Stalwart restart" ;;
     *)
       _warn "Stalwart log feed for CrowdSec not converged: ${out} — CrowdSec cannot ban mail login brute force"
       return 1 ;;
   esac
+  if [[ "$out" == *$'\n'"NOISE "* ]]; then
+    _warn "Stalwart kept logging its per-request debug events to the journal: ${out#*$'\n'NOISE } (the log feed for CrowdSec is unaffected)"
+  fi
 }
 
 # converge_stalwart_delivery_tracer_level — keeps the delivery Log tracer
@@ -15479,6 +15984,86 @@ stalwart_cache_sizes_mb() {
     return 0
   fi
   printf '%s %s %s\n' "$((320 * budget / 1344))" "$((512 * budget / 1344))" "$((512 * budget / 1344))"
+}
+
+# converge_stalwart_user_role_lockdown <jmap port> <admin token> — GH #1581.
+#
+# Stalwart's built-in "User" role enables jmapPrincipalQuery plus the WebDAV
+# principal-search family, so any authenticated mailbox can enumerate every
+# account on the server across ALL domains. The Bulwark calendar/file share
+# picker and recipient autocomplete surface this, but the leak is the JMAP/DAV
+# endpoint itself — a user can query it directly with any JMAP client.
+# Per-domain isolation via Stalwart tenants is Enterprise-only; on the OSS
+# edition the lever is to disable the enumeration permissions on the User role.
+# disabledPermissions takes precedence over enabled/inherited perms, so this
+# fails closed. Get + GetAvailability stay enabled (they require a known
+# principal id and so can't enumerate) to preserve self-account reads and
+# free/busy lookups. Trade-off: in-webmail sharing-by-search stops working,
+# since Bulwark resolves share targets through the same query — accepted,
+# because cross-tenant enumeration is a data-isolation leak.
+#
+# The same patch disables API keys (sysApiKey*) and passkeys (sysPasskey*,
+# Stalwart 1.1+). Stalwart checks both itself, not against the panel's
+# database, so either kept working after the panel changed the password,
+# disabled the mailbox or suspended its owner; the panel offers no use for
+# them. A passkey signs in without the password or the second factor. The
+# reconciler removes any API keys that exist. App passwords stay enabled: the
+# panel's webmail sign-in ("Open webmail", admin impersonation) creates one for
+# the mailbox, and the panel removes them itself on those changes. The patch
+# replaces the whole set, so every disabled permission is listed here. A
+# Stalwart older than 1.1 refuses the whole patch over the passkey names it does
+# not know, so it gets the set without them.
+#
+# Resolves the built-in User role by description (its id is not guaranteed
+# stable) instead of hardcoding it. Runs on every install/update run from
+# _install_stalwart_apply_plan, and again after an update puts a newer binary
+# live (_stalwart_relock_user_role). Returns 1 when the role was not locked.
+converge_stalwart_user_role_lockdown() {
+  local jmap_port="${1:-8446}"
+  local admin_token="${2:-}"
+  local cli="${JABALI_STALWART_CLI:-/usr/local/bin/stalwart-cli}"
+  _log "converging Stalwart User-role principal-enumeration lockdown (GH #1581)"
+  local user_role_id
+  user_role_id="$(STALWART_URL="http://127.0.0.1:${jmap_port}" \
+    STALWART_USER="admin" \
+    STALWART_PASSWORD="$admin_token" \
+    "$cli" query x:Role --json 2>/dev/null \
+    | python3 -c 'import json,sys
+# stalwart-cli emits NDJSON (one object per line). Pick the global built-in
+# "User" role: description=="User" and no tenant. Empty output => leave the
+# role untouched (fail safe — we never disable enumeration on the wrong role).
+roles = [json.loads(l) for l in sys.stdin if l.strip()]
+u = [r for r in roles if r.get("description") == "User" and not r.get("memberTenantId")]
+print(u[0]["id"] if u else "")' 2>/dev/null || true)"
+  if [[ -z "$user_role_id" ]]; then
+    _warn "could not resolve the built-in Stalwart User role — skipping principal-enumeration lockdown (GH #1581); cross-domain enumeration may persist"
+    return 1
+  fi
+  # Object-of-bools is how Stalwart serializes a set<Permission> (see
+  # `stalwart-cli get x:Role <id> --json`); an array is rejected.
+  local base='"jmapPrincipalQuery":true,"jmapPrincipalQueryChanges":true,"jmapPrincipalChanges":true,"davPrincipalList":true,"davPrincipalMatch":true,"davPrincipalSearch":true,"davPrincipalSearchPropSet":true,"sysApiKeyCreate":true,"sysApiKeyUpdate":true,"sysApiKeyGet":true,"sysApiKeyQuery":true,"sysApiKeyDestroy":true'
+  local passkeys='"sysPasskeyCreate":true,"sysPasskeyUpdate":true,"sysPasskeyGet":true,"sysPasskeyQuery":true,"sysPasskeyDestroy":true'
+  local out
+  if out="$(STALWART_URL="http://127.0.0.1:${jmap_port}" \
+    STALWART_USER="admin" \
+    STALWART_PASSWORD="$admin_token" \
+    "$cli" update x:Role "$user_role_id" --json "{\"disabledPermissions\":{${base},${passkeys}}}" 2>&1)"; then
+    _ok "Stalwart User role: cross-domain principal enumeration, API keys and passkeys disabled (id=${user_role_id}; GH #1581)"
+    return 0
+  fi
+  # Only the refusal of an unknown permission name (a Stalwart before 1.1,
+  # which has no passkeys) gets the set without them; any other failure keeps
+  # the set the role already has.
+  if [[ "$out" == *invalidPatch* && "$out" == *"Invalid key"* ]] \
+    && STALWART_URL="http://127.0.0.1:${jmap_port}" \
+      STALWART_USER="admin" \
+      STALWART_PASSWORD="$admin_token" \
+      "$cli" update x:Role "$user_role_id" --json "{\"disabledPermissions\":{${base}}}" >/dev/null 2>&1; then
+    _ok "Stalwart User role: cross-domain principal enumeration and API keys disabled (id=${user_role_id}; GH #1581; this Stalwart has no passkeys)"
+    return 0
+  fi
+  _warn "Stalwart User-role principal lockdown failed for id ${user_role_id} — cross-domain enumeration may persist; inspect with 'stalwart-cli get x:Role ${user_role_id} --json'"
+  return 1
 }
 
 # converge_stalwart_cache_sizes — sets Stalwart 1.0's messages, messagesLarge
@@ -15634,6 +16219,54 @@ PY
   esac
 }
 
+# _stalwart_wait_jmap_port <max seconds> — poll /jmap/session on 8446, then
+# 8080, until one answers below 500. Prints "<port> <http status> <seconds
+# waited>"; returns 1 on timeout. 401 counts: the HTTP layer is up.
+_stalwart_wait_jmap_port() {
+  local max_wait="$1" waited=0 p status
+  while (( waited < max_wait )); do
+    for p in 8446 8080; do
+      # `|| true`: curl exits 7 on "connection refused" while Stalwart binds.
+      status="$(curl -sS -o /dev/null -w '%{http_code}' --connect-timeout 2 -m 3 \
+        "http://127.0.0.1:${p}/jmap/session" 2>/dev/null || true)"
+      if [[ "${status:-000}" =~ ^[234][0-9][0-9]$ ]]; then
+        echo "$p $status $waited"
+        return 0
+      fi
+    done
+    sleep 1
+    waited=$((waited + 1))
+  done
+  return 1
+}
+
+# _stalwart_admin_token_ok <port> <admin token> — does the Stalwart on <port>
+# accept the admin token the way stalwart-cli and the agent send it (HTTP
+# Basic, user admin)? /jmap/session answers 200 without credentials too, so
+# only an authenticated request tells. The token reaches curl on stdin.
+_stalwart_admin_token_ok() {
+  local code
+  code="$(printf 'user = "admin:%s"\n' "$2" | curl -sS -o /dev/null -w '%{http_code}' \
+    --connect-timeout 2 -m 5 -K - "http://127.0.0.1:${1}/jmap/session" 2>/dev/null || true)"
+  [[ "$code" =~ ^2[0-9][0-9]$ ]]
+}
+
+# _stalwart_apply_non_idempotent <apply output> — what in a FAILED
+# `stalwart-cli apply --continue-on-error` is not an idempotent re-run.
+# Each failed operation prints a line starting with ✗; primaryKeyViolation
+# means the object exists from a prior apply. The trailing "error: apply
+# completed with N failed operation(s)" only restates the exit code. A
+# failure with no ✗ line ran no operation at all (stalwart-cli 1.0.14 on a
+# refused token prints only "error: authentication failed (HTTP 401)"), so
+# its error: lines are returned. Empty output = idempotent.
+_stalwart_apply_non_idempotent() {
+  if ! grep -q '^✗' <<<"$1"; then
+    grep -E '^error:' <<<"$1" || echo "stalwart-cli apply failed before any operation ran"
+    return 0
+  fi
+  grep '^✗' <<<"$1" | grep -v 'primaryKeyViolation' || true
+}
+
 # _install_stalwart_apply_plan starts Stalwart (if not already running),
 # waits for /jmap to be reachable, runs stalwart-cli apply against the
 # rendered plan, then deletes factory listeners and restarts. Idempotent:
@@ -15663,34 +16296,35 @@ _install_stalwart_apply_plan() {
   # built-in default HTTP port 8080. On every subsequent run the
   # registry holds the plan's `127.0.0.1:8446` listener, so 8446 is the
   # management port. We probe both and apply against whichever answers.
-  local jmap_port=""
-  local jmap_status=""
-  local waited=0
-  local max_wait=30
-  while (( waited < max_wait )); do
-    for p in 8446 8080; do
-      local status
-      # `|| true` is load-bearing: curl exits 7 on "connection refused"
-      # which is expected while Stalwart is still binding its listeners.
-      # Under `set -euo pipefail`, the bare assignment would abort the
-      # script on the first refused port before we ever get to try :8080.
-      status="$(curl -sS -o /dev/null -w '%{http_code}' --connect-timeout 2 -m 3 \
-        "http://127.0.0.1:${p}/jmap/session" 2>/dev/null || true)"
-      status="${status:-000}"
-      if [[ "$status" =~ ^[234][0-9][0-9]$ ]]; then
-        jmap_port="$p"
-        jmap_status="$status"
-        break 2
-      fi
-    done
-    sleep 1
-    waited=$((waited + 1))
-  done
-  if [[ -z "$jmap_port" ]]; then
-    _err "Stalwart /jmap did not come up on 8446 or 8080 within ${max_wait}s — check 'journalctl -u jabali-stalwart'"
+  local jmap_port="" jmap_status="" waited=0 probe
+  if ! probe="$(_stalwart_wait_jmap_port 30)"; then
+    _err "Stalwart /jmap did not come up on 8446 or 8080 within 30s — check 'journalctl -u jabali-stalwart'"
     _die "Stalwart bootstrap timed out"
   fi
+  read -r jmap_port jmap_status waited <<<"$probe"
   _ok "Stalwart /jmap ready on :${jmap_port} (HTTP ${jmap_status}) after ${waited}s"
+
+  # A Stalwart started before config.json and stalwart.env were written (a
+  # unit an older update left enabled, started by the panel mid-install)
+  # runs in bootstrap mode on :8080 with a temporary admin password. It
+  # answers the probe above, but every apply and converger call gets 401.
+  # A token rotated since its last start looks the same. A restart makes it
+  # read both files.
+  if ! _stalwart_admin_token_ok "$jmap_port" "$admin_token"; then
+    _warn "Stalwart on :${jmap_port} refuses the admin token (started before its config was written?); restarting it"
+    systemctl restart jabali-stalwart.service
+    if ! probe="$(_stalwart_wait_jmap_port 30)"; then
+      _die "Stalwart did not come back within 30s of the restart — check 'journalctl -u jabali-stalwart'"
+    fi
+    read -r jmap_port jmap_status waited <<<"$probe"
+    if _stalwart_admin_token_ok "$jmap_port" "$admin_token"; then
+      _ok "Stalwart accepts the admin token on :${jmap_port} after the restart"
+    else
+      # Not fatal here: an update carries on as before (its convergers warn),
+      # and a first apply stops below on the 401.
+      _warn "Stalwart on :${jmap_port} still refuses the admin token in /etc/jabali-panel/stalwart-admin.token; mail management calls will fail"
+    fi
+  fi
 
   # If Stalwart is serving on :8446 we know the plan is already applied
   # (that's the whole point of the 8080→restart→8446 dance below). Re-
@@ -15766,16 +16400,8 @@ _install_stalwart_apply_plan() {
   printf '%s\n' "$apply_out" | tail -20
 
   if (( apply_rc != 0 )); then
-    # Inspect every per-operation failure line (starts with ✗) and
-    # categorize: primaryKeyViolation = idempotent (object already
-    # exists from a prior apply), anything else = real error. Ignore
-    # the trailing `error: apply completed with N failed operation(s)`
-    # summary — it's just a restatement of rc!=0 and tells us nothing
-    # about whether the underlying failures are idempotent.
     local non_idempotent_errs
-    non_idempotent_errs="$(printf '%s\n' "$apply_out" \
-      | grep '^✗' \
-      | grep -v 'primaryKeyViolation' || true)"
+    non_idempotent_errs="$(_stalwart_apply_non_idempotent "$apply_out")"
     if [[ -n "$non_idempotent_errs" ]]; then
       _err "stalwart-cli apply reported non-idempotent failures:"
       printf '  %s\n' "$non_idempotent_errs" >&2
@@ -15856,62 +16482,9 @@ _install_stalwart_apply_plan() {
     _warn "Stalwart SieveUserInterpreter update failed — multi-target forwards may drop all but the first redirect; inspect with 'stalwart-cli get x:SieveUserInterpreter --json'"
   fi
 
-  # GH #1581: lock down cross-domain principal enumeration on the default
-  # User role. Stalwart's built-in "User" role enables jmapPrincipalQuery
-  # plus the WebDAV principal-search family, so any authenticated mailbox
-  # can enumerate every account on the server across ALL domains. The
-  # Bulwark calendar/file share picker and recipient autocomplete surface
-  # this, but the leak is the JMAP/DAV endpoint itself — a user can query it
-  # directly with any JMAP client. Per-domain isolation via Stalwart tenants
-  # is Enterprise-only; on the OSS edition the lever is to disable the
-  # enumeration permissions on the User role. disabledPermissions takes
-  # precedence over enabled/inherited perms, so this fails closed. Get +
-  # GetAvailability stay enabled (they require a known principal id and so
-  # can't enumerate) to preserve self-account reads and free/busy lookups.
-  # Trade-off: in-webmail sharing-by-search stops working, since Bulwark
-  # resolves share targets through the same query — accepted, because
-  # cross-tenant enumeration is a data-isolation leak.
-  #
-  # The same patch disables API keys (sysApiKey*). Stalwart checks a
-  # mailbox's API keys itself, not against the panel's database, so a key
-  # kept working after the panel changed the password, disabled the mailbox
-  # or suspended its owner; the panel offers no use for them. The reconciler
-  # removes any that exist. App passwords stay enabled: the panel's webmail
-  # sign-in ("Open webmail", admin impersonation) creates one for the
-  # mailbox, and the panel removes them itself on those changes. The patch
-  # replaces the whole set, so every disabled permission is listed here.
-  #
-  # Resolve the built-in User role by description (its id is not guaranteed
-  # stable) instead of hardcoding it. Runs on every install/update run,
-  # regardless of skip_apply, like the convergers above.
-  _log "converging Stalwart User-role principal-enumeration lockdown (GH #1581)"
-  local user_role_id
-  user_role_id="$(STALWART_URL="http://127.0.0.1:${jmap_port}" \
-    STALWART_USER="admin" \
-    STALWART_PASSWORD="$admin_token" \
-    /usr/local/bin/stalwart-cli query x:Role --json 2>/dev/null \
-    | python3 -c 'import json,sys
-# stalwart-cli emits NDJSON (one object per line). Pick the global built-in
-# "User" role: description=="User" and no tenant. Empty output => leave the
-# role untouched (fail safe — we never disable enumeration on the wrong role).
-roles = [json.loads(l) for l in sys.stdin if l.strip()]
-u = [r for r in roles if r.get("description") == "User" and not r.get("memberTenantId")]
-print(u[0]["id"] if u else "")' 2>/dev/null || true)"
-  if [[ -z "$user_role_id" ]]; then
-    _warn "could not resolve the built-in Stalwart User role — skipping principal-enumeration lockdown (GH #1581); cross-domain enumeration may persist"
-  else
-    # Object-of-bools is how Stalwart serializes a set<Permission> (see
-    # `stalwart-cli get x:Role <id> --json`); an array is rejected.
-    local princ_patch='{"disabledPermissions":{"jmapPrincipalQuery":true,"jmapPrincipalQueryChanges":true,"jmapPrincipalChanges":true,"davPrincipalList":true,"davPrincipalMatch":true,"davPrincipalSearch":true,"davPrincipalSearchPropSet":true,"sysApiKeyCreate":true,"sysApiKeyUpdate":true,"sysApiKeyGet":true,"sysApiKeyQuery":true,"sysApiKeyDestroy":true}}'
-    if STALWART_URL="http://127.0.0.1:${jmap_port}" \
-      STALWART_USER="admin" \
-      STALWART_PASSWORD="$admin_token" \
-      /usr/local/bin/stalwart-cli update x:Role "$user_role_id" --json "$princ_patch" >/dev/null 2>&1; then
-      _ok "Stalwart User role: cross-domain principal enumeration and API keys disabled (id=${user_role_id}; GH #1581)"
-    else
-      _warn "Stalwart User-role principal lockdown failed for id ${user_role_id} — cross-domain enumeration may persist; inspect with 'stalwart-cli get x:Role ${user_role_id} --json'"
-    fi
-  fi
+  # GH #1581: the User role's lockdown (principal enumeration, API keys,
+  # passkeys). See converge_stalwart_user_role_lockdown.
+  converge_stalwart_user_role_lockdown "$jmap_port" "$admin_token" || true
 
   # Delete factory NetworkListeners ([::]:8080, [::]:443) before restart.
   # stalwart-cli apply is create-only; only an explicit API delete removes
@@ -16273,7 +16846,7 @@ except Exception:
   ln -sfn "$(find "$STALWART_OPT_DIR" -maxdepth 2 -type f -name stalwart | head -n1)" "$STALWART_BIN_LINK"
   _stalwart_mark_store_v1
   _STWM_PHASE=starting
-  systemctl start jabali-stalwart
+  _stalwart_with_role_permissions start
   if ! _stwm_wait_jmap 180; then
     if [[ "$(systemctl is-active jabali-stalwart 2>/dev/null)" != active ]]; then
       _err "Stalwart $STALWART_VERSION did not start on the copied data; switching back to $STALWART_SOURCE_VERSION. Mail it accepted meanwhile stays in the copy. Log: journalctl -u jabali-stalwart"
@@ -16368,7 +16941,7 @@ _installer_marker_held_by_other() {
 # speaks the v0.16 JMAP management API, used by install.sh bootstrap and
 # the reconciler. Idempotent against version reported by --version.
 _install_stalwart_cli() {
-  local cli_version="1.0.14"
+  local cli_version="2.0.1"
   local cli_binary="/usr/local/bin/stalwart-cli"
   local arch="x86_64-unknown-linux-gnu"
   local tarball="stalwart-cli-${arch}.tar.xz"
@@ -16525,7 +17098,7 @@ _install_spam_rules() {
 }
 
 install_bulwark() {
-  local bulwark_version="1.19.1"
+  local bulwark_version="1.22.1"
   local arch="linux-amd64"
   local tarball="bulwark-standalone-${bulwark_version}-${arch}.tar.gz"
   local url="https://github.com/bulwarkmail/webmail/releases/download/${bulwark_version}/${tarball}"
@@ -16703,6 +17276,9 @@ _install_bulwark_systemd() {
   if [[ ! -f "${REPO_DIR}/install/systemd/jabali-webmail.service" ]]; then
     _die "Bulwark systemd unit not found at ${REPO_DIR}/install/systemd/jabali-webmail.service"
   fi
+  local _bw_unit_changed=0
+  cmp -s "${REPO_DIR}/install/systemd/jabali-webmail.service" /etc/systemd/system/jabali-webmail.service \
+    || _bw_unit_changed=1
   install -m 0644 -o root -g root "${REPO_DIR}/install/systemd/jabali-webmail.service" \
     /etc/systemd/system/jabali-webmail.service
 
@@ -16747,6 +17323,12 @@ _install_bulwark_systemd() {
   fi
 
   systemctl daemon-reload
+  # GH #2502: a changed unit (such as the bulwark-branding.env line) only
+  # takes effect when webmail restarts. try-restart leaves a stopped webmail
+  # stopped.
+  if [[ "$_bw_unit_changed" -eq 1 ]]; then
+    systemctl try-restart jabali-webmail.service >/dev/null 2>&1 || true
+  fi
   _ok "jabali-webmail.service installed (disabled — starts on first domain.email_enable)"
   _install_bulwark_env
   _install_bulwark_libravatar_plugin
@@ -17744,7 +18326,7 @@ ensure_crowdsec_firewall_bouncer_lapi_url() {
   if grep -qE '^api_url:[[:space:]]+http://127\.0\.0\.1:8080/?$' "$cfg"; then
     _log "patching firewall-bouncer api_url 8080 -> 8081"
     sed -i 's|^api_url:[[:space:]]\+http://127\.0\.0\.1:8080/\?|api_url: http://127.0.0.1:8081/|' "$cfg"
-    systemctl restart crowdsec-firewall-bouncer 2>/dev/null || \
+    crowdsec_masked || systemctl restart crowdsec-firewall-bouncer 2>/dev/null || \
       _warn "restart crowdsec-firewall-bouncer failed; check journalctl"
   fi
 }
@@ -17790,6 +18372,7 @@ ensure_crowdsec_agent_lapi_url() {
     return 0
   fi
   [[ "${1:-}" == norestart ]] && return 0
+  crowdsec_masked && return 0   # Security module off (GH #2640)
   systemctl restart crowdsec 2>/dev/null \
     || _warn "restart crowdsec failed after the LAPI url fix; check journalctl -u crowdsec"
 }
@@ -17835,7 +18418,7 @@ ensure_crowdsec_bouncer_poll_frequency() {
   if [[ -f "$fw" ]] && grep -qE '^update_frequency:[[:space:]]+10s?$' "$fw"; then
     _log "patching firewall-bouncer update_frequency 10s -> 60s"
     sed -i 's|^update_frequency:[[:space:]]\+10s\?$|update_frequency: 60s|' "$fw"
-    systemctl restart crowdsec-firewall-bouncer 2>/dev/null || \
+    crowdsec_masked || systemctl restart crowdsec-firewall-bouncer 2>/dev/null || \
       _warn "restart crowdsec-firewall-bouncer failed; check journalctl"
     dirty=1
   fi
@@ -18054,6 +18637,35 @@ ensure_snuffleupagus_loadable() {
   return 0
 }
 
+ensure_snuffleupagus_rules_readable() {
+  # Tenant PHP-FPM masters run as the tenant and load the Snuffleupagus rules
+  # from /etc/jabali/snuffleupagus/active.rules. A directory on that path the
+  # tenant can't go through, or a rules file it can't read, makes every tenant
+  # master fail to load PHP on its next reload. install.sh makes both
+  # directories root-owned 0755 and the agent writes the rules 0644; heal a
+  # host that drifted, then restart the running masters so they load again.
+  local changed=0 d f=/etc/jabali/snuffleupagus/active.rules
+  # Never through a link: what it points at isn't ours to change.
+  [[ -L /etc/jabali ]] && return 0
+  for d in /etc/jabali /etc/jabali/snuffleupagus; do
+    [[ -d "$d" && ! -L "$d" ]] || continue
+    if [[ "$(stat -c '%U:%G' "$d" 2>/dev/null)" != "root:root" ]]; then
+      chown root:root "$d" && changed=1
+    fi
+    if [[ "$(stat -c '%a' "$d" 2>/dev/null)" != "755" ]]; then
+      chmod 0755 "$d" && changed=1
+    fi
+  done
+  if [[ -f "$f" && ! -L "$f" && "$(stat -c '%a' "$f" 2>/dev/null)" != "644" ]]; then
+    chmod 0644 "$f" && changed=1
+  fi
+  if [[ "$changed" == "1" ]]; then
+    _log "provision: healed the Snuffleupagus rules path (/etc/jabali root:root 0755, rules 0644)"
+    systemctl try-restart 'jabali-fpm@*.service' >/dev/null 2>&1 || true
+  fi
+  return 0
+}
+
 ensure_jabali_panel_dir_traversable() {
   [[ -d /etc/jabali-panel ]] || return 0
   local cur
@@ -18104,6 +18716,29 @@ ensure_stalwart_not_in_panel_group() {
     systemctl try-restart jabali-stalwart.service >/dev/null 2>&1 || true
     _ok "Stalwart dropped the broad $SERVICE_USER group (JAB-357)"
   fi
+}
+
+# remove_stray_stalwart_unit — a box without the mail module must not keep a
+# jabali-stalwart unit. `jabali update` from a release before the
+# /opt/stalwart gate in its "sync systemd + shims" step copied the unit onto
+# every box, and the panel then enabled and started it: a 217/USER crash loop
+# with OnFailure spam, and a start that raced `--install-module mail` came up
+# in Stalwart's bootstrap mode and broke the install (2026-11-23). Only where
+# Stalwart is absent (no /opt/stalwart and no jabali-mail user), so a host with
+# mail, or one mid-way through installing it, is never touched. Idempotent.
+remove_stray_stalwart_unit() {
+  local opt_dir="${_STALWART_OPT_DIR:-/opt/stalwart}"
+  local unit_dir="${_SYSTEMD_UNIT_DIR:-/etc/systemd/system}"
+  local unit="${unit_dir}/jabali-stalwart.service"
+  [[ -e "$opt_dir" ]] && return 0
+  getent passwd jabali-mail >/dev/null 2>&1 && return 0
+  [[ -f "$unit" ]] || return 0
+  systemctl disable --now jabali-stalwart.service >/dev/null 2>&1 || true
+  rm -f "$unit" "${unit_dir}/multi-user.target.wants/jabali-stalwart.service"
+  rm -rf "${unit}.d"
+  systemctl daemon-reload >/dev/null 2>&1 || true
+  systemctl reset-failed jabali-stalwart.service >/dev/null 2>&1 || true
+  _ok "removed the jabali-stalwart unit from a host without the mail module"
 }
 
 # ensure_webmail_not_in_panel_group — JAB-351/357 criterion 2, webmail twin of
@@ -18250,6 +18885,7 @@ provision_new_software() {
   # anything else in the provision chain touches PHP.
   ensure_jabali_panel_dir_traversable
   ensure_snuffleupagus_loadable
+  ensure_snuffleupagus_rules_readable
   # Upgrade the installed PHP packages now and reload the FPM masters onto
   # the new binary; from then on unattended-upgrades and the apt hook keep
   # PHP and the other vendor packages current (CVE-2026-109618 /
@@ -18272,6 +18908,8 @@ provision_new_software() {
   # every update, so a host that has the DNS module off stops reporting the
   # unconfigured pdns unit as "failed" on the dashboard + Server Status.
   converge_pdns_masking
+  # GH #2640: before anything below reloads crowdsec, so Security off stays off.
+  converge_crowdsec_masking
   # GH #1053: enforce the ftp opt-in on every update — vsftpd masked and
   # ports closed while server_settings.ftp_enabled=0; unmasked + rules
   # healed when on.
@@ -18289,6 +18927,7 @@ provision_new_software() {
   # stray lines into, so pdns starts again.
   ensure_pdns_conf_no_stray_lines
   ensure_pdns_zone_cache
+  ensure_pdns_tcp_limits
   # JAB-350: same reasoning — pin the global AXFR ACL to loopback on update so a
   # permissive global on an existing host stops leaving zones internet-transferable.
   ensure_pdns_axfr_deny
@@ -18310,6 +18949,8 @@ provision_new_software() {
   # group is dead weight for mail and let a mail compromise reach the root Agent
   # socket at the FS layer.
   ensure_stalwart_not_in_panel_group
+  # A stalwart unit an older update copied onto a box without mail.
+  remove_stray_stalwart_unit
 
   # JAB-351/357: same convergence for the Bulwark webmail server. Its own
   # convergence lives inside install_bulwark, which is gated behind the mail
@@ -18335,7 +18976,7 @@ provision_new_software() {
   declare -f seed_panel_mail_lineage_marker >/dev/null && seed_panel_mail_lineage_marker
 
   # JAB-273: self-heal the fleet's zero-swap fragility (kswapd death-spiral that
-  # locked the operator out of newaramaapp) and contain every all-tenant
+  # locked the operator out of a production box) and contain every all-tenant
   # maintenance job in a memory-capped slice. Idempotent; the existing fleet
   # only picks these up on update, so they MUST run here, not just on install.
   ensure_fleet_swap
@@ -18365,6 +19006,10 @@ provision_new_software() {
   # copy; the reconciler re-renders each pool from the installed template on its
   # next tick. Without this, only fresh installs would get the new defaults.
   declare -f install_php_pool_template >/dev/null 2>&1 && install_php_pool_template
+  # GH #2680: masters written before the agent added the reload wait.
+  if declare -f ensure_fpm_process_control_timeout >/dev/null 2>&1; then
+    ensure_fpm_process_control_timeout
+  fi
 
   # GH #254: whois binary backs the admin Domain "Information" modal
   # (domain.whois agent command). Fresh installs get it from
@@ -18711,6 +19356,18 @@ EOF
   if declare -f install_wp_cli >/dev/null 2>&1; then
     ( install_wp_cli ) || _warn "provision: wp-cli install failed (will retry next update)"
   fi
+  # Composer was installed only by install_base_packages, so a box whose
+  # install lost it (no HOME, a failed download) never got it back. Downloads
+  # only when a version is missing; subshell-isolated like wp-cli above.
+  local _upd_php_bin=""
+  if [[ -x "/usr/bin/php${_upd_primary}" ]]; then
+    _upd_php_bin="php${_upd_primary}"
+  elif command -v php >/dev/null 2>&1; then
+    _upd_php_bin="php"
+  fi
+  if [[ -n "$_upd_php_bin" ]] && declare -f ensure_composer_versions >/dev/null 2>&1; then
+    ( ensure_composer_versions "$_upd_php_bin" ) || _warn "provision: Composer install failed (will retry next update)"
+  fi
   if declare -f ensure_wpcli_symlink >/dev/null 2>&1; then
     ensure_wpcli_symlink
   fi
@@ -19021,13 +19678,14 @@ main() {
     print_module_plan
     exit 0
   fi
+  # Requirement checks before anything on the system changes (GH #2612).
+  preflight
   # From here on the panel's module repair waits for this run (see
   # INSTALLER_MARKER).
   mark_installer_running
   # Set the system hostname up front so every downstream step (certs, mail,
   # DNS, panel identity) uses it.
   apply_system_hostname
-  preflight
   # Before ANY download lands in /tmp (Go toolchain, wp-cli, phpMyAdmin,
   # Kratos, Stalwart): make sure the kernel refuses to follow a symlink an
   # unprivileged user planted at one of those predictable root-owned paths.
@@ -19317,7 +19975,7 @@ main() {
     echo "============================================================"
     echo ""
     printf "  URL:       %s\n" "$panel_url"
-    printf "  Username:  %s\n" "$(_derive_admin_username "$JABALI_SEED_EMAIL")"
+    printf "  Username:  %s\n" "${JABALI_SEED_USERNAME:-$(_derive_admin_username "$JABALI_SEED_EMAIL")}"
     printf "  Password:  %s\n" "$JABALI_SEED_PASS"
     if [[ -n "${JABALI_TENANT_SEED_EMAIL:-}" ]]; then
       local tenant_login
@@ -20013,7 +20671,12 @@ SQL
 #   - piped: defaults to $0==$0    → run main (the user clearly invoked
 #                                    it, just via stdin)
 if [[ "${BASH_SOURCE[0]:-$0}" == "${0}" ]]; then
-  if [[ -n "${_cli_uninstall:-}" ]]; then
+  if [[ -n "${_cli_preflight_only:-}" ]]; then
+    # The interactive installer runs this before its first screen, so a
+    # server that is too small stops before any questions (GH #2612).
+    preflight
+    exit 0
+  elif [[ -n "${_cli_uninstall:-}" ]]; then
     uninstall
   elif [[ -n "${_cli_install_module:-}" ]]; then
     install_module "$_cli_install_module"

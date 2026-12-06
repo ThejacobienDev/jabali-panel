@@ -3,6 +3,7 @@
 package app
 
 import (
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/appsecops"
 	"log/slog"
 	"os"
 	"time"
@@ -22,12 +23,14 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/eventsources"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/gitdeploy"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ioncube"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/limitsync"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/middleware"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/notifications"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ownershipops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/pyframeworks"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/reconciler"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/scandrops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/sendasops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/sso"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ssokey"
@@ -212,7 +215,11 @@ type Deps struct {
 	// SendAs pushes the send-as grants to Stalwart (GH #2267). serve.go
 	// builds it and runs its background check; the Send As routes share it.
 	SendAs *sendasops.Syncer
-	Log    *slog.Logger
+	// Scanners is the GH #2503 scanner lifecycle (shared Files resources fed
+	// by an FTP/SFTP drop folder). serve.go builds it and runs its ingest
+	// loop; the scanner routes share it. Nil leaves the routes off.
+	Scanners *scandrops.Deps
+	Log      *slog.Logger
 	// Redis is the shared *redis.Client for the notification dispatcher
 	// (ADR-0056) and future WordPress object-cache (ADR-0059). Wired in
 	// serve.go against cfg.Redis.URL; nil when Redis is disabled (tests,
@@ -299,6 +306,14 @@ const (
 	rateSSOPerSec = 10.0 / 60.0
 	rateSSOBurst  = 10
 
+	// Static tier: GET/HEAD for the SPA's hashed build files under /assets/,
+	// per IP. A cold load fetches about a hundred chunks, and on release boxes
+	// nginx passes every one to the panel (the build only exists embedded in
+	// the binary). 500 at once covers several people behind one address
+	// loading a freshly updated panel together; then 100 a second.
+	rateStaticPerSec = 100.0
+	rateStaticBurst  = 500
+
 	rateLimiterIdleCleanup = 10 * time.Minute
 	rateLimiterSweepEvery  = 5 * time.Minute
 )
@@ -315,6 +330,11 @@ func New() *gin.Engine {
 // only when their dep is non-nil, so early-phase deployments can still boot
 // with a partial Deps.
 func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
+	var wafDeps appsecops.Deps
+	if deps.DB != nil && deps.Agent != nil {
+		wafDeps = appsecops.Deps{Agent: deps.Agent, Exclusions: repository.NewCRSRuleExclusionRepository(deps.DB), HostModes: repository.NewCRSHostModeRepository(deps.DB)}
+	}
+
 	if cfg.Server.Env == config.EnvProduction {
 		gin.SetMode(gin.ReleaseMode)
 	} else {
@@ -368,6 +388,8 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 		ScanBurst:    rateScanBurst,
 		SSORate:      rate.Limit(rateSSOPerSec),
 		SSOBurst:     rateSSOBurst,
+		StaticRate:   rate.Limit(rateStaticPerSec),
+		StaticBurst:  rateStaticBurst,
 	})
 	startRateLimiterSweeper(rl)
 	r.Use(rl.Default())
@@ -446,6 +468,24 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 		})
 	}
 
+	// Mailbox password page (GH #2543): GET/POST /mailbox-password, proxied
+	// from the mail hostnames with webmail on (and reached on the panel
+	// hostname like every root path). A mailbox user changes their own password
+	// by proving the current one; the shared limiter throttles it per address
+	// and per mailbox, and logs the marker CrowdSec bans on.
+	if deps.Mailboxes != nil && deps.Domains != nil && deps.Users != nil {
+		api.RegisterMailboxPasswordRoutes(r, api.MailboxPasswordPageConfig{
+			Mailboxes:       deps.Mailboxes,
+			Domains:         deps.Domains,
+			Users:           deps.Users,
+			SSOKey:          deps.SSOKey,
+			MailCredentials: deps.MailCredentials,
+			Agent:           deps.Agent,
+			Limiter:         rl,
+			Log:             deps.Log,
+		})
+	}
+
 	// Mail-client autoconfiguration (GH #1039). Served from the mail vhost
 	// (autoconfig./autodiscover.<domain>) which proxies /mail/config-v1.1.xml
 	// and /autodiscover/autodiscover.xml here. Public, like the branding +
@@ -477,6 +517,40 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 		// ownership check in the API expects.
 		authMiddleware := middleware.RequireKratosSession(deps.KratosClient, deps.Users)
 
+		// Both DNS surfaces use the same dependencies and record operations.
+		var dnsConfig *api.DNSHandlerConfig
+		if deps.Domains != nil && deps.DNSZones != nil && deps.DNSRecords != nil {
+			dnsConfig = &api.DNSHandlerConfig{
+				Domains:        deps.Domains,
+				Zones:          deps.DNSZones,
+				Records:        deps.DNSRecords,
+				ServerSettings: deps.ServerSettings,
+				Users:          deps.Users,
+				Agent:          deps.Agent,
+			}
+			if deps.Reconciler != nil {
+				dnsConfig.Reconciler = deps.Reconciler
+			}
+		}
+
+		// Both SSL surfaces use the same dependencies and certificate operations.
+		var sslConfig *api.SSLHandlerConfig
+		if deps.Domains != nil && deps.SSLCerts != nil {
+			sslConfig = &api.SSLHandlerConfig{
+				Domains:          deps.Domains,
+				SSLCerts:         deps.SSLCerts,
+				SharedCerts:      deps.SharedCerts,
+				DNSZones:         deps.DNSZones,
+				Agent:            deps.Agent,
+				PanelCerts:       deps.PanelCerts,
+				MailCerts:        deps.MailCerts,
+				ServerSettings:   deps.ServerSettings,
+				WebDomainAliases: deps.WebDomainAliases,
+				Reconciler:       deps.Reconciler,
+				Config:           cfg,
+			}
+		}
+
 		// M44 Automation API public routes mount OUTSIDE the Kratos
 		// session middleware — HMAC is the only auth on
 		// /api/v1/automation/*. Mount BEFORE the auth-protected v1
@@ -493,7 +567,10 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				autoGroup.Use(middleware.StandbyReadOnly(deps.ServerSettings, deps.Log))
 			}
 			api.RegisterAutomation(autoGroup, api.AutomationConfig{
+				AppSecSync:       appsecops.HostSync(wafDeps),
 				AutomationTokens: deps.AutomationTokens,
+				DNS:              dnsConfig,
+				SSL:              sslConfig,
 				Key:              deps.SSOKey,
 				// M44 replay defense — Redis SETNX gate against
 				// captured-request replay. Required in production.
@@ -534,6 +611,7 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				// the DomainHandlerConfig below), so account-create with a
 				// `domain` runs createDomainOp with identical semantics.
 				DomainCreate: api.DomainHandlerConfig{
+					AppSec:  wafDeps,
 					Domains: deps.Domains,
 					// GH #1816: automation creates are pending unless the token
 					// holds assert:domain_ownership.
@@ -758,6 +836,7 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 
 		if deps.Users != nil {
 			api.RegisterUserRoutes(v1, api.UserHandlerConfig{
+				AppSecSync:      appsecops.HostSync(wafDeps),
 				Repo:            deps.Users,
 				Agent:           deps.Agent,
 				StrictRateLimit: rl.Strict(),
@@ -812,6 +891,7 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 		}
 		if deps.Domains != nil {
 			api.RegisterDomainRoutes(v1, api.DomainHandlerConfig{
+				AppSec:  wafDeps,
 				Domains: deps.Domains,
 				// GH #1816 / ADR-0170: the proof-required switch and the
 				// ownership state writes.
@@ -819,12 +899,14 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				PortAllocations: repository.NewPortAllocationRepository(deps.DB),
 				// JAB-236: durable delete — tombstone before the row goes.
 				DomainTeardowns: deps.DomainTeardowns,
-				Users:           deps.Users,
-				Packages:        deps.Packages,
-				Agent:           deps.Agent,
-				Reconciler:      deps.Reconciler,
-				SSLCerts:        deps.SSLCerts,
-				SharedCerts:     deps.SharedCerts,
+				// GH #2680: a delete re-renders the owner's PHP pools.
+				PHPPools:    deps.PHPPools,
+				Users:       deps.Users,
+				Packages:    deps.Packages,
+				Agent:       deps.Agent,
+				Reconciler:  deps.Reconciler,
+				SSLCerts:    deps.SSLCerts,
+				SharedCerts: deps.SharedCerts,
 				// GH #1579 rename: re-queues the per-domain mail cert for mail.<new>.
 				MailCerts: deps.MailCerts,
 				// GH #1603 facet-preserving delete: purge mailbox rows when the
@@ -888,6 +970,12 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				Domains:    deps.Domains,
 				Exclusions: deps.BotChallengeExclusions,
 			})
+		}
+		// Admin-only per-domain xmlrpc.php block (an admin's choice, never a
+		// default).
+		if deps.Domains != nil && deps.Agent != nil {
+			api.RegisterDomainXmlrpcRoutes(v1, api.DomainXmlrpcConfig{Domains: deps.Domains, Agent: deps.Agent})
+			api.RegisterDomainWafModeRoutes(v1, api.DomainWafModeConfig{Domains: deps.Domains, AppSec: wafDeps})
 		}
 		// GH #1625 — web domain aliases (extra server_name + cert SANs).
 		if deps.Domains != nil && deps.WebDomainAliases != nil {
@@ -997,6 +1085,9 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				// passwords at once.
 				MailCredentials: deps.MailCredentials,
 				SSORateLimit:    rl.SSOPerActor(),
+				// The domain owner's package limit on email accounts.
+				Users:    deps.Users,
+				Packages: deps.Packages,
 			})
 		}
 		if deps.MailGroups != nil && deps.Mailboxes != nil && deps.Domains != nil {
@@ -1005,6 +1096,7 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				Mailboxes: deps.Mailboxes,
 				Domains:   deps.Domains,
 				Agent:     deps.Agent,
+				Settings:  deps.ServerSettings,
 			})
 		}
 		if deps.Domains != nil {
@@ -1017,6 +1109,17 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				SSLCerts:       deps.SSLCerts,
 				SSLReconciler:  deps.Reconciler,
 			})
+			// GH #2502: the domain's webmail branding on mail.<domain>.
+			if deps.DB != nil && deps.Users != nil {
+				api.RegisterDomainWebmailBrandingRoutes(mailGroup, api.DomainWebmailBrandingHandlerConfig{
+					Domains:         deps.Domains,
+					Users:           deps.Users,
+					Packages:        deps.Packages,
+					Branding:        repository.NewDomainWebmailBrandingRepository(deps.DB),
+					StrictRateLimit: rl.StrictPerActor(),
+					Webmail:         webmailBrandingSender(deps.Reconciler),
+				})
+			}
 			// GH #1387: mail-only domain delete (destructive teardown that keeps
 			// the web domain + DNS zone). Distinct route from the soft disable.
 			api.RegisterDomainMailPurgeRoutes(mailGroup, api.DomainMailPurgeHandlerConfig{
@@ -1055,6 +1158,9 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 			SendAs:          deps.SendAs,
 			TrustedSenders:  trustedSendersRepo,
 			Addresses:       deps.MailAddresses,
+
+			Scanners:         deps.Scanners,
+			ScannerRateLimit: rl.Strict(),
 		})
 		// GH #873 round 4 — tenant-scoped mail traffic (own domains only).
 		if deps.DB != nil {
@@ -1113,10 +1219,12 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 		})
 		// Admin: Server Status aggregator (M31, ADR-0065).
 		api.RegisterAdminServerStatusRoutes(v1, api.AdminServerStatusHandlerConfig{
-			Agent:          deps.Agent,
-			Redis:          deps.Redis,
-			ServerSettings: deps.ServerSettings,
-			AppArmorAcks:   appArmorAcks,
+			Agent:              deps.Agent,
+			Redis:              deps.Redis,
+			ServerSettings:     deps.ServerSettings,
+			AppArmorAcks:       appArmorAcks,
+			BackupSchedules:    deps.BackupSchedules,
+			BackupDestinations: deps.BackupDestinations,
 		})
 		// Admin: connection Speed Test endpoints backing the Server Status
 		// card (GH #252). No deps — pure HTTP, RequireAdmin-gated.
@@ -1170,38 +1278,21 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				Agent:          deps.Agent,
 			})
 		}
-		if deps.Domains != nil && deps.DNSZones != nil && deps.DNSRecords != nil {
-			api.RegisterDNSRoutes(dnsGroup, api.DNSHandlerConfig{
-				Domains:        deps.Domains,
-				Zones:          deps.DNSZones,
-				Records:        deps.DNSRecords,
-				ServerSettings: deps.ServerSettings,
-				Users:          deps.Users,
-				Reconciler:     deps.Reconciler,
-				Agent:          deps.Agent, // GH #1611: DNS-zone delete teardown
-			})
+		if dnsConfig != nil {
+			api.RegisterDNSRoutes(dnsGroup, *dnsConfig)
 		}
-		if deps.Domains != nil && deps.SSLCerts != nil {
-			api.RegisterSSLRoutes(v1, api.SSLHandlerConfig{
-				Domains:          deps.Domains,
-				SSLCerts:         deps.SSLCerts,
-				SharedCerts:      deps.SharedCerts,
-				DNSZones:         deps.DNSZones,
-				Agent:            deps.Agent,
-				PanelCerts:       deps.PanelCerts,
-				MailCerts:        deps.MailCerts,
-				ServerSettings:   deps.ServerSettings,
-				WebDomainAliases: deps.WebDomainAliases,
-				Reconciler:       deps.Reconciler,
-				Config:           cfg,
-			})
+		if sslConfig != nil {
+			api.RegisterSSLRoutes(v1, *sslConfig)
 		}
 		if deps.ServerSettings != nil {
 			api.RegisterServerSettingsRoutes(v1, api.ServerSettingsHandlerConfig{
-				Repo:   deps.ServerSettings,
-				Agent:  deps.Agent,
-				Log:    deps.Log,
-				SSOKey: deps.SSOKey,
+				Repo:       deps.ServerSettings,
+				Agent:      deps.Agent,
+				Log:        deps.Log,
+				SSOKey:     deps.SSOKey,
+				Webmail:    webmailBrandingSender(deps.Reconciler),
+				Packages:   deps.Packages,
+				MailVhosts: mailVhostReconciler(deps.Reconciler),
 			})
 			// GH #2056: website mail through the local mail server or a smarthost.
 			api.RegisterWebsiteMailRoutes(v1, api.WebsiteMailHandlerConfig{
@@ -1218,9 +1309,9 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 			// M28 — admin logo upload/delete. Public GET lives on the
 			// root router above so it's reachable pre-auth.
 			api.RegisterBrandingRoutes(v1, api.BrandingHandlerConfig{
-				Repo:  deps.ServerSettings,
-				Log:   deps.Log,
-				Agent: deps.Agent,
+				Repo:    deps.ServerSettings,
+				Log:     deps.Log,
+				Webmail: webmailBrandingSender(deps.Reconciler),
 			})
 		}
 		// M37 Phase 4: Postgres lifecycle admin endpoints (status +
@@ -1442,6 +1533,9 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				Scheduler:        restoreScheduler, // GH #1993: restored DNS records
 				Log:              deps.Log,
 				SSOKey:           deps.SSOKey,
+
+				// GH #2502: each domain's webmail branding, backed up and restored.
+				WebmailBranding: repository.NewDomainWebmailBrandingRepository(deps.DB),
 			})
 			api.RegisterMeBackupRoutes(v1, api.MeBackupsHandlerConfig{
 				Agent:          deps.Agent,
@@ -1487,6 +1581,8 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 
 				// GH #1993: the tenant's own backup carries its domains' aliases.
 				WebDomainAliases: deps.WebDomainAliases,
+				// GH #2502: and their webmail branding.
+				WebmailBranding: repository.NewDomainWebmailBrandingRepository(deps.DB),
 			})
 		}
 		// M30.1 (ADR-0078): backup destinations + schedules.
@@ -1545,6 +1641,7 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 			api.RegisterPHPPoolRoutes(v1.Group("", middleware.RequireAdmin()), api.PHPPoolHandlerConfig{
 				PHPPools:            deps.PHPPools,
 				PHPPoolIniOverrides: deps.PHPPoolIniOverrides,
+				LimitOverrides:      deps.LimitOverrides,
 				Domains:             deps.Domains,
 				Users:               deps.Users,
 				Agent:               deps.Agent,
@@ -1562,6 +1659,8 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				Packages:            deps.Packages,
 				PHPPools:            deps.PHPPools,
 				PHPPoolIniOverrides: deps.PHPPoolIniOverrides,
+				LimitOverrides:      deps.LimitOverrides,
+				Domains:             deps.Domains,
 				Modes:               deps.PHPPerformanceModes,
 			})
 			// GH #1332 item 16: per-(user,version) opt-in extra extensions.
@@ -1571,6 +1670,8 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				Packages:            deps.Packages,
 				PHPPools:            deps.PHPPools,
 				PHPPoolIniOverrides: deps.PHPPoolIniOverrides,
+				LimitOverrides:      deps.LimitOverrides,
+				Domains:             deps.Domains,
 			})
 			// GH #1332 item 9: per-(user,version) Xdebug toggle.
 			api.RegisterPHPXdebugRoutes(v1, api.PHPXdebugHandlerConfig{
@@ -1579,6 +1680,8 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				Packages:            deps.Packages,
 				PHPPools:            deps.PHPPools,
 				PHPPoolIniOverrides: deps.PHPPoolIniOverrides,
+				LimitOverrides:      deps.LimitOverrides,
+				Domains:             deps.Domains,
 			})
 		}
 		if deps.Domains != nil && deps.PHPPools != nil {
@@ -1586,11 +1689,35 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				Domains:             deps.Domains,
 				PHPPools:            deps.PHPPools,
 				PHPPoolIniOverrides: deps.PHPPoolIniOverrides,
+				LimitOverrides:      deps.LimitOverrides,
 				Users:               deps.Users,
 				Agent:               deps.Agent,
 				// GH #1701: a version switch applies now.
 				Packages:   deps.Packages,
 				Reconciler: domainPHPScheduler(deps.Reconciler),
+			})
+		}
+		if deps.Domains != nil {
+			// GH #2680: admin per-domain PHP site cap (PUT /admin/domains/:id/php-limits).
+			api.RegisterDomainPHPLimitsRoutes(v1, api.DomainPHPLimitsHandlerConfig{
+				Domains:             deps.Domains,
+				PHPPools:            deps.PHPPools,
+				PHPPoolIniOverrides: deps.PHPPoolIniOverrides,
+				LimitOverrides:      deps.LimitOverrides,
+				Users:               deps.Users,
+				Agent:               deps.Agent,
+				Packages:            deps.Packages,
+			})
+			// GH #2680 phase 2: admin dedicated PHP master (GET/PUT /admin/domains/:id/php-dedicated).
+			api.RegisterDomainPHPDedicatedRoutes(v1, api.DomainPHPDedicatedHandlerConfig{
+				Domains:             deps.Domains,
+				PHPPools:            deps.PHPPools,
+				PHPPoolIniOverrides: deps.PHPPoolIniOverrides,
+				LimitOverrides:      deps.LimitOverrides,
+				Users:               deps.Users,
+				Packages:            deps.Packages,
+				Agent:               deps.Agent,
+				Reconciler:          domainPHPScheduler(deps.Reconciler),
 			})
 		}
 		if deps.Domains != nil {
@@ -1655,23 +1782,29 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 			redisCfg.RedisKeysRateLimit = rl.ScanPerActor()
 			api.RegisterRedisAccessRoutes(v1, redisCfg)
 
-			// Log access routes (M13)
-			if deps.LogAccessStreams != nil && deps.Domains != nil && deps.Users != nil {
-				api.RegisterLogRoutes(v1, api.LogHandlerConfig{
-					LogAccessStreams: deps.LogAccessStreams,
-					Domains:          deps.Domains,
-					Users:            deps.Users,
-					Agent:            deps.Agent,
-				})
-				// WebSocket log streaming routes
-				api.RegisterLogStreamRoutes(v1, api.LogStreamHandlerConfig{
-					LogAccessStreams: deps.LogAccessStreams,
-					Domains:          deps.Domains,
-					Log:              deps.Log,
-					Agent:            deps.Agent,
-					Users:            deps.Users,
-				})
+		}
+
+		// Log routes stay outside the WordPress gate, but keep their own guard:
+		// the access/tail handlers are not nil-safe and need all three deps.
+		if deps.LogAccessStreams != nil && deps.Domains != nil && deps.Users != nil {
+			logCfg := api.LogHandlerConfig{
+				LogAccessStreams: deps.LogAccessStreams,
+				Domains:          deps.Domains,
+				Users:            deps.Users,
+				Agent:            deps.Agent,
+				StrictRateLimit:  rl.StrictPerActor(),
 			}
+			if deps.DB != nil {
+				logCfg.CRSHostModes = repository.NewCRSHostModeRepository(deps.DB)
+			}
+			api.RegisterLogRoutes(v1, logCfg)
+			api.RegisterLogStreamRoutes(v1, api.LogStreamHandlerConfig{
+				LogAccessStreams: deps.LogAccessStreams,
+				Domains:          deps.Domains,
+				Log:              deps.Log,
+				Agent:            deps.Agent,
+				Users:            deps.Users,
+			})
 		}
 
 		// Magic-link admin login (ADR-0040): mint-only. The agent-written
@@ -1817,7 +1950,7 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 		// FTP/SFTP subaccount routes (GH #1053). Agent optional at wire
 		// time: handlers fail closed per-request when it is nil.
 		if deps.FtpAccounts != nil && deps.Users != nil && deps.Packages != nil {
-			api.RegisterFtpAccountRoutes(v1, api.FtpAccountsHandlerConfig{
+			ftpCfg := api.FtpAccountsHandlerConfig{
 				Repo:            deps.FtpAccounts,
 				Users:           deps.Users,
 				Packages:        deps.Packages,
@@ -1826,7 +1959,18 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				StrictRateLimit: rl.Strict(),
 				PatchRateLimit:  rl.StrictPerActor(), // JAB-266: per-user bound on sshd-reload PATCH
 				QuotaMount:      deps.QuotaMount,     // GH #1145 isolated per-uid setquota
-			})
+			}
+			// An isolated account's quota comes out of its tenant's own
+			// limit; without the limit sources isolation stays off.
+			if deps.LimitOverrides != nil && deps.ServerSettings != nil {
+				ftpCfg.Limits = limitsync.Tenant{
+					Users:     deps.Users,
+					Packages:  deps.Packages,
+					Overrides: deps.LimitOverrides,
+					Settings:  deps.ServerSettings,
+				}
+			}
+			api.RegisterFtpAccountRoutes(v1, ftpCfg)
 		}
 
 		// Admin routes
@@ -1894,7 +2038,7 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 		}
 		if deps.Agent != nil {
 			admin := v1.Group("/admin", middleware.RequireAdmin())
-			api.RegisterPHPVersionAdminRoutes(admin, deps.Agent, deps.ServerSettings)
+			api.RegisterPHPVersionAdminRoutes(admin, deps.Agent, deps.ServerSettings, deps.PHPPools, deps.Users)
 			api.RegisterPHPExtensionAdminRoutes(admin, deps.Agent, ioncube.Fetcher{})
 		}
 
@@ -1987,6 +2131,23 @@ func cacheHMACSecret() string {
 // reconciler to the narrow userops interfaces WITHOUT boxing a typed nil
 // into the interface (the != nil guard would pass, then SIGSEGV — HANDOFF §9).
 func automationLimitsReconciler(r *reconciler.Reconciler) api.AutomationLimitsReconciler {
+	if r == nil {
+		return nil
+	}
+	return r
+}
+
+// webmailBrandingSender is the reconciler as the branding handlers' sender,
+// or a nil interface (not one holding a nil pointer) when there is none.
+func webmailBrandingSender(r *reconciler.Reconciler) api.WebmailBrandingSender {
+	if r == nil {
+		return nil
+	}
+	return r
+}
+
+// mailVhostReconciler keeps a nil reconciler a nil interface.
+func mailVhostReconciler(r *reconciler.Reconciler) api.MailVhostReconciler {
 	if r == nil {
 		return nil
 	}

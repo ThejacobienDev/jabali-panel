@@ -92,6 +92,9 @@ const mailVhostTemplate = `# Rendered by panel-agent webmail.vhost_apply (M6 Ste
   location / {
     proxy_pass http://jabali_bulwark/;
     proxy_set_header Host $host;
+    # Bulwark picks a domain's branding by X-Forwarded-Host before Host
+    # (GH #2502): set it here so the browser can't name another host.
+    proxy_set_header X-Forwarded-Host $host;
     proxy_set_header X-Real-IP $remote_addr;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_set_header Accept-Encoding "";
@@ -101,10 +104,28 @@ const mailVhostTemplate = `# Rendered by panel-agent webmail.vhost_apply (M6 Ste
     proxy_read_timeout 3600s;
     proxy_send_timeout 3600s;
   }
+
+  # Each domain's webmail branding pictures (GH #2502), kept by panel-api
+  # outside Bulwark's own directory, which a webmail upgrade replaces.
+  # Every one is a PNG panel-api encoded itself; served as nothing else.
+  location ^~ /jabali-webmail-branding/ {
+    alias /var/lib/jabali-panel/webmail-branding/;
+    autoindex off;
+    types { }
+    default_type image/png;
+    add_header X-Content-Type-Options nosniff always;
+    add_header Content-Security-Policy "default-src 'none'; sandbox" always;
+    add_header Cache-Control "public, max-age=86400" always;
+  }
 {{ end }}
+  # Every location that proxies to Stalwart (127.0.0.1:8446) overwrites
+  # X-Forwarded-For with the client's address ($jabali_stalwart_xff, declared
+  # in conf.d/jabali-stalwart-xff.conf), so Stalwart rate-limits and logs the
+  # real client and never an address the client wrote (mail_client_ip.go).
   location /jmap {
     proxy_pass http://127.0.0.1:8446;
     proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $jabali_stalwart_xff;
     proxy_set_header Accept-Encoding "";
     proxy_http_version 1.1;
     proxy_read_timeout 3600s;
@@ -113,6 +134,7 @@ const mailVhostTemplate = `# Rendered by panel-agent webmail.vhost_apply (M6 Ste
   location /.well-known/jmap {
     proxy_pass http://127.0.0.1:8446;
     proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $jabali_stalwart_xff;
     proxy_set_header Accept-Encoding "";
   }
 
@@ -130,16 +152,19 @@ const mailVhostTemplate = `# Rendered by panel-agent webmail.vhost_apply (M6 Ste
   location = /.well-known/caldav {
     proxy_pass http://127.0.0.1:8446;
     proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $jabali_stalwart_xff;
     proxy_set_header Accept-Encoding "";
   }
   location = /.well-known/carddav {
     proxy_pass http://127.0.0.1:8446;
     proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $jabali_stalwart_xff;
     proxy_set_header Accept-Encoding "";
   }
   location /dav/cal {
     proxy_pass http://127.0.0.1:8446;
     proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $jabali_stalwart_xff;
     proxy_set_header Accept-Encoding "";
     proxy_http_version 1.1;
     proxy_read_timeout 3600s;
@@ -148,12 +173,38 @@ const mailVhostTemplate = `# Rendered by panel-agent webmail.vhost_apply (M6 Ste
   location /dav/card {
     proxy_pass http://127.0.0.1:8446;
     proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $jabali_stalwart_xff;
     proxy_set_header Accept-Encoding "";
     proxy_http_version 1.1;
     proxy_read_timeout 3600s;
     client_max_body_size 50m;
   }
-{{ if not .NoWebmail }}
+{{ if .Exchange }}
+  # Exchange (Server Settings -> Mail, off by default): Outlook's MAPI over
+  # HTTP, EWS, the offline address book and ActiveSync, all served by
+  # Stalwart. ActiveSync Ping/Sync wait up to an hour before they answer and
+  # EWS / MAPI notifications stream, so nothing is buffered and the timeouts
+  # are an hour. 50m matches Stalwart's x:Exchange.maxRequestSize.
+  location ~* ^/(ews|mapi|oab|microsoft-server-activesync)(/|$) {
+    proxy_pass http://127.0.0.1:8446;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $jabali_stalwart_xff;
+    proxy_set_header Accept-Encoding "";
+    proxy_http_version 1.1;
+    proxy_read_timeout 3600s;
+    proxy_send_timeout 3600s;
+    proxy_buffering off;
+    proxy_request_buffering off;
+    client_max_body_size 50m;
+    # A location with a sub_filter of its own does not inherit the server's
+    # JSON hostname rewrite. EWS is text/xml, MAPI application/mapi-http and
+    # ActiveSync wbxml, but Stalwart sends an ActiveSync attachment with the
+    # attachment's own type (JSON or HTML included), and nginx always filters
+    # text/html. So this location's rewrite is one that changes nothing.
+    sub_filter_types text/html;
+    sub_filter "jabali-exchange-no-rewrite" "jabali-exchange-no-rewrite";
+  }
+{{ end }}{{ if not .NoWebmail }}
   # /api/* intentionally routes to Bulwark (catch-all /) — Bulwark owns
   # its own API endpoints (/api/auth/session, etc.) and proxies
   # Stalwart admin internally via STALWART_API_URL. Routing /api → 8446
@@ -171,6 +222,20 @@ const mailVhostTemplate = `# Rendered by panel-agent webmail.vhost_apply (M6 Ste
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_set_header X-Forwarded-Proto https;
     proxy_http_version 1.1;
+  }
+
+  # Mailbox password page (GH #2543): a mailbox user changes their own
+  # password by proving the current one. panel-api serves the form and
+  # throttles it per address and per mailbox; its rate-limit marker feeds
+  # the jabali/mailbox-password-bf CrowdSec scenario.
+  location = /mailbox-password {
+    proxy_pass http://jabali_panel_api/mailbox-password;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_http_version 1.1;
+    client_max_body_size 16k;
   }
 {{ end }}
   # Mail-client autoconfiguration (GH #1039). panel-api renders the config
@@ -198,7 +263,26 @@ const mailVhostTemplate = `# Rendered by panel-agent webmail.vhost_apply (M6 Ste
     proxy_set_header X-Forwarded-Proto https;
     proxy_http_version 1.1;
   }
-  location = /autodiscover/autodiscover.xml {
+{{ if and .Exchange .ExchangeBaseHost }}  # Exchange on: Stalwart answers every autodiscover document (POX .xml,
+  # SOAP .svc, JSON .json/v1.0/<address>), in any letter case, with the
+  # Exchange endpoints. It builds their URLs on one server-wide base,
+  # https://<this machine's hostname>, so they are rewritten to
+  # mail.<domain>, the name this vhost's certificate covers. Only "://host/"
+  # and ">host<" (an XML <Server> or <Value>) are matched, never the host
+  # inside an address such as user@host. The panel-api documents below are
+  # not rendered: an exact location would win over this one.
+  location ~* ^/autodiscover/autodiscover\.(xml|svc|json)(/|$) {
+    proxy_pass http://127.0.0.1:8446;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $jabali_stalwart_xff;
+    proxy_set_header Accept-Encoding "";
+    proxy_http_version 1.1;
+    sub_filter_types text/xml application/xml application/json;
+    sub_filter_once off;
+    sub_filter "://{{.ExchangeBaseHost}}/" "://mail.{{.DomainName}}/";
+    sub_filter ">{{.ExchangeBaseHost}}<" ">mail.{{.DomainName}}<";
+  }
+{{ else }}  location = /autodiscover/autodiscover.xml {
     proxy_pass http://jabali_panel_api;
     proxy_set_header Host $host;
     proxy_set_header X-Real-IP $remote_addr;
@@ -214,7 +298,7 @@ const mailVhostTemplate = `# Rendered by panel-agent webmail.vhost_apply (M6 Ste
     proxy_set_header X-Forwarded-Proto https;
     proxy_http_version 1.1;
   }
-}
+{{ end }}}
 
 {{ end }}server {
 {{ if .ListenIPv4 }}  listen {{.ListenIPv4}}:80;
@@ -313,6 +397,9 @@ const mailVhostTemplate = `# Rendered by panel-agent webmail.vhost_apply (M6 Ste
 var (
 	mailVhostSitesAvailable = "/etc/nginx/sites-available"
 	mailVhostSitesEnabled   = "/etc/nginx/sites-enabled"
+	// bulwarkUpstreamConf declares the jabali_bulwark upstream. install.sh
+	// installs it with Bulwark.
+	bulwarkUpstreamConf = "/etc/nginx/conf.d/jabali-bulwark-upstream.conf"
 )
 
 type webmailVhostApplyParams struct {
@@ -373,7 +460,33 @@ type webmailVhostApplyParams struct {
 	// still find autoconfig/autodiscover, CalDAV/CardDAV and JMAP on
 	// mail.<domain>, and / answers 404. ChallengeOnly wins over it.
 	NoWebmail bool `json:"no_webmail,omitempty"`
+	// Exchange (Server Settings -> Mail) routes EWS, MAPI, the offline address
+	// book, ActiveSync and the autodiscover documents to Stalwart.
+	Exchange bool `json:"exchange,omitempty"`
+	// ExchangeBaseHost is the host Stalwart builds its autodiscover URLs on;
+	// set by the handler. Empty keeps autodiscover on panel-api.
+	ExchangeBaseHost string `json:"-"`
 }
+
+// stalwartBaseHost returns the host of Stalwart's https base URL. Jabali sets
+// no public URL, default hostname or service hostname, so Stalwart uses this
+// machine's hostname, lower-cased (store/src/registry/local.rs, network.rs).
+// "" when that name is not a plain host name, which nginx config could not
+// carry safely. A var so tests can set it.
+var stalwartBaseHost = func() string {
+	h, err := os.Hostname()
+	if err != nil {
+		return ""
+	}
+	h = strings.ToLower(h)
+	if len(h) > 253 || !plainHostRe.MatchString(h) {
+		return ""
+	}
+	return h
+}
+
+// plainHostRe matches one or more DNS labels.
+var plainHostRe = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$`)
 
 // vhostServerNameRe matches a lower-case DNS name of two or more labels.
 // Mail hostnames reach nginx config verbatim (server_name, sub_filter), so
@@ -486,6 +599,18 @@ func webmailVhostApplyHandler(ctx context.Context, params json.RawMessage) (any,
 	if err := p.resolveMailHostnames(); err != nil {
 		return nil, err
 	}
+	// A server without Bulwark (installed with mail off, say) has no
+	// jabali_bulwark upstream, and a vhost naming it fails `nginx -t`. The
+	// write lands right after the previous op's reload, which nginx applies
+	// asynchronously: that reload then read this file too and was refused,
+	// so another domain's vhost change never went live. Serve the mail-app
+	// endpoints without webmail instead.
+	if !p.NoWebmail && !p.ChallengeOnly && !fileExists(bulwarkUpstreamConf) {
+		p.NoWebmail = true
+	}
+	if p.Exchange && !p.ChallengeOnly {
+		p.ExchangeBaseHost = stalwartBaseHost()
+	}
 	if !p.IsPanelPrimary {
 		p.PanelHostGuard = panelHostGuard(append([]string{"mail." + p.DomainName, "autoconfig." + p.DomainName,
 			"autodiscover." + p.DomainName, "mta-sts." + p.DomainName}, p.ExtraServerNames...)...)
@@ -509,6 +634,12 @@ func webmailVhostApplyHandler(ctx context.Context, params json.RawMessage) (any,
 	// branch and the full write) against every other nginx op.
 	nginxOpMu.Lock()
 	defer nginxOpMu.Unlock()
+
+	// The vhost names $jabali_stalwart_xff: the map goes in first, or nginx -t
+	// fails and the vhost is dropped below.
+	if err := ensureStalwartXFFMap(); err != nil {
+		return nil, err
+	}
 
 	// Hash-gated write: if the on-disk content matches what we'd render,
 	// skip the write + reload. Matches writeVhost's idempotency contract.

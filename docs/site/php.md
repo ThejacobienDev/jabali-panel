@@ -16,15 +16,63 @@ Per-user pools mean:
 - Per-user `memory_limit`, `upload_max_filesize`, etc. (managed in the panel UI under PHP Settings).
 - Per-user worker counts (computed from the user's package).
 
+### Workers per site
+
+Every site on an account gets its own worker cap inside the account's pool, so
+one busy site cannot use all of the account's PHP workers. By default a site gets
+half the account's workers, at least 2. An administrator can change this per
+package (Packages → PHP workers per site; 0 keeps the default, otherwise 1 up to
+the account's worker cap) and per domain (Domains → PHP workers for this site;
+"Use package default" clears it). A domain's own value wins over the package
+value. A site never gets more workers than the account has in total.
+
+### Dedicated PHP master
+
+An administrator can give one domain its own PHP-FPM master (Domains → Dedicated PHP master).
+That site then runs in its own php-fpm process, inside the account's systemd slice, with its own
+CPU cap. Its pool changes don't reload the account's other sites, and the cap is a real limit:
+a busy site cannot take more CPU than its cap, whatever the other sites do. Only an administrator
+can turn it on; a tenant cannot. The CPU cap defaults to half the account's CPU quota (one core,
+100%, when the account has no quota), and the administrator can set another value up to the
+account's quota. The site's workers come out of the account's worker total, not on top of it: a
+dedicated site takes its per-site cap from that total, and the account keeps at least 4 workers
+for its other sites. At the default settings (20 workers, 10 per site) only one site per account
+fits; a second request is refused with "no room". The domain page shows the workers left and
+whether the master is running.
+
 ## Per-version extensions
 
 `/jabali-admin/php-pools` → Extensions tab. Server-wide enable/disable for each extension on each installed PHP version. The agent's `phpext` package handles install/remove via `phpenmod`/`phpdismod`, then issues a graceful FPM reload.
 
 `phpext` lives at `internal/phpext/` (repo root, Go internal rule).
 
+## Server default version
+
+The admin sets the server's default PHP version on `/jabali-admin/php-pools` (Versions tab, **Set default**). The new default applies to new accounts only:
+
+- **New accounts** get the default version for their pool and CLI.
+- **Existing accounts** keep their version. The confirmation prompt has an opt-in box, **Also switch the N accounts now on PHP X to PHP Y**, unchecked by default. Ticking it moves every account whose default pool is on the old default to the new version. It moves only those accounts. A suspended account, or an account that already has a separate pool on the new version, is not moved and is listed in the result.
+- **Per-domain versions** stay as set: a domain pinned to its own PHP version keeps it.
+- **A tenant's own CLI version choice** (set for the account) stays as it is. An account without one has its `php` command follow its pool version.
+
+The same from the command line:
+
+```bash
+jabali php version default <version>                    # new accounts only
+jabali php version default <version> --move-existing    # also move the accounts on the old default
+```
+
 ## Per-domain version
 
 Each Domain row has a `php_pool_id` foreign key into `php_pools`. The vhost `fastcgi_pass` line is rendered from that pool's socket path. Change the version per-domain via Domains → Edit → PHP Version. One-click apps with their own nginx rules (subdirectory installs, osTicket, OpenEMR, InvoiceShelf, Flarum, Nextcloud) pass PHP to the same pool, and follow the domain when its version changes.
+
+### PHP 8.6
+
+PHP 8.6 installs from the PHP Manager like the other versions, and PHP Defense (Snuffleupagus) covers it. Before moving a site to it, check these differences:
+
+- **Session cookies are stricter by default.** `session.use_strict_mode` and `session.cookie_httponly` are on, and `session.cookie_samesite` is `Lax`. A site that needs its session cookie on a POST from another site, such as a payment gateway posting back to a checkout, must set `SameSite=None` with a secure cookie itself, with `session_set_cookie_params()` or `ini_set()`. The panel doesn't set these for it.
+- **No ionCube Loader.** ionCube hasn't released a loader for 8.6, so encoded scripts don't run on it.
+- **Nextcloud** installs only on PHP 8.3, 8.4 or 8.5.
 
 ## User-facing PHP settings
 
@@ -252,6 +300,7 @@ PHP runtime hardening for every PHP version. It is off by default; an administra
 ```bash
 jabali php version list                         # installed PHP versions
 jabali php version install <version>            # install a PHP version, e.g. 8.4
+jabali php version default <version> [--move-existing]  # server default; see Server default version
 jabali php ext list --version <version>         # extensions and their state
 jabali php ext enable <ext> --version <version>
 jabali php ext disable <ext> --version <version>

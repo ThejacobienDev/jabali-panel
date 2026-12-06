@@ -141,6 +141,8 @@ type ServerSettings struct {
 	ReleaseChannel string `gorm:"column:release_channel;type:varchar(16);not null;default:'stable'" json:"release_channel"`
 	// WebmailEnabled toggles the Bulwark webmail client server-wide (GH #316).
 	WebmailEnabled bool `gorm:"column:webmail_enabled;type:tinyint(1);not null;default:1" json:"webmail_enabled"`
+	// WebmailOfficeEditorURL is the WOPI editor webmail opens office files in (GH #2501); empty = off.
+	WebmailOfficeEditorURL string `gorm:"column:webmail_office_editor_url;type:varchar(255);not null;default:''" json:"webmail_office_editor_url"`
 	// Module enable flags (M353 Phase 1, GH #353): each gates its install +
 	// its panel pages. Default on so upgrades keep every feature; fresh
 	// installs seed these from JABALI_MODULES at first boot.
@@ -519,6 +521,17 @@ type ServerSettings struct {
 	StalwartWebadminAllowCIDRs    string `gorm:"column:stalwart_webadmin_allow_cidrs;type:varchar(512);not null;default:''" json:"stalwart_webadmin_allow_cidrs"`
 	PostgresMaxConnectionsPerUser uint16 `gorm:"column:postgres_max_connections_per_user;type:smallint unsigned;not null;default:25" json:"postgres_max_connections_per_user"`
 
+	// MailExchangeEnabled (migration 000360) turns on Stalwart's Exchange
+	// protocols (MAPI over HTTP, EWS, ActiveSync, Exchange autodiscover) on every
+	// mail.<domain>: x:Exchange.enable and the mail vhosts' routes. Server-wide,
+	// off by default.
+	MailExchangeEnabled bool `gorm:"column:mail_exchange_enabled;type:tinyint(1);not null;default:0" json:"mail_exchange_enabled"`
+
+	// MailListExternalMemberCap (GH #1833) is the most addresses outside this
+	// server one distribution list may hold. 0 allows none; at most 20, the
+	// mail server's redirects per message (mailgroupops.MaxExternalMemberCap).
+	MailListExternalMemberCap uint16 `gorm:"column:mail_list_external_member_cap;type:smallint unsigned;not null;default:20" json:"mail_list_external_member_cap"`
+
 	// SSHLoginIgnoreAccounts — GH #1310-adjacent ("drfeed spam"). A
 	// newline/comma-separated list of SSH usernames whose successful logins are
 	// dropped before they ever notify (no immediate, no digest). Lets a noisy
@@ -570,6 +583,10 @@ type ServerSettings struct {
 	NginxWorkerProcesses     string `gorm:"column:nginx_worker_processes;type:varchar(8);not null;default:'auto'"       json:"nginx_worker_processes"`
 	NginxWorkerConnections   uint32 `gorm:"column:nginx_worker_connections;type:int unsigned;not null;default:768"      json:"nginx_worker_connections"`
 	NginxCustomHTTP          string `gorm:"column:nginx_custom_http;type:varchar(4000);not null;default:''"             json:"nginx_custom_http"`
+	// NginxPostQuantumTLS (migration 000359): hybrid X25519MLKEM768 key exchange
+	// on every vhost and the panel where nginx's OpenSSL supports it. false =
+	// classical curves only. Persisted through Upsert's Select("*") update.
+	NginxPostQuantumTLS bool `gorm:"column:nginx_post_quantum_tls;type:tinyint(1);not null;default:1" json:"nginx_post_quantum_tls"`
 	// GH #634: configurable shared FastCGI cache capacity (ADR-0108 keyzone).
 	NginxCacheMaxSizeGB   int `gorm:"column:nginx_cache_max_size_gb;type:int;not null;default:4"    json:"nginx_cache_max_size_gb"`
 	NginxCacheKeyzoneMB   int `gorm:"column:nginx_cache_keyzone_mb;type:int;not null;default:64"    json:"nginx_cache_keyzone_mb"`
@@ -659,6 +676,12 @@ type ServerSettings struct {
 	SupportChatAdmin           bool `gorm:"column:support_chat_admin;type:tinyint(1);not null;default:0" json:"support_chat_admin"`
 	SupportChatClients         bool `gorm:"column:support_chat_clients;type:tinyint(1);not null;default:0" json:"support_chat_clients"`
 	SupportChatNoticeDismissed bool `gorm:"column:support_chat_notice_dismissed;type:tinyint(1);not null;default:0" json:"support_chat_notice_dismissed"`
+
+	// DefaultPackageID (migration 000355) is the hosting package a migration
+	// gives the destination user it creates when no target package is named.
+	// nil = none (the user gets no package). Seeded to "Tier 3"; deleting the
+	// package clears it. TEXT for the row-size ceiling (GH #1766).
+	DefaultPackageID *string `gorm:"column:default_package_id;type:text" json:"default_package_id"`
 
 	UpdatedAt time.Time `gorm:"type:datetime(6);not null"             json:"updated_at"`
 }

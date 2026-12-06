@@ -16,9 +16,11 @@ import (
 //     jabali-cache purge spool invisible from the FPM jail — every WP
 //     content-edit purge of the nginx micro-cache was a silent no-op
 //     fleet-wide.
-//   - JAB-200: 32MB opcache with default max_accelerated_files saturated
-//     on any real WP site (10k+ files) and opcache does not evict —
-//     once full, every request recompiles.
+//   - GH #2466: OPcache sizing in the pool (php_admin_value) never took
+//     effect — the master allocates it at startup, before it reads the
+//     pool — so the template must not carry it. The size comes from the
+//     server-wide 15-jabali-opcache.ini; a pool override goes into the
+//     slug's jabali-ext ini (applyPoolOpcacheIni).
 func TestRepoPoolTemplatePinsJailAndOpcache(t *testing.T) {
 	path := filepath.Join("..", "..", "..", "install", "php", "jabali-php-pool.conf.tmpl")
 	b, err := os.ReadFile(path)
@@ -44,11 +46,10 @@ func TestRepoPoolTemplatePinsJailAndOpcache(t *testing.T) {
 		t.Errorf("open_basedir must stay anchored to the tenant home: %s", base)
 	}
 
-	if !strings.Contains(s, "php_admin_value[opcache.memory_consumption] = 128") {
-		t.Error("opcache.memory_consumption must be 128 (JAB-200 — 32 saturates on real WP sites)")
-	}
-	if !strings.Contains(s, "php_admin_value[opcache.max_accelerated_files] = 20000") {
-		t.Error("opcache.max_accelerated_files must be raised above one site's file count (JAB-200)")
+	for d := range opcacheStartupDirectives {
+		if strings.Contains(s, "php_admin_value["+d+"]") {
+			t.Errorf("the pool template sets %s, which the master only reads at startup (GH #2466)", d)
+		}
 	}
 
 	// JAB-230: without a sendmail_path every PHP mail()/wp_mail() call on the
@@ -101,6 +102,40 @@ func TestPoolTemplateSlowlog(t *testing.T) {
 	off := render(base) // SlowlogTimeoutSeconds == 0
 	if strings.Contains(off, "slowlog") || strings.Contains(off, "request_slowlog_timeout") {
 		t.Errorf("disabled: slow-log lines must be absent:\n%s", off)
+	}
+}
+
+// A pool the panel sends with request_terminate_timeout 0 must still end a
+// request nginx gave up on (on a production store every worker sat 17+ min on
+// such requests, so the site had none left); a pool's own value is kept.
+func TestPoolTemplateRequestTerminateTimeout(t *testing.T) {
+	path := filepath.Join("..", "..", "..", "install", "php", "jabali-php-pool.conf.tmpl")
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read repo pool template: %v", err)
+	}
+	tmpl, err := template.New("pool").Parse(string(b))
+	if err != nil {
+		t.Fatalf("parse template: %v", err)
+	}
+	for stored, want := range map[uint32]string{
+		0:    "request_terminate_timeout = 330s\n",
+		90:   "request_terminate_timeout = 90s\n",
+		3600: "request_terminate_timeout = 3600s\n",
+	} {
+		var sb strings.Builder
+		if err := tmpl.Execute(&sb, phpPoolSpecTemplate{
+			PoolName: "jabali-alice", User: "alice", Group: "alice",
+			SocketPath: "/run/php/jabali-alice/fpm.sock", PmMode: "static",
+			PmMaxChildren: 5, ProcessIdleTimeoutSeconds: 60,
+			RequestTerminateTimeoutSeconds: requestTerminateTimeout(stored),
+			DisableFunctions:               "exec",
+		}); err != nil {
+			t.Fatalf("execute template: %v", err)
+		}
+		if got := strings.Count(sb.String(), want); got != 1 {
+			t.Errorf("stored %d: want one %q, got %d in:\n%s", stored, want, got, sb.String())
+		}
 	}
 }
 

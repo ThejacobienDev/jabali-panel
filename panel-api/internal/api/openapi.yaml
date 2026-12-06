@@ -190,6 +190,8 @@ tags:
     description: Terminal endpoints.
   - name: User
     description: User endpoints.
+  - name: Webmail Branding
+    description: A domain's webmail branding on mail.<domain> (GH #2502).
   - name: Whois
     description: Whois endpoints.
   - name: DDNS
@@ -489,6 +491,85 @@ components:
         content: { type: string, example: 203.0.113.5 }
         ttl:     { type: integer, example: 3600, description: "Omit to use server-wide default (Server Settings → DNS)." }
         priority: { type: integer }
+    # Automation DNS record schemas (shared panel record JSON).
+    AutomationDNSRecord:
+      allOf:
+        - { $ref: "#/components/schemas/DNSRecord" }
+        - type: object
+          properties:
+            managed: { type: boolean, description: Panel ownership; managed SOA/NS cannot be changed. }
+            managed_by: { type: string, nullable: true }
+    AutomationDNSRecordPatch:
+      type: object
+      properties:
+        name: { type: string, description: "Use '@' for apex, a short label, or an FQDN." }
+        type: { type: string, enum: [A, AAAA, CNAME, MX, TXT, NS, SRV, CAA] }
+        content: { type: string, description: "SRV accepts 'weight port target' or 'priority weight port target'." }
+        ttl: { type: integer, minimum: 60, maximum: 604800, description: Omit on create to use the server DNS default. }
+        priority: { type: integer, default: 0 }
+        is_enabled: { type: boolean, default: true }
+    AutomationDNSRecordCreate:
+      allOf:
+        - { $ref: "#/components/schemas/AutomationDNSRecordPatch" }
+        - type: object
+          required: [name, type, content]
+    AutomationDNSRecordResult:
+      type: object
+      required: [ok, status, record]
+      properties:
+        ok: { type: boolean, enum: [true] }
+        status: { type: string, enum: [created, exists, updated, dry_run] }
+        record: { $ref: "#/components/schemas/AutomationDNSRecord" }
+    AutomationDNSError:
+      type: object
+      required: [ok, error, message]
+      properties:
+        ok: { type: boolean, enum: [false] }
+        error: { type: string, enum: [validation, scope_denied, not_found, conflict, unsupported, rate_limited, internal] }
+        message: { type: string, description: Record operation failures include the panel error code and detail. }
+    # End automation DNS record schemas.
+    SSLResponse:
+      type: object
+      required: [status, renewal_count, staging]
+      properties:
+        status: { type: string }
+        issued_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+        renewal_count: { type: integer }
+        last_renewed_at: { type: string, format: date-time }
+        last_error: { type: string }
+        staging: { type: boolean }
+        cert_path: { type: string }
+        key_path: { type: string }
+        pending_sans: { type: array, items: { type: string }, description: Configured hostnames missing from the issued certificate. }
+    AutomationSSLStatus:
+      type: object
+      required: [ok, ssl]
+      properties:
+        ok: { type: boolean, enum: [true] }
+        ssl: { $ref: "#/components/schemas/SSLResponse" }
+    AutomationSSLResult:
+      oneOf:
+        - type: object
+          required: [ok, status, ssl]
+          properties:
+            ok: { type: boolean, enum: [true] }
+            status: { type: string, enum: [pending, issued, renewing, not_due] }
+            ssl: { $ref: "#/components/schemas/SSLResponse" }
+        - type: object
+          required: [ok, status, ssl_mode]
+          properties:
+            ok: { type: boolean, enum: [true] }
+            status: { type: string, enum: [operator_certificate] }
+            ssl_mode: { type: string, enum: [custom, shared] }
+    AutomationSSLError:
+      type: object
+      required: [ok, error, message]
+      properties:
+        ok: { type: boolean, enum: [false] }
+        error: { type: string, enum: [validation, scope_denied, not_found, conflict, unsupported, rate_limited, internal] }
+        message: { type: string, description: Certificate operation failures include the panel error code and detail. }
+
     Domain:
       type: object
       required: [id, user_id, name, is_enabled]
@@ -504,6 +585,16 @@ components:
         block_ai_crawlers: { type: boolean, description: "The site answers 403 to AI crawlers and assistants that name themselves in the User-Agent header." }
         rate_limit_rps:    { type: integer, minimum: 0, description: "Requests per second per visitor IP (burst to twice this, then 503). 0 = off." }
         connection_limit:  { type: integer, minimum: 0, description: "Open connections per visitor IP (past it, 503). 0 = off." }
+        aliases:
+          type: array
+          readOnly: true
+          description: "The domain's web aliases, on list rows only. Absent when it has none."
+          items:
+            type: object
+            properties:
+              id:               { type: string, format: ulid }
+              hostname:         { type: string, example: example.net }
+              ownership_status: { type: string, enum: [verified, pending] }
         created_at:  { type: string, format: date-time }
     Mailbox:
       type: object
@@ -533,6 +624,30 @@ components:
         expires_at:   { type: string, format: date-time, nullable: true }
         revoked_at:   { type: string, format: date-time, nullable: true }
         created_at:   { type: string, format: date-time }
+    WebmailBrandingText:
+      type: object
+      description: >-
+        The text of a domain's webmail branding. An empty field keeps the
+        server-wide branding. Links are http(s) only.
+      properties:
+        app_name:     { type: string, maxLength: 64, example: Acme Mail }
+        company_name: { type: string, maxLength: 128, example: Acme Ltd }
+        website_url:  { type: string, maxLength: 512, example: "https://acme.example" }
+        privacy_url:  { type: string, maxLength: 512 }
+        imprint_url:  { type: string, maxLength: 512 }
+    WebmailBranding:
+      allOf:
+        - $ref: "#/components/schemas/WebmailBrandingText"
+        - type: object
+          required: [host, can_edit, applies, set_by_admin]
+          properties:
+            host:         { type: string, example: mail.acme.example }
+            can_edit:     { type: boolean, description: "An admin, or the owner while their package has webmail_branding_enabled." }
+            applies:      { type: boolean, description: "Webmail shows it: set by an admin, or the owner's package allows it." }
+            set_by_admin: { type: boolean }
+            logo_light:   { type: string, description: "Content hash of the picture; empty when there is none." }
+            logo_dark:    { type: string }
+            favicon:      { type: string }
     UserAPITokenCreate:
       type: object
       required: [name]
@@ -769,6 +884,9 @@ paths:
               required: [name]
               properties:
                 name: { type: string, example: example.com }
+                create_www:
+                  type: boolean
+                  description: "Add a www CNAME to the domain's zone and put www.<domain> in its certificate. Left out: on for a main domain (example.com, example.co.il; the public suffix list decides), off for a subdomain (blog.example.com). PATCH /domains/{id} changes it later."
       responses:
         "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/Domain" } } } }
 
@@ -790,6 +908,9 @@ paths:
             schema:
               type: object
               properties:
+                create_www:
+                  type: boolean
+                  description: "Owner or admin. www.<domain> goes into the site's certificate (the site answers on www either way). Switching it on also adds a www CNAME to a zone this server hosts when the zone has no www record yet, and the name joins the certificate once it resolves to this server. Off leaves an issued certificate and the DNS record as they are. A DNS-01 certificate includes www either way."
                 block_ai_crawlers:
                   type: boolean
                   description: "Owner or admin. The site answers 403 to AI crawlers and assistants that name themselves (GPTBot, ClaudeBot, CCBot, PerplexityBot and others). Search engines are not blocked."
@@ -1195,9 +1316,72 @@ paths:
                 email: { type: string }
                 code:  { type: string }
       responses:
-        "200": { description: "Claimed; body carries fqdn" }
-        "422": { description: "code_invalid / code_attempts / bad_source" }
+        "200": { description: "Claimed; body carries fqdn. When the server held another free name before (a claim after an IP move), the old one is released: released names it; previous_in_use names it when something (the mail hostname, the preview URLs) is still under it, and release_failed when the release did not go through. Either way it is kept as the previous name for a later release (POST release with previous)." }
+        "422": { description: "code_invalid / code_attempts / bad_source; same_address: the service still sees the address the current name covers, so the new name is given back at once and nothing changes" }
+        "409": { description: "previous_pending: a name a claim replaced is not released yet; release it first (checked before the code is used)" }
         "502": { description: Hostname service unreachable }
+  /admin/settings/free-hostname:
+    get:
+      tags: [Server Settings]
+      summary: The server's free jabalihosted.com hostname, if any (admin)
+      description: |
+        registered: the server holds a free name (fqdn). in_use: the panel's
+        hostname is that name; used_by names everything under it (panel
+        hostname, mail hostname, preview URLs). ip_moved: the name was claimed
+        from another address (label_ipv4) than the server's public IPv4
+        (public_ipv4); the hostname service removes such a name 7 days after
+        the server first checks in from the new address. previous: a name a
+        claim replaced that is not released yet. The credential token is never
+        returned.
+      responses:
+        "200":
+          description: Status
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  registered:  { type: boolean }
+                  fqdn:        { type: string }
+                  hostname:    { type: string }
+                  public_ipv4: { type: string }
+                  label_ipv4:  { type: string }
+                  in_use:      { type: boolean }
+                  used_by:     { type: array, items: { type: string } }
+                  ip_moved:    { type: boolean }
+                  previous:
+                    type: object
+                    properties:
+                      fqdn:    { type: string }
+                      used_by: { type: array, items: { type: string } }
+        "500": { description: "credential_unreadable / settings_unavailable" }
+        "503": { description: Agent unavailable }
+  /admin/settings/free-hostname/release:
+    post:
+      tags: [Server Settings]
+      summary: Release the server's free jabalihosted.com hostname (admin)
+      description: |
+        Gives the name back to the hostname service, which deletes its DNS
+        records, then removes the local credential (and, for the current name,
+        stops the heartbeat). previous: true releases the name a claim
+        replaced instead. Refused while anything is still under the name. A
+        name the service no longer holds is just forgotten locally.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                previous: { type: boolean }
+      responses:
+        "200": { description: "Released; body carries released (the name)" }
+        "404": { description: "no_free_hostname: the server holds no such name" }
+        "409": { description: "hostname_in_use (used_by names what is still under it; move it first) / changed (the stored name changed meanwhile)" }
+        "422": { description: "release_failed: the hostname service refused (message says why); nothing changed locally" }
+        "500": { description: "credential_remove_failed: released, but the local credential remains; release again / release_unavailable" }
+        "502": { description: "service_unreachable: nothing changed" }
+        "503": { description: Agent unavailable }
   /admin/settings/cloudflare-token:
     get:
       tags: [Server Settings]
@@ -1980,11 +2164,17 @@ paths:
   /python-apps/{id}/control:
     post:
       tags: [Python Apps]
-      summary: Start / stop / restart a Python app
+      summary: Start / stop / restart / rebuild a Python or Node.js app
+      description: >-
+        rebuild builds the app again on the next reconcile pass (about a minute): npm ci or
+        npm install plus npm run build for a Node.js app, pip install -r requirements.txt for a
+        Python app. The app is restarted when the build is done. Without it an app is built
+        only when its package.json, lockfile or requirements.txt change, so call it after
+        deploying new code.
       security: [ { KratosSession: [] } ]
       parameters: [ { in: path, name: id, required: true, schema: { type: string, format: ulid } } ]
-      requestBody: { required: true, content: { application/json: { schema: { type: object, properties: { action: { type: string, enum: [start, stop, restart] } } } } } }
-      responses: { "200": { description: Applied } }
+      requestBody: { required: true, content: { application/json: { schema: { type: object, properties: { action: { type: string, enum: [start, stop, restart, rebuild] } } } } } }
+      responses: { "200": { description: Applied }, "400": { description: Unknown action (invalid_action) }, "409": { description: A build of the app is already running (build_running); rebuild once it has finished } }
 
 
 
@@ -2041,6 +2231,32 @@ paths:
       parameters: [ { in: path, name: gid, required: true, schema: { type: string } } ]
       requestBody: { content: { application/json: { schema: { type: object } } } }
       responses: { "200": { description: OK } }
+
+  /mailgroups/{gid}/external-members:
+    put:
+      tags: [Mail Groups]
+      summary: Set a distribution list's outside addresses
+      description: >
+        Replaces the addresses on other mail servers that a distribution list
+        delivers to, next to its member mailboxes (GH #1833). An address on
+        the list's own domain is refused (add the mailbox as a member). The
+        administrator caps how many one list may hold
+        (mail_list_external_member_cap in the server settings, at most 20).
+        A list with outside addresses delivers by Sieve redirect from the
+        list address, so its member mailboxes and outside addresses together
+        are limited to 20 recipients (too_many_members).
+      security: [ { KratosSession: [] } ]
+      parameters: [ { in: path, name: gid, required: true, schema: { type: string } } ]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                addresses: { type: array, items: { type: string, format: email } }
+      responses:
+        "200": { description: OK }
+        "422": { description: "invalid_external_member, external_member_on_list_domain, not_a_distribution_list, too_many_external_members or too_many_members" }
 
   /mailgroups/{gid}/members/{mbid}:
     post:
@@ -2295,6 +2511,29 @@ paths:
       security: [ { KratosSession: [] } ]
       responses: { "200": { description: OK } }
 
+  /admin/security/crowdsec/login-ips:
+    get:
+      tags: [CrowdSec]
+      summary: Login IPs CrowdSec never bans
+      description: |
+        The source IPs of recent admin panel logins and root SSH logins, kept
+        off CrowdSec's bans for the login allowlist window
+        (crowdsec_login_allowlist_ttl_hours). They are not allowlisted: the
+        AppSec WAF still inspects their requests. Empty while
+        crowdsec_login_allowlist_enabled is off.
+      security: [ { KratosSession: [] } ]
+      responses: { "200": { description: "{ items: [{value, reason, expires_at}] }" } }
+    delete:
+      tags: [CrowdSec]
+      summary: Let CrowdSec ban a login IP again
+      parameters:
+        - { name: value, in: query, required: true, schema: { type: string } }
+      security: [ { KratosSession: [] } ]
+      responses:
+        "204": { description: Removed }
+        "400": { description: value_required }
+        "404": { description: Not on the list }
+
   /admin/security/crowdsec/blocklists:
     get:
       tags: [CrowdSec]
@@ -2509,6 +2748,18 @@ paths:
                   description: A CRS rule id, or crowdsecurity/vpatch-… / crowdsecurity/generic-…
                   example: "942100"
                 note: { type: string }
+                wp_login_only:
+                  type: boolean
+                  default: false
+                  description: |
+                    Drop the rule only for POST requests that carry a cookie
+                    named wordpress_logged_in_*, e.g. an editor saving HTML.
+                    The WAF checks only the cookie's name, not that the login
+                    is real, so any client can send one. CRS rule ids only;
+                    refused with a rule name. A SQL injection (942…), command
+                    execution (932…), PHP injection (933…) or generic
+                    injection (934…) rule is stored but answered with a
+                    `warning`.
       responses:
         "201":
           description: Stored and applied
@@ -2527,6 +2778,12 @@ paths:
                       unknown_rules:
                         type: array
                         items: { type: string }
+                  warning:
+                    type: string
+                    description: |
+                      Present when wp_login_only is set on a rule family the
+                      login gate cannot protect (942…, 932…, 933…, 934…): a
+                      made-up wordpress_logged_in_ cookie skips the rule.
         "400": { description: Malformed JSON }
         "409": { description: "An exclusion for this host, path and rule exists" }
         "422": { description: "Invalid exclusion, or the exclusion limit is reached" }
@@ -2711,13 +2968,13 @@ paths:
       summary: List web domain aliases
       security: [ { KratosSession: [] } ]
       parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
-      responses: { "200": { description: OK } }
+      responses: { "200": { description: "`data`: each alias with `cert_status`, `pending_reason` and `ownership` (its proof state and the TXT record that proves it), and `total`" } }
     post:
       tags: [Aliases]
       summary: Add a web domain alias
       security: [ { KratosSession: [] } ]
       parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
-      responses: { "201": { description: Created } }
+      responses: { "201": { description: "The new alias, in the list's shape" } }
 
   /domains/{id}/aliases/{alias_id}:
     delete:
@@ -3427,6 +3684,28 @@ paths:
         "409": { description: "Refused — mail_domain_conflict (new name already carries mail), panel primary, web disabled, custom/shared cert, or name taken", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "503": { description: "Rename not available (dependencies not wired, or mail check unreachable)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
 
+  /domains/{id}/reverse-proxy-port:
+    put:
+      tags: [Domains]
+      summary: Change the local port a reverse-proxy domain forwards to (owner-scoped, GH #2544)
+      description: |
+        Moves a reverse-proxy domain to another loopback port after create. The
+        port passes the same checks as one chosen at create: the static port
+        policy (no privileged ports, allocator pools, FTP passive range or
+        panel/service ports), then a probe refusing a port a system service
+        listens on. The port reservation and the domain row change together;
+        the vhost re-renders on the next reconcile. Setting the current port is
+        a no-op. Admin, or the domain's own tenant.
+      security: [ { KratosSession: [] } ]
+      parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, properties: { port: { type: integer, minimum: 1024, maximum: 65535 } }, required: [port] } } } }
+      responses:
+        "200": { description: "The domain, with its new reverse_proxy_port", content: { application/json: { schema: { type: object } } } }
+        "400": { description: "invalid_request (no port), or reverse_proxy_port_invalid (the port policy refused it)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "403": { description: Not the domain owner, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "404": { description: Domain not found, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { description: "not_reverse_proxy, reverse_proxy_port_system_bound, or reverse_proxy_port_in_use (another domain holds it)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+
 
   # --- Branding (auto) ---
 
@@ -3835,6 +4114,91 @@ paths:
 
 
   # --- Disclaimer (auto) ---
+
+  # --- Webmail Branding (GH #2502) ---
+
+  /domains/{id}/webmail-branding:
+    get:
+      tags: [Webmail Branding]
+      summary: Get a domain's webmail branding
+      description: >-
+        What webmail shows on mail.<domain>. The domain's owner or an admin.
+      security: [ { KratosSession: [] } ]
+      parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/WebmailBranding" } } } }
+    put:
+      tags: [Webmail Branding]
+      summary: Set a domain's webmail branding
+      description: >-
+        Sets the text fields; pictures keep. The owner while their package has
+        webmail_branding_enabled (403 webmail_branding_not_in_package
+        otherwise), an admin always. Webmail shows it on the reconciler's next
+        pass.
+      security: [ { KratosSession: [] } ]
+      parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/WebmailBrandingText" }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/WebmailBranding" } } } }
+        "403": { description: Not in the package, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "422": { description: Invalid field, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    delete:
+      tags: [Webmail Branding]
+      summary: Remove a domain's webmail branding
+      description: Removes the text and the pictures; webmail goes back to the server-wide branding.
+      security: [ { KratosSession: [] } ]
+      parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/WebmailBranding" } } } }
+
+  /domains/{id}/webmail-branding/{asset}:
+    get:
+      tags: [Webmail Branding]
+      summary: Get a branding picture
+      description: The stored picture, as PNG.
+      security: [ { KratosSession: [] } ]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string } }
+        - { in: path, name: asset, required: true, schema: { type: string, enum: [logo-light, logo-dark, favicon] } }
+      responses:
+        "200": { description: OK, content: { image/png: { schema: { type: string, format: binary } } } }
+        "404": { description: No such picture }
+    post:
+      tags: [Webmail Branding]
+      summary: Upload a branding picture
+      description: >-
+        PNG or JPEG, at most 512 KB and 1024 × 1024 pixels, in the form field
+        "file". The panel re-encodes it as PNG. Same access as PUT.
+      security: [ { KratosSession: [] } ]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string } }
+        - { in: path, name: asset, required: true, schema: { type: string, enum: [logo-light, logo-dark, favicon] } }
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: { type: string, format: binary }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/WebmailBranding" } } } }
+        "413": { description: picture_too_large, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "422": { description: invalid_picture or picture_size, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    delete:
+      tags: [Webmail Branding]
+      summary: Remove a branding picture
+      security: [ { KratosSession: [] } ]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string } }
+        - { in: path, name: asset, required: true, schema: { type: string, enum: [logo-light, logo-dark, favicon] } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/WebmailBranding" } } } }
 
   /domains/{id}/disclaimer:
     delete:
@@ -4417,6 +4781,104 @@ paths:
         - { in: query, name: log_type, required: true, schema: { type: string, enum: [access, error, php] } }
         - { in: query, name: lines, schema: { type: integer, minimum: 1, maximum: 2000 } }
       responses: { "200": { description: OK } }
+
+  /logs/waf-blocks:
+    get:
+      tags: [Logs]
+      summary: Recent WAF blocks for the caller's own domains
+      description: |
+        Read-only, including for administrators. Returns at most 200 blocked
+        requests from the server's recent WAF events, up to 7 days. The server
+        retains at most 5000 alerts of all kinds, so older blocks may be missing
+        even when scan_capped is false. Source IPs, query strings and request content are never
+        returned. Hosts in detection mode remain in the log, including their older
+        blocks and blocks from virtual patches, and are listed in detect_hosts.
+        Bearer tokens
+        require read:logs. Search and pagination are performed by the client.
+      security: [ { KratosSession: [] }, { BearerToken: [] } ]
+      parameters:
+        - in: query
+          name: host
+          description: Narrow to one of the caller's domain names or its www host.
+          required: false
+          schema: { type: string }
+      responses:
+        "200":
+          description: Recent blocks and retention metadata
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, total, page, page_size, detect_hosts, scan_capped, since_hours]
+                properties:
+                  data:
+                    type: array
+                    maxItems: 200
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [time, host, path, rules, action]
+                      properties:
+                        time: { type: string, format: date-time }
+                        host: { type: string }
+                        path:
+                          type: string
+                          description: Request URI before the first question mark or fragment marker.
+                        rules:
+                          type: array
+                          items:
+                            type: object
+                            additionalProperties: false
+                            required: [id, message]
+                            properties:
+                              id: { type: string }
+                              message: { type: string }
+                        action: { type: string, enum: [blocked] }
+                  total: { type: integer, minimum: 0, maximum: 200 }
+                  page: { type: integer, enum: [1] }
+                  page_size: { type: integer, minimum: 0, maximum: 200 }
+                  detect_hosts:
+                    type: array
+                    description: Sorted caller-owned hosts whose general WAF rules are detection-only.
+                    items: { type: string }
+                  scan_capped: { type: boolean }
+                  since_hours: { type: integer, enum: [168] }
+        "404":
+          description: Host is not in the caller's owned host set.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error: { type: string, enum: [not_found] }
+        "502":
+          description: The agent could not read the WAF log or returned an invalid response.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error: { type: string, enum: [waf_blocks_unavailable] }
+        "503":
+          description: Required services are unavailable.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error: { type: string, enum: [waf_blocks_unavailable] }
+        "504":
+          description: Reading the WAF log timed out.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error: { type: string, enum: [waf_blocks_unavailable] }
 
   /logs/types:
     get:
@@ -5802,6 +6264,13 @@ paths:
         `lets_encrypt_staging` or `ca`. When the file is missing or holds no
         certificate, `served` is absent and `served_error` says why.
         With the mail module off, the list has no mail row.
+
+        On a new install the hostname row carries `le_auto_until` (ADR-0066):
+        until then the panel turns `use_le` on by itself once public DNS shows
+        the hostname at this server, and back off if that first certificate
+        fails. It is absent once the window closes: issued, passed, or ended
+        by the admin (the toggle's `use_le`, or an issue with Let's Encrypt
+        on).
       security: [ { KratosSession: [] } ]
       responses: { "200": { description: OK } }
 
@@ -6750,9 +7219,33 @@ paths:
     put:
       tags: [Shared Resources]
       summary: Grants shared resources
+      description: "Replaces the grant set. rights is read, readwrite or admin; a Files resource also takes readdelete (read and delete, nothing else)."
       security: [ { KratosSession: [] } ]
       parameters: [ { in: path, name: rid, required: true, schema: { type: string } } ]
       responses: { "200": { description: OK } }
+
+  /shared-resources/{rid}/scanner:
+    get:
+      tags: [Shared Resources]
+      summary: Get a Files resource's scanner
+      description: "GH #2503. Off ({enabled: false}), or the scanner's login, drop folder, space and its last pass."
+      security: [ { KratosSession: [] } ]
+      parameters: [ { in: path, name: rid, required: true, schema: { type: string } } ]
+      responses: { "200": { description: OK }, "422": { description: Not a Files resource } }
+    put:
+      tags: [Shared Resources]
+      summary: Turn a Files resource's scanner on
+      description: "GH #2503. Makes the drop folder /home/<owner>/domains/<domain>/scans/<name> and an FTP/SFTP login homed there (counted against the package's FTP/SFTP accounts). Body: {label, password, max_mb}. Finished files the scanner uploads are moved into the shared folder."
+      security: [ { KratosSession: [] } ]
+      parameters: [ { in: path, name: rid, required: true, schema: { type: string } } ]
+      responses: { "200": { description: OK }, "403": { description: The package includes no FTP/SFTP accounts }, "409": { description: "Already on, or the account limit is reached" }, "422": { description: Invalid input } }
+    delete:
+      tags: [Shared Resources]
+      summary: Turn a Files resource's scanner off
+      description: "GH #2503. Removes the scanner's login. Files left in the drop folder stay."
+      security: [ { KratosSession: [] } ]
+      parameters: [ { in: path, name: rid, required: true, schema: { type: string } } ]
+      responses: { "200": { description: OK }, "404": { description: The scanner is off } }
 
 
   # --- Skip Auto San (auto) ---
@@ -6770,6 +7263,109 @@ paths:
       security: [ { KratosSession: [] } ]
       parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
       responses: { "200": { description: OK } }
+
+  /domains/{id}/xmlrpc:
+    get:
+      tags: [Domains]
+      summary: Whether the domain blocks xmlrpc.php (admin only)
+      security: [ { KratosSession: [] } ]
+      parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
+      responses:
+        "200":
+          description: The domain's xmlrpc.php block.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  domain_id: { type: string }
+                  domain_name: { type: string }
+                  blocked: { type: boolean }
+        "403": { description: Not an admin }
+        "404": { description: No such domain }
+    put:
+      tags: [Domains]
+      summary: Block or allow xmlrpc.php on the domain (admin only)
+      description: Off unless an admin turns it on; a WordPress install through the panel starts blocked.
+      security: [ { KratosSession: [] } ]
+      parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [blocked]
+              properties:
+                blocked: { type: boolean }
+      responses:
+        "200": { description: "The new state, as GET returns it." }
+        "403": { description: Not an admin }
+        "404": { description: No such domain }
+        "422": { description: blocked is missing or not a boolean }
+
+  /domains/{id}/waf-mode:
+    get:
+      tags: [Domains]
+      summary: Whether the domain's WAF is detection-only (admin only)
+      security: [ { KratosSession: [] } ]
+      parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
+      responses:
+        "200":
+          description: The domain's WAF detection-only state and the hosts it covers.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  domain_id: { type: string }
+                  domain_name: { type: string }
+                  detect: { type: boolean }
+                  hosts:
+                    type: array
+                    items: { type: string }
+        "403": { description: Not an admin }
+        "404": { description: No such domain }
+    put:
+      tags: [Domains]
+      summary: Put the domain's WAF into detection-only, or restore blocking (admin only)
+      description: "Detection-only covers the domain and www.<domain>: requests that match the WAF's general rules (OWASP CRS) are not blocked. Virtual patches still block, and IP bans still apply."
+      security: [ { KratosSession: [] } ]
+      parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [detect]
+              properties:
+                detect: { type: boolean }
+      responses:
+        "200":
+          description: The new state as GET returns it, plus the apply result.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  domain_id: { type: string }
+                  domain_name: { type: string }
+                  detect: { type: boolean }
+                  hosts:
+                    type: array
+                    items: { type: string }
+                  applied:
+                    type: object
+                    properties:
+                      changed: { type: boolean }
+                      reloaded: { type: boolean }
+                      skipped: { type: string }
+        "403": { description: Not an admin }
+        "404": { description: No such domain }
+        "409": { description: "host_mode_limit: the effective host-mode set would pass the render limit" }
+        "422": { description: detect is missing or not a boolean }
+        "502": { description: "appsec_apply_failed: the agent could not apply the change; the row was reverted" }
 
 
   # --- Speedtest (auto) ---
@@ -7459,6 +8055,58 @@ paths:
         "404": { description: User not found, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "422": { description: "Rename refused — invalid name, a v1 refusal (FTP subaccounts / Python apps / cross-filesystem), or the name is taken", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
 
+  /admin/domains/{id}/php-limits:
+    put:
+      tags: [Domains]
+      summary: Set or clear this domain's PHP worker cap (admin, GH #2680)
+      description: |
+        max_children is 1 to the admin pm_max_children cap (2000), or null to clear
+        the override so the package value, then the default (half the account's
+        workers, at least 2), applies. The bound pool is re-applied after the save.
+      security: [ { KratosSession: [] } ]
+      parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, properties: { max_children: { type: [integer, "null"], minimum: 1, maximum: 2000 } }, required: [max_children] } } } }
+      responses:
+        "200": { description: Saved, content: { application/json: { schema: { type: object, properties: { php_max_children: { type: [integer, "null"] } } } } } }
+        "400": { description: max_children missing or out of range, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "403": { description: Admin only, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "404": { description: Domain not found, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+
+  /admin/domains/{id}/php-dedicated:
+    get:
+      tags: [Domains]
+      summary: Dedicated PHP master of this domain (admin, GH #2680)
+      description: |
+        Whether the domain runs in its own php-fpm master, its CPU cap (null = the
+        default), the default and the maximum cap, whether the master's socket is up,
+        whether the pool split accepts the master, and the account's workers left.
+      security: [ { KratosSession: [] } ]
+      parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
+      responses:
+        "200": { description: Current state, content: { application/json: { schema: { type: object, properties: { enabled: { type: boolean }, cpu_quota_percent: { type: [integer, "null"] }, cpu_default: { type: integer }, cpu_max: { type: integer }, socket_ready: { type: boolean }, accepted: { type: boolean }, workers_left: { type: integer } } } } } }
+        "403": { description: Admin only, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "404": { description: Domain not found, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "500": { description: A lookup failed, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    put:
+      tags: [Domains]
+      summary: Turn this domain's dedicated PHP master on or off, or set its CPU cap (admin, GH #2680)
+      description: |
+        Enabling starts the master (CPU cap first, then the pool) and moves the site
+        to it once its socket is up. Disabling gives the section back. A change of
+        the CPU cap alone only re-caps the running master. Refused with a 422 whose
+        error is one of no_php, web_off, proxy_domain, docker_app, cpu_out_of_range
+        or no_room.
+      security: [ { KratosSession: [] } ]
+      parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, properties: { enabled: { type: boolean }, cpu_quota_percent: { type: [integer, "null"], minimum: 1 } }, required: [enabled] } } } }
+      responses:
+        "200": { description: Saved, content: { application/json: { schema: { type: object, properties: { enabled: { type: boolean }, cpu_quota_percent: { type: [integer, "null"] } } } } } }
+        "400": { description: Body malformed or enabled missing, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "403": { description: Admin only, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "404": { description: Domain not found, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "422": { description: "Refused: no_php, web_off, proxy_domain, docker_app, cpu_out_of_range or no_room (error holds the code)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "500": { description: Lookup or apply failed; the previous values are restored, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+
   /admin/domains/{id}/chown:
     post:
       tags: [Domains]
@@ -7678,7 +8326,319 @@ paths:
       description: Every domain on the server, at most 200 rows.
       security: [ { AutomationHMAC: [] } ]
       responses:
-        "200": { description: "{ data: [ { id, name, user_id, is_enabled } ], total }" }
+        "200": { description: "{ data: [ { id, name, user_id, is_enabled, ownership } ], total }. ownership is the same object the add-domain reply carries: status verified or pending, and the TXT record challenge_name = challenge_value that proves a pending name." }
+
+  # Automation DNS records: optional dependency, same write path as panel DNS.
+  /automation/domains/{id}/dns/records:
+    parameters:
+      - { in: path, name: id, required: true, schema: { type: string }, description: Domain ID. }
+    get:
+      tags: [Automation]
+      summary: List DNS records (scope read:dns)
+      description: Server-wide token; returns the same stored record objects as the panel DNS page. read:* includes read:dns.
+      security: [ { AutomationHMAC: [] } ]
+      responses:
+        "200":
+          description: Records for the domain, or an empty array.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, records]
+                properties:
+                  ok: { type: boolean, enum: [true] }
+                  records: { type: array, items: { $ref: "#/components/schemas/AutomationDNSRecord" } }
+        "401":
+          description: Invalid HMAC authentication.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "403":
+          description: Token lacks the route scope.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "404":
+          description: Domain or record not found; another zone is never disclosed.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationDNSError" } } }
+        "409":
+          description: Zone not provisioned.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationDNSError" } } }
+        "500":
+          description: Repository failure.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationDNSError" } } }
+    post:
+      tags: [Automation]
+      summary: Add a DNS record (scope write:dns)
+      description: |
+        Requires writes_enabled. write:* includes write:dns. Uses the panel's
+        validation, conflict checks and reconciliation. Exact name/type/content/
+        priority duplicates return the existing row without writing, even if TTL
+        or is_enabled differs. Managed SOA/NS remain panel-owned.
+      security: [ { AutomationHMAC: [] } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AutomationDNSRecordCreate" }
+            example: { name: _verification, type: TXT, content: verification-value, ttl: 300, is_enabled: true }
+      responses:
+        "200":
+          description: Idempotent no-op; status exists, with the existing record.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationDNSRecordResult" } } }
+        "201":
+          description: Record created and reconciliation scheduled; status created.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationDNSRecordResult" } } }
+        "400":
+          description: Invalid record or managed SOA/NS refused; error validation.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationDNSError" } } }
+        "401":
+          description: Invalid HMAC authentication.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "403":
+          description: Token lacks the route scope or writes are disabled.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationDNSError" } } }
+        "404":
+          description: Domain or record not found; another zone is never disclosed.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationDNSError" } } }
+        "409":
+          description: Zone not provisioned or served, or a record conflict.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationDNSError" } } }
+        "422":
+          description: Malformed signed JSON, or DELETE without confirm:true; error unsupported.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationDNSError" } } }
+        "429":
+          description: Shared per-token write rate limit exceeded.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationDNSError" } } }
+        "500":
+          description: Repository failure.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationDNSError" } } }
+
+  /automation/domains/{id}/dns/records/{recordId}:
+    parameters:
+      - { in: path, name: id, required: true, schema: { type: string }, description: Domain ID. }
+      - { in: path, name: recordId, required: true, schema: { type: string }, description: Record ID belonging to this domain's zone. }
+    patch:
+      tags: [Automation]
+      summary: Edit a DNS record (scope write:dns)
+      description: Requires writes_enabled. Updates through the panel operation, normalizes SRV and makes managed content records operator-owned. Managed SOA/NS edits are refused.
+      security: [ { AutomationHMAC: [] } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AutomationDNSRecordPatch" }
+      responses:
+        "200":
+          description: Record updated and reconciliation scheduled; status updated.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationDNSRecordResult" } } }
+        "400":
+          description: Invalid record or managed SOA/NS refused; error validation.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationDNSError" } } }
+        "401":
+          description: Invalid HMAC authentication.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "403":
+          description: Token lacks the route scope or writes are disabled.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationDNSError" } } }
+        "404":
+          description: Domain or record not found; another zone is never disclosed.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationDNSError" } } }
+        "409":
+          description: Zone not provisioned or served, or a record conflict.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationDNSError" } } }
+        "422":
+          description: Malformed signed JSON, or DELETE without confirm:true; error unsupported.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationDNSError" } } }
+        "429":
+          description: Shared per-token write rate limit exceeded.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationDNSError" } } }
+        "500":
+          description: Repository failure.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationDNSError" } } }
+    delete:
+      tags: [Automation]
+      summary: Delete a DNS record (scope delete:dns)
+      description: |
+        Requires writes_enabled and delete:dns (or delete:*); write:* never
+        grants deletion. Managed SOA/NS are refused. dry_run:true previews the
+        record and takes precedence over confirm. Otherwise confirm:true is
+        required; missing confirmation is 422 unsupported. Requests passing the scope
+        and rate-limit checks are audited, including previews and refusals.
+      security: [ { AutomationHMAC: [] } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                confirm: { type: boolean, default: false }
+                dry_run: { type: boolean, default: false }
+            examples:
+              preview: { value: { dry_run: true } }
+              delete: { value: { confirm: true } }
+      responses:
+        "200":
+          description: Preview with the record, or deletion with reconciliation scheduled.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - { $ref: "#/components/schemas/AutomationDNSRecordResult" }
+                  - type: object
+                    required: [ok, status, message]
+                    properties:
+                      ok: { type: boolean, enum: [true] }
+                      status: { type: string, enum: [deleted] }
+                      message: { type: string, example: record RECORD_ID deleted }
+        "400":
+          description: Invalid record or managed SOA/NS refused; error validation.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationDNSError" } } }
+        "401":
+          description: Invalid HMAC authentication.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "403":
+          description: Token lacks the route scope or writes are disabled.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationDNSError" } } }
+        "404":
+          description: Domain or record not found; another zone is never disclosed.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationDNSError" } } }
+        "409":
+          description: Zone not provisioned or served, or a record conflict.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationDNSError" } } }
+        "422":
+          description: Malformed signed JSON, or DELETE without confirm:true; error unsupported.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationDNSError" } } }
+        "429":
+          description: Shared per-token write rate limit exceeded.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationDNSError" } } }
+        "500":
+          description: Repository failure.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationDNSError" } } }
+  # End automation DNS record routes.
+
+  /automation/domains/{id}/ssl:
+    parameters:
+      - { in: path, name: id, required: true, schema: { type: string }, description: Domain ID. }
+    get:
+      tags: [Automation]
+      summary: Certificate status (scope read:ssl)
+      description: Server-wide HMAC token; read:* includes read:ssl. Poll here after issue or renew; the reconciler owns progress, with no operation ID. Includes pending_sans.
+      security: [ { AutomationHMAC: [] } ]
+      responses:
+        "200":
+          description: Current certificate status.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationSSLStatus" } } }
+        "401":
+          description: Invalid HMAC authentication.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationSSLError" } } }
+        "403":
+          description: Missing read:ssl scope.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationSSLError" } } }
+        "404":
+          description: Domain not found, or no certificate yet.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationSSLError" } } }
+        "500":
+          description: Repository failure.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationSSLError" } } }
+
+  /automation/domains/{id}/ssl/issue:
+    parameters:
+      - { in: path, name: id, required: true, schema: { type: string }, description: Domain ID. }
+    post:
+      tags: [Automation]
+      summary: Issue certificate (scope write:ssl)
+      description: |
+        Requires writes_enabled and write:ssl (included in write:*), with the shared
+        per-token write limiter. HMAC server-wide admin token, public :443 when enabled.
+        Uses the panel enable operation. Queued issuance returns 202 pending. An issued certificate with more than 30 days left returns 200 issued without writes. Custom/shared modes return 200 operator_certificate with ssl_mode. Failed or pending_acme_retry rows receive a fresh retry budget.
+        Refuses the panel hostname and ownership-pending domains (409 conflict).
+        Poll GET /automation/domains/{id}/ssl for progress; no operation ID.
+      security: [ { AutomationHMAC: [] } ]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, properties: {} }
+      responses:
+        "200":
+          description: Idempotent no-op; no writes or scheduling.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationSSLResult" } } }
+        "202":
+          description: Certificate issuance queued; poll certificate status.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationSSLResult" } } }
+        "400":
+          description: Validation failure, including missing_admin_email for issuance.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationSSLError" } } }
+        "401":
+          description: Invalid HMAC authentication.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationSSLError" } } }
+        "403":
+          description: Missing write:ssl scope or writes disabled.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationSSLError" } } }
+        "404":
+          description: Domain not found, or no_certificate on renew.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationSSLError" } } }
+        "409":
+          description: Panel hostname certificate, or domain ownership not proven yet; no CA certificate until verified.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationSSLError" } } }
+        "422":
+          description: Malformed signed JSON; error unsupported.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationSSLError" } } }
+        "429":
+          description: Shared per-token write rate limit exceeded.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationSSLError" } } }
+        "500":
+          description: Repository failure.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationSSLError" } } }
+
+  /automation/domains/{id}/ssl/renew:
+    parameters:
+      - { in: path, name: id, required: true, schema: { type: string }, description: Domain ID. }
+    post:
+      tags: [Automation]
+      summary: Renew certificate (scope write:ssl)
+      description: |
+        Requires writes_enabled and write:ssl (included in write:*), with the shared
+        per-token write limiter. HMAC server-wide admin token, public :443 when enabled.
+        Uses the panel renew operation. An issued certificate with more than 30 days left and no pending SANs returns 200 not_due without writes or scheduling, protecting CA rate limits from looping clients. Pending SANs allow early renewal; otherwise returns 202 renewing.
+        Refuses the panel hostname and ownership-pending domains (409 conflict).
+        Poll GET /automation/domains/{id}/ssl for progress; no operation ID.
+      security: [ { AutomationHMAC: [] } ]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, properties: {} }
+      responses:
+        "200":
+          description: Idempotent no-op; no writes or scheduling.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationSSLResult" } } }
+        "202":
+          description: Certificate renewal queued; poll certificate status.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationSSLResult" } } }
+        "400":
+          description: Validation failure, including missing_admin_email for issuance.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationSSLError" } } }
+        "401":
+          description: Invalid HMAC authentication.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationSSLError" } } }
+        "403":
+          description: Missing write:ssl scope or writes disabled.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationSSLError" } } }
+        "404":
+          description: Domain not found, or no_certificate on renew.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationSSLError" } } }
+        "409":
+          description: Panel hostname certificate, or domain ownership not proven yet; no CA certificate until verified.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationSSLError" } } }
+        "422":
+          description: Malformed signed JSON; error unsupported.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationSSLError" } } }
+        "429":
+          description: Shared per-token write rate limit exceeded.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationSSLError" } } }
+        "500":
+          description: Repository failure.
+          content: { application/json: { schema: { $ref: "#/components/schemas/AutomationSSLError" } } }
+
 
   /automation/users:
     get:
@@ -7702,9 +8662,8 @@ paths:
         too. A domain that fails to create does not roll back the account: the
         response carries `domain_warning` instead of `domain_id`.
 
-        Idempotent by target state: when both `email` and `username` already
-        belong to the same user, the call answers 200 with `status: exists` and
-        that user's id (and creates the domain if the user does not own it yet).
+        It only ever creates: a username or domain that already exists is a 409
+        conflict, even when the email matches, and no existing account is returned.
       security: [ { AutomationHMAC: [] } ]
       requestBody:
         required: true
@@ -7721,12 +8680,105 @@ paths:
                 domain: { type: string, description: Primary domain to create for the account. Needs write:domains. }
       responses:
         "201": { description: "{ ok, status: created, user_id, message, domain_id?, domain_warning? }" }
-        "200": { description: "The user already exists: { ok, status: exists, user_id, message, domain_id?, domain_warning? }" }
         "400": { description: Invalid domain name }
         "403": { description: "scope_denied: domain given without write:domains" }
         "404": { description: Hosting package not found }
-        "409": { description: "conflict: email or username taken by a different user, or the domain belongs to someone else" }
+        "409": { description: "conflict: the username (or email-derived username) is taken, or the domain already exists" }
         "422": { description: "unsupported: password under 10 characters, invalid email, or neither email nor username" }
+
+  /automation/users/{id}/domains:
+    post:
+      tags: [Automation]
+      summary: Add a domain or subdomain to an existing account (scope write:domains)
+      description: |
+        Requires writes_enabled and write:domains. Subdomains are domains:
+        sub.example.com is added the same way, with the usual ownership and
+        collision rules. The account's package domain limit applies. Existing
+        domains on this account are returned without creating another domain.
+        The reconciler bootstraps TLS; assert:domain_ownership verifies the name
+        immediately, exactly as for a primary domain on account creation.
+      security: [ { AutomationHMAC: [] } ]
+      parameters: [ { in: path, name: id, required: true, schema: { type: string, format: ulid } } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, example: sub.example.com, description: Domain or subdomain name; normalized before validation. }
+      responses:
+        "201":
+          description: Domain created for the account.
+          content:
+            application/json:
+              schema: &automationDomainAddSuccess
+                type: object
+                required: [ok, domain_id, status, message, ownership]
+                properties:
+                  ok: { type: boolean, enum: [true] }
+                  domain_id: { type: string, format: ulid }
+                  status: { type: string, enum: [created, exists] }
+                  message: { type: string }
+                  ownership:
+                    type: object
+                    description: |
+                      Whether the name is live (GH #1816). A pending name serves no DNS,
+                      site, mail or CA certificate until the TXT record challenge_name =
+                      challenge_value is published at its current DNS provider; the panel
+                      re-checks on its own. A name whose nameservers already point at this
+                      server needs an administrator's approval instead.
+                    properties:
+                      status: { type: string, enum: [verified, pending] }
+                      method: { type: string, description: "How it was verified: parent, automation, admin, dns_txt…; empty while pending." }
+                      challenge_name: { type: string, example: _jabali-challenge.sub.example.com }
+                      challenge_value: { type: string, example: "jabali-verify=0123…" }
+                      last_result: { type: string, description: "Last check result, e.g. not_found, mismatch, ns_points_here." }
+                      pending_since: { type: string, format: date-time }
+                      verified_at: { type: string, format: date-time }
+                      checked_at: { type: string, format: date-time }
+                      next_check_at: { type: string, format: date-time }
+                      expires_at: { type: string, format: date-time, description: When an unproven name is released. }
+              example: { ok: true, domain_id: "01K00000000000000000000000", status: created, message: "domain sub.example.com added", ownership: { status: pending, method: "", challenge_name: _jabali-challenge.sub.example.com, challenge_value: "jabali-verify=0123…", last_result: "" } }
+        "200":
+          description: This account already owns the domain; the domain ID is unchanged.
+          content:
+            application/json:
+              schema: *automationDomainAddSuccess
+              example: { ok: true, domain_id: "01K00000000000000000000000", status: exists, message: "domain sub.example.com already on this account" }
+        "400":
+          description: Invalid name or domain input (validation).
+          content:
+            application/json:
+              schema: &automationDomainAddError
+                type: object
+                required: [ok, error, message]
+                properties:
+                  ok: { type: boolean, enum: [false] }
+                  error: { type: string, enum: [scope_denied, not_found, conflict, validation, unsupported, rate_limited, internal] }
+                  message: { type: string }
+        "403":
+          description: Missing write:domains scope or writes disabled (scope_denied).
+          content: { application/json: { schema: *automationDomainAddError } }
+        "404":
+          description: User not found (not_found).
+          content: { application/json: { schema: *automationDomainAddError } }
+        "409":
+          description: Name exists on another account, a collision, or package domain limit reached (conflict).
+          content: { application/json: { schema: *automationDomainAddError } }
+        "422":
+          description: Invalid signed JSON (unsupported), or domain validation rejected (validation).
+          content: { application/json: { schema: *automationDomainAddError } }
+        "429":
+          description: Per-token write rate limit exceeded (rate_limited).
+          content: { application/json: { schema: *automationDomainAddError } }
+        "500":
+          description: Domain creation failed (internal).
+          content: { application/json: { schema: *automationDomainAddError } }
+        "503":
+          description: Domain creation dependencies unavailable (internal).
+          content: { application/json: { schema: *automationDomainAddError } }
 
   /automation/users/{id}:
     delete:

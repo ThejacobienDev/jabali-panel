@@ -37,12 +37,16 @@ type LimitsPlan struct {
 	// the feature is currently disabled, or a stale quota from a prior package
 	// survives on disk — the exact "old quota wall" a clear exists to remove.
 	QuotaMount string
+	// Shares is what the user's isolated FTP/SFTP accounts hold of its disk
+	// quota; the user's own uid gets the rest (TenantDiskQuotaMB).
+	Shares IsolatedShares
 }
 
 // PlanFor computes the plan from stored state. No package AND no override → the
 // user must be unlimited, so Clear (skipping instead would leave stale quota +
-// cgroup drop-ins on the host). Otherwise Apply the resolved effective limits.
-func PlanFor(pkg *PackageLimits, override *OverrideLimits, quotaEnabled bool, quotaMount string) LimitsPlan {
+// cgroup drop-ins on the host). Otherwise Apply the resolved effective limits,
+// with the user's own disk limit leaving room for shares.
+func PlanFor(pkg *PackageLimits, override *OverrideLimits, quotaEnabled bool, quotaMount string, shares IsolatedShares) LimitsPlan {
 	if pkg == nil && override == nil {
 		return LimitsPlan{Kind: PlanClear, QuotaMount: quotaMount}
 	}
@@ -50,58 +54,51 @@ func PlanFor(pkg *PackageLimits, override *OverrideLimits, quotaEnabled bool, qu
 	if !quotaEnabled {
 		applyMount = ""
 	}
-	return LimitsPlan{Kind: PlanApply, Effective: Resolve(pkg, override), QuotaMount: applyMount}
+	return LimitsPlan{Kind: PlanApply, Effective: Resolve(pkg, override), QuotaMount: applyMount, Shares: shares}
 }
 
-// Execute dispatches the plan to the agent: user.limits.apply with the effective
-// values, or user.limits.clear. Both handlers are idempotent.
-func (p LimitsPlan) Execute(ctx context.Context, ag AgentCaller, username string) error {
+// Execute dispatches the plan and reports any remaining kernel mismatch.
+func (p LimitsPlan) Execute(ctx context.Context, ag AgentCaller, username string) (string, error) {
 	return p.execute(ctx, ag, username, false)
 }
 
-// ExecuteVerified asks the agent to verify active cgroup limits even when the
-// on-disk configuration did not change, and checks the resulting acknowledgement.
+// ExecuteVerified requires strict confirmation of active cgroup and disk limits.
 func (p LimitsPlan) ExecuteVerified(ctx context.Context, ag AgentCaller, username string) error {
-	return p.execute(ctx, ag, username, true)
+	_, err := p.execute(ctx, ag, username, true)
+	return err
 }
 
-func (p LimitsPlan) execute(ctx context.Context, ag AgentCaller, username string, verify bool) error {
-	if p.Kind == PlanClear {
-		_, err := ag.Call(ctx, "user.limits.clear", map[string]any{
-			"username":    username,
-			"quota_mount": p.QuotaMount,
-		})
-		return err
-	}
+func (p LimitsPlan) execute(ctx context.Context, ag AgentCaller, username string, verify bool) (string, error) {
+	method := "user.limits.apply"
 	params := map[string]any{
-		"username":          username,
-		"disk_quota_mb":     p.Effective.DiskQuotaMB,
-		"cpu_quota_percent": p.Effective.CPUQuotaPercent,
-		"memory_limit_mb":   p.Effective.MemoryLimitMB,
-		"io_read_mbps":      p.Effective.IOReadMbps,
-		"io_write_mbps":     p.Effective.IOWriteMbps,
-		"max_tasks":         p.Effective.MaxTasks,
-		"quota_mount":       p.QuotaMount,
+		"username": username, "disk_quota_mb": p.TenantDiskQuotaMB(),
+		"cpu_quota_percent": p.Effective.CPUQuotaPercent, "memory_limit_mb": p.Effective.MemoryLimitMB,
+		"io_read_mbps": p.Effective.IOReadMbps, "io_write_mbps": p.Effective.IOWriteMbps,
+		"max_tasks": p.Effective.MaxTasks, "quota_mount": p.QuotaMount,
 	}
-	if verify {
+	if p.Kind == PlanClear {
+		method = "user.limits.clear"
+		params = map[string]any{"username": username, "quota_mount": p.QuotaMount}
+	} else if verify {
 		params["verify_cgroup"] = true
 	}
-	raw, err := ag.Call(ctx, "user.limits.apply", params)
-	if err != nil || !verify {
-		return err
+	raw, err := ag.Call(ctx, method, params)
+	if err != nil {
+		return "", err
 	}
 	var result struct {
-		CgroupApplied  bool `json:"cgroup_applied"`
-		CgroupVerified bool `json:"cgroup_verified"`
-		QuotaApplied   bool `json:"quota_applied"`
+		KernelMismatch string `json:"kernel_mismatch"`
+		CgroupApplied  bool   `json:"cgroup_applied"`
+		CgroupVerified bool   `json:"cgroup_verified"`
+		QuotaApplied   bool   `json:"quota_applied"`
 	}
-	if err := json.Unmarshal(raw, &result); err != nil {
-		return fmt.Errorf("decode resource verification: %w", err)
+	if err := json.Unmarshal(raw, &result); err != nil && verify {
+		return "", fmt.Errorf("decode resource verification: %w", err)
 	}
-	if !result.CgroupVerified || !result.CgroupApplied || (p.QuotaMount != "" && !result.QuotaApplied) {
-		return fmt.Errorf("agent did not confirm cgroup limits or the enabled disk quota")
+	if verify && p.Kind == PlanApply && (!result.CgroupVerified || !result.CgroupApplied || (p.QuotaMount != "" && !result.QuotaApplied)) {
+		return result.KernelMismatch, fmt.Errorf("agent did not confirm cgroup limits or the enabled disk quota")
 	}
-	return nil
+	return result.KernelMismatch, nil
 }
 
 // VerifyCgroup reads the live PHP slice and compares it with the resolved
@@ -133,7 +130,7 @@ func (p LimitsPlan) Describe(username string) string {
 	if p.Kind == PlanClear {
 		return fmt.Sprintf("clear  %s (no package or override — remove limits)", username)
 	}
-	return fmt.Sprintf("apply  %s (disk=%dMB cpu=%d%% mem=%dMB io_r=%d io_w=%d tasks=%d quota_mount=%q)",
-		username, p.Effective.DiskQuotaMB, p.Effective.CPUQuotaPercent, p.Effective.MemoryLimitMB,
+	return fmt.Sprintf("apply  %s (disk=%dMB of %dMB, %dMB to isolated accounts cpu=%d%% mem=%dMB io_r=%d io_w=%d tasks=%d quota_mount=%q)",
+		username, p.TenantDiskQuotaMB(), p.Effective.DiskQuotaMB, p.Shares.SharesMB, p.Effective.CPUQuotaPercent, p.Effective.MemoryLimitMB,
 		p.Effective.IOReadMbps, p.Effective.IOWriteMbps, p.Effective.MaxTasks, p.QuotaMount)
 }

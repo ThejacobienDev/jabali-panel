@@ -2,15 +2,12 @@
 # retired Codeberg/Forgejo workflow when the project moved its source-of-truth
 # to GitHub (shukiv/jabali-panel).
 #
-# JAB-238: PR CI runs on GITHUB-HOSTED runners (ubuntu-latest), NOT the
-# self-hosted box. This workflow executes arbitrary code from any fork PR,
-# and the repo is public — on a self-hosted runner that is remote code
-# execution on our own infrastructure, and a poisoned runner then persists
-# into the trusted release.yml/nightly jobs that share the box. Ephemeral
-# GitHub-hosted runners make every PR run single-use and isolated. The
-# self-hosted runner is reserved for the trusted, maintainer-only triggers:
-# push-to-main (release.yml), schedule (nightly.yml), and workflow_dispatch
-# utilities.
+# JAB-238: PR CI runs on GITHUB-HOSTED runners (ubuntu-latest). This workflow
+# executes arbitrary code from any fork PR, and the repo is public — running
+# that code on persistent project infrastructure would be remote code
+# execution on our own box. Ephemeral GitHub-hosted runners make every PR run
+# single-use and isolated. Every workflow runs on GitHub-hosted runners;
+# the release and hotfix builds pin ubuntu-24.04 (see release.yml).
 #
 # Jobs (all run unconditionally): Go tests+vet, install.sh lint, jabali-cache
 # plugin tests, vitest+eslint, secret scan (gitleaks), new dependency
@@ -35,7 +32,7 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
-  GO_VERSION: "1.27.3"
+  GO_VERSION: "1.27.4"
   NODE_VERSION: "20"
 
 jobs:
@@ -86,12 +83,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ env.GO_VERSION }}
           # cache: true — ephemeral GitHub-hosted runners start cold every
           # run (JAB-238); the tar-layer conflict noted here historically
-          # was specific to the self-hosted box's persistent $GOMODCACHE.
+          # was specific to the old runner's persistent $GOMODCACHE.
           cache: true
       - name: go vet
         run: make vet
@@ -107,14 +104,14 @@ jobs:
   migrations:
     uses: ./.github/workflows/migrations-gate.yml
     with:
-      go-version: "1.27.3"
+      go-version: "1.27.4"
 
   govulncheck:
     name: govulncheck (Go stdlib + deps)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ env.GO_VERSION }}
           cache: true
@@ -162,7 +159,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ env.GO_VERSION }}
           cache: false
@@ -213,7 +210,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ env.GO_VERSION }}
           cache: false
@@ -255,7 +252,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ env.GO_VERSION }}
           cache: true
@@ -359,7 +356,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ env.GO_VERSION }}
           cache: true

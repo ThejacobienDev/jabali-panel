@@ -25,6 +25,7 @@ func newDomainCmd() *cobra.Command {
 		newDomainBrowseCmd(),
 		newDomainSetCmd(),
 		newDomainSkipAutoSANCmd(),
+		newDomainXmlrpcCmd(),
 		newDomainMTAStsCmd(),
 		newDomainHtaccessPreviewCmd(),
 		newDomainBandwidthCmd(),
@@ -33,6 +34,7 @@ func newDomainCmd() *cobra.Command {
 		newDomainDisableCmd(),
 		newDomainDeleteCmd(),
 		newDomainChownCmd(),
+		newDomainProxyPortCmd(),
 		newDomainPruneOrphansCmd(),
 	)
 	// M6 email-* leaves live in their own file (domain_email_cmd.go).
@@ -42,6 +44,8 @@ func newDomainCmd() *cobra.Command {
 	cmd.AddCommand(domainExtraSubcommands()...)
 	// GH #329 per-domain PHP version (domain_php_version_cmd.go).
 	cmd.AddCommand(domainPHPVersionSubcommands()...)
+	cmd.AddCommand(domainPHPLimitsSubcommands()...)
+	cmd.AddCommand(domainPHPDedicatedSubcommands()...) // GH #2680 phase 2
 	cmd.AddCommand(domainPHPSettingsSubcommands()...)
 	cmd.AddCommand(domainDirectoryPrivacySubcommands()...)
 	// GH #1816 / ADR-0170 ownership proof (domain_ownership_cmd.go).

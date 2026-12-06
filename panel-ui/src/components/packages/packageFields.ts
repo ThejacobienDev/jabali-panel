@@ -65,9 +65,11 @@ export type PackageFormValues = {
   website_sends_email: boolean; // GH #2056 — new packages start off
   composer_enabled: boolean; // GH #2276 — off unless the admin allows it
   git_deploy_enabled: boolean; // GH #2277 — off unless the admin allows it
+  webmail_branding_enabled: boolean; // GH #2502 — off unless the admin allows it
   fpm_user_can_edit: boolean;
   fpm_advanced_mode: boolean;
   fpm_max_children_cap: number;
+  fpm_site_max_children: number; // GH #2680 — 0 = the default rule
   fpm_worker_mem_mb: number;
   docker_app_slugs?: string[] | string;
   nspawn_image_version?: string | null;
@@ -301,6 +303,15 @@ export const PACKAGE_LIMIT_FIELDS = [
     group: "fpm",
   },
   {
+    name: "fpm_site_max_children",
+    labelKey: "php_workers_per_site",
+    min: 0,
+    max: 2000,
+    width: 160,
+    tooltipKey: "php_workers_per_site_help",
+    group: "fpm",
+  },
+  {
     name: "fpm_worker_mem_mb",
     labelKey: "est_ram_per_worker_mb_drives_the_memory_budg",
     min: 8,
@@ -323,9 +334,11 @@ export const PACKAGE_DEFAULTS: PackageFormValues = {
   website_sends_email: false, // GH #2056 — a new package's sites can't send mail unless allowed
   composer_enabled: false, // GH #2276 — Composer runs amount to shell access
   git_deploy_enabled: false, // GH #2277 — deploy commands run as the user, like SSH
+  webmail_branding_enabled: false, // GH #2502 — owners brand mail.<domain> only when allowed
   fpm_user_can_edit: false,
   fpm_advanced_mode: false,
   fpm_max_children_cap: 20,
+  fpm_site_max_children: 0,
   fpm_worker_mem_mb: 64,
   disk_quota_mb: 0,
   cpu_quota_percent: 0,
@@ -427,6 +440,7 @@ export function decodePackageForm(record: PackageRecord): PackageFormValues {
     egress_icmp: !!rest.egress_icmp,
     composer_enabled: !!rest.composer_enabled,
     git_deploy_enabled: !!rest.git_deploy_enabled,
+    webmail_branding_enabled: !!rest.webmail_branding_enabled,
     php_settings_policy: decodePHPSettingsPolicy(rest.php_settings_policy),
     php_disabled_functions: decodeDisabledFunctions(
       typeof rest.php_disabled_functions === "string" ? rest.php_disabled_functions : null,

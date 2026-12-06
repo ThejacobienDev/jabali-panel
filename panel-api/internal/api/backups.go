@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -97,6 +98,9 @@ type BackupHandlerConfig struct {
 	// refuses them when either is nil, rather than skip a guard.
 	WebDomainAliases repository.WebDomainAliasRepository
 	ServerSettings   repository.ServerSettingsRepository
+	// WebmailBranding lets a backup carry each domain's webmail branding and
+	// a restore bring it back (GH #2502).
+	WebmailBranding repository.DomainWebmailBrandingRepository
 	// Scheduler, optional, has the reconciler create a restored domain's DNS
 	// zone at once so the restore can add the backup's DNS records to it
 	// (GH #1993); nil waits for the periodic pass.
@@ -181,16 +185,40 @@ func RegisterBackupRoutes(rg *gin.RouterGroup, cfg BackupHandlerConfig) {
 	admin.GET("/system/backups/:job_id/logs", h.logs)
 }
 
+// backupsPagination reads the page size and offset for a backups list. The
+// repo convention is ?page_size= (see parseListOptions); every UI caller sends
+// it. Older clients may still send ?limit=, so fall back to it when page_size
+// is absent. A missing/invalid/<1 size falls back to defaultLimit; an over-max
+// size clamps DOWN to maxLimit, never resets to the default (GH #1796). page<1
+// or invalid becomes 1. Returns (limit, offset).
+func backupsPagination(c *gin.Context, defaultLimit, maxLimit int) (int, int) {
+	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
+	if page < 1 {
+		page = 1
+	}
+	sizeParam := c.Query("page_size")
+	if sizeParam == "" {
+		sizeParam = c.Query("limit")
+	}
+	limit, _ := strconv.Atoi(sizeParam)
+	if limit < 1 {
+		limit = defaultLimit
+	}
+	if limit > maxLimit {
+		limit = maxLimit
+	}
+	return limit, (page - 1) * limit
+}
+
 func (h *backupHandler) listRuns(c *gin.Context) {
-	limit, offset := paginationFromQuery(c, 25, 100)
+	limit, offset := backupsPagination(c, 25, 1000)
 	runs, total, err := h.cfg.Jobs.ListRuns(c.Request.Context(), limit, offset)
 	if err != nil {
 		h.cfg.logErr("list backup runs", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"status": "error", "error": "db_list"})
 		return
 	}
-	manualLimit, manualOffset := paginationFromQuery(c, 25, 100)
-	manual, manualTotal, err := h.cfg.Jobs.ListManual(c.Request.Context(), manualLimit, manualOffset)
+	manual, manualTotal, err := h.cfg.Jobs.ListManual(c.Request.Context(), limit, offset)
 	if err != nil {
 		h.cfg.logErr("list manual backups", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"status": "error", "error": "db_list_manual"})
@@ -333,7 +361,7 @@ func (h *backupHandler) systemCreate(c *gin.Context) {
 }
 
 func (h *backupHandler) systemList(c *gin.Context) {
-	limit, offset := paginationFromQuery(c, 25, 100)
+	limit, offset := backupsPagination(c, 25, 100)
 	rows, total, err := h.cfg.Jobs.ListAll(c.Request.Context(), limit, offset)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"status": "error", "error": "db_list"})
@@ -618,7 +646,7 @@ func (h *backupHandler) createForUser(c *gin.Context) {
 
 func (h *backupHandler) listForUser(c *gin.Context) {
 	userID := c.Param("id")
-	limit, offset := paginationFromQuery(c, 50, 200)
+	limit, offset := backupsPagination(c, 50, 200)
 	rows, total, err := h.cfg.Jobs.ListForUser(c.Request.Context(), userID, limit, offset)
 	if err != nil {
 		h.cfg.logErr("list backups for user", err, "user_id", userID)
@@ -632,7 +660,7 @@ func (h *backupHandler) listForUser(c *gin.Context) {
 }
 
 func (h *backupHandler) listAll(c *gin.Context) {
-	limit, offset := paginationFromQuery(c, 50, 200)
+	limit, offset := backupsPagination(c, 50, 200)
 	ctx := c.Request.Context()
 	var rows []models.BackupJob
 	var total int64
@@ -1531,6 +1559,8 @@ func (h *backupHandler) restoreMetadataDeps(uploaded *uploadedData) backupmetada
 		// GH #1993: a restored web domain alias passes the alias page's checks.
 		WebDomainAliases: h.cfg.WebDomainAliases,
 		CheckAlias:       RestoreAliasCheck(h.cfg.Domains, h.cfg.WebDomainAliases, h.cfg.ServerSettings),
+		// GH #2502: each domain's webmail branding.
+		WebmailBranding: h.cfg.WebmailBranding,
 	}
 	if uploaded != nil {
 		deps.RestoredDatabases = stringSet(uploaded.databases)
@@ -1610,6 +1640,7 @@ func (cfg BackupHandlerConfig) metadataDeps() backupmetadata.Deps {
 		DNSSECKeys:     cfg.DNSSECKeys, DNSZones: cfg.DNSZones, DNSRecords: cfg.DNSRecords, SSHKeys: cfg.SSHKeys, CronJobs: cfg.CronJobs, FtpAccounts: cfg.FtpAccounts,
 		LimitOverrides: cfg.LimitOverrides, EgressPolicies: cfg.EgressPolicies, EgressRequests: cfg.EgressRequests,
 		WebDomainAliases: cfg.WebDomainAliases,
+		WebmailBranding:  cfg.WebmailBranding,
 		Log:              cfg.Log,
 	}
 }
@@ -1658,6 +1689,8 @@ type MeBackupsHandlerConfig struct {
 	// WebDomainAliases lets the tenant's backup carry its domains' aliases
 	// (GH #1993).
 	WebDomainAliases repository.WebDomainAliasRepository
+	// WebmailBranding lets it carry their webmail branding (GH #2502).
+	WebmailBranding repository.DomainWebmailBrandingRepository
 	// Packages resolves the caller's hosting-package backup limits (GH #454).
 	// REQUIRED — RegisterMeBackupRoutes panics if nil, and the create gate fails
 	// CLOSED (denies) rather than skipping when the entitlement can't be resolved.
@@ -1698,6 +1731,7 @@ func (cfg MeBackupsHandlerConfig) metadataDeps() backupmetadata.Deps {
 		DNSSECKeys:     cfg.DNSSECKeys, DNSZones: cfg.DNSZones, DNSRecords: cfg.DNSRecords, SSHKeys: cfg.SSHKeys, CronJobs: cfg.CronJobs, FtpAccounts: cfg.FtpAccounts,
 		LimitOverrides: cfg.LimitOverrides, EgressPolicies: cfg.EgressPolicies, EgressRequests: cfg.EgressRequests,
 		WebDomainAliases: cfg.WebDomainAliases,
+		WebmailBranding:  cfg.WebmailBranding,
 		Log:              cfg.Log,
 	}
 }
@@ -2879,7 +2913,7 @@ func (h *meBackupHandler) list(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, gin.H{"status": "error", "error": "unauthenticated"})
 		return
 	}
-	limit, offset := paginationFromQuery(c, 25, 100)
+	limit, offset := backupsPagination(c, 25, 100)
 	rows, total, err := h.cfg.Jobs.ListForUser(c.Request.Context(), claims.UserID, limit, offset)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"status": "error", "error": "db_list"})

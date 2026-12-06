@@ -15,6 +15,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -161,6 +163,9 @@ func runSettingsSet(cmd *cobra.Command, args []string) error {
 	}
 
 	cliAuditOK(ctx, "server_settings.update", "server_settings", "1", nil)
+	for _, note := range addressChangeNotes(ctx, before, *s) {
+		fmt.Fprintln(cmd.ErrOrStderr(), note)
+	}
 	if jsonOutput {
 		return printJSON(s)
 	}
@@ -191,6 +196,15 @@ func applySettingsSideEffects(ctx context.Context, cmd *cobra.Command, repo repo
 	}
 	if hostnameErr != nil {
 		return hostnameErr
+	}
+
+	// New nameserver addresses: PowerDNS binds them (a restart, only if one is
+	// on this server and not listened on yet). Same call as the REST PATCH.
+	if call := settingsops.NameserverAddrCall(&before, s); call != nil {
+		fmt.Fprintln(out, "Binding PowerDNS to the nameserver addresses (dns.pdns_rebind)…")
+		if err := dispatchSettingsAgentCall(ctx, *call); err != nil {
+			return fmt.Errorf("DB updated, but %s failed: %w", call.Method, err)
+		}
 	}
 
 	// Optional-module lifecycle. settingsops.ModuleEffects owns every verb, its
@@ -244,6 +258,15 @@ func applySettingsSideEffects(ctx context.Context, cmd *cobra.Command, repo repo
 		}
 	}
 
+	// Exchange: Stalwart's switch, the same call as the REST PATCH. The mail
+	// vhosts gain or lose their Exchange routes on the reconciler's next pass.
+	if call := settingsops.ExchangeEffect(&before, s); call != nil {
+		fmt.Fprintf(out, "Setting Exchange in Stalwart (%s enabled=%v)…\n", call.Method, s.MailExchangeEnabled)
+		if err := dispatchSettingsAgentCall(ctx, *call); err != nil {
+			return fmt.Errorf("DB updated, but %s failed: %w", call.Method, err)
+		}
+	}
+
 	// nginx tunables. settingsops owns the wire (method/params/timeout), shared
 	// with the REST PATCH (JAB-290). The CLI has no cache-capacity setters, so
 	// Cache stays false; nginxDirty is the touched signal. Dispatch is
@@ -280,6 +303,60 @@ func applySettingsSideEffects(ctx context.Context, cmd *cobra.Command, repo repo
 	return nil
 }
 
+// lookupDefaultIP is the IP pool's default address for a family ("ipv4",
+// "ipv6"), "" when there is none (a var so tests can stand in for the DB).
+var lookupDefaultIP = func(ctx context.Context, family string) string {
+	ip, err := repository.NewManagedIPRepository(sharedDB).FindDefaultByFamily(ctx, family)
+	if err != nil {
+		return ""
+	}
+	return ip.Address
+}
+
+// addressChangeNotes tells the operator what follows a change of the server's
+// addresses or nameservers, and what of an IP move is still undone: the IP
+// pool's default (step 1 of the move, docs/site/admin/ip-addresses.md) still
+// on another address, or a nameserver address left on the old public IPv4.
+func addressChangeNotes(ctx context.Context, before, after models.ServerSettings) []string {
+	if before.PublicIPv4 == after.PublicIPv4 && before.PublicIPv6 == after.PublicIPv6 &&
+		before.NS1Name == after.NS1Name && before.NS1IPv4 == after.NS1IPv4 &&
+		before.NS2Name == after.NS2Name && before.NS2IPv4 == after.NS2IPv4 {
+		return nil
+	}
+	notes := []string{"DNS zones pick up the new addresses and nameserver names on the panel's next reconcile pass (about a minute)."}
+	for _, f := range []struct{ family, old, cur string }{
+		{"ipv4", before.PublicIPv4, after.PublicIPv4},
+		{"ipv6", before.PublicIPv6, after.PublicIPv6},
+	} {
+		if f.cur == "" || sameIP(f.old, f.cur) {
+			continue
+		}
+		if def := lookupDefaultIP(ctx, f.family); def != "" && !sameIP(def, f.cur) {
+			notes = append(notes, fmt.Sprintf("Warning: the IP pool's default %s is still %s, so domains on Default still serve there. "+
+				"Promote %s too: jabali ip list, then jabali ip update <id> --default (jabali ip add %s first if it isn't listed).",
+				f.family, def, f.cur, f.cur))
+		}
+	}
+	if before.PublicIPv4 != "" && after.PublicIPv4 != "" && !sameIP(before.PublicIPv4, after.PublicIPv4) {
+		for _, ns := range []struct{ key, addr string }{{"ns1_ipv4", after.NS1IPv4}, {"ns2_ipv4", after.NS2IPv4}} {
+			if sameIP(ns.addr, before.PublicIPv4) {
+				notes = append(notes, fmt.Sprintf("Warning: %s is still the old address %s. If the nameserver moved too: jabali settings set %s=%s",
+					ns.key, ns.addr, ns.key, after.PublicIPv4))
+			}
+		}
+	}
+	return notes
+}
+
+// sameIP compares two addresses as addresses (2001:db8::1 == 2001:DB8:0::1).
+func sameIP(a, b string) bool {
+	if a == b {
+		return true
+	}
+	pa, pb := net.ParseIP(a), net.ParseIP(b)
+	return pa != nil && pb != nil && pa.Equal(pb)
+}
+
 // dispatchSettingsAgentCall executes one settingsops.AgentCall synchronously via
 // the shared agent. It is a package var so tests can substitute a recorder
 // (sharedAgent is a concrete *agent.Client, not an interface).
@@ -290,7 +367,13 @@ var dispatchSettingsAgentCall = func(ctx context.Context, call settingsops.Agent
 func callAgentTimeout(ctx context.Context, d time.Duration, method string, params map[string]any) error {
 	cctx, cancel := context.WithTimeout(ctx, d)
 	defer cancel()
-	_, err := sharedAgent.Call(cctx, method, params)
+	raw, err := sharedAgent.Call(cctx, method, params)
+	if err == nil {
+		// The CLI runs this synchronously, so a classical fallback is shown here.
+		if reason := settingsops.PostQuantumFallbackReason(params, raw); reason != "" {
+			fmt.Fprintln(os.Stderr, "warning: nginx post-quantum TLS not active: "+reason)
+		}
+	}
 	return err
 }
 
@@ -306,6 +389,12 @@ var supportChatDirty bool
 type settingDef struct {
 	help  string
 	apply func(s *models.ServerSettings, raw string) error
+}
+
+// lookupSettingsPackage resolves a package name or ID for default_package (a
+// var so tests can stand in for the database).
+var lookupSettingsPackage = func(ctx context.Context, nameOrID string) (*models.HostingPackage, error) {
+	return resolvePackage(ctx, packageRepoFromDB(), nameOrID)
 }
 
 func parseBool(raw string) (bool, error) {
@@ -391,11 +480,28 @@ var settableKeys = map[string]settingDef{
 			return nil
 		},
 	},
+	"default_package": settingDef{
+		help: "hosting package (name or ID) a migration gives a user it creates without a target package; empty = none",
+		apply: func(s *models.ServerSettings, raw string) error {
+			v := strings.TrimSpace(raw)
+			if v == "" {
+				s.DefaultPackageID = nil
+				return nil
+			}
+			p, err := lookupSettingsPackage(context.Background(), v)
+			if err != nil {
+				return err
+			}
+			s.DefaultPackageID = &p.ID
+			return nil
+		},
+	},
 	"postgres_enabled":              boolKey("enable/disable Postgres (installs/stops the engine)", func(s *models.ServerSettings, b bool) { s.PostgresEnabled = b }),
 	"webmail_enabled":               boolKey("enable/disable webmail (DB flag)", func(s *models.ServerSettings, b bool) { s.WebmailEnabled = b }),
 	"docker_marketplace_enabled":    boolKey("enable/disable the Docker marketplace (installs/stops Docker)", func(s *models.ServerSettings, b bool) { s.DockerMarketplaceEnabled = b }),
 	"docker_apps_for_users_enabled": boolKey("enable/disable tenant Docker apps (runs host tenant setup)", func(s *models.ServerSettings, b bool) { s.DockerAppsForUsersEnabled = b }),
 	"python_apps_enabled":           boolKey("enable/disable Python apps (installs the runtime on enable)", func(s *models.ServerSettings, b bool) { s.PythonAppsEnabled = b }),
+	"mail_exchange":                 boolKey("Exchange protocols (MAPI over HTTP, EWS, ActiveSync) on every mail.<domain>, on/off", func(s *models.ServerSettings, b bool) { s.MailExchangeEnabled = b }),
 	"node_apps_enabled":             boolKey("enable/disable Node.js apps (DB flag; Node.js 22 is already installed)", func(s *models.ServerSettings, b bool) { s.NodeAppsEnabled = b }),
 	"tenant_domain_options_enabled": boolKey("expose per-domain options to tenants (DB flag)", func(s *models.ServerSettings, b bool) { s.TenantDomainOptionsEnabled = b }),
 	// Ask Jabali support chat (#2146): the panel CSP allows the chat's origin
@@ -419,6 +525,17 @@ var settableKeys = map[string]settingDef{
 	"dns_secondary_ips": strKey("secondary DNS server IPs for AXFR + NOTIFY, comma-separated (empty clears)", func(s *models.ServerSettings, v string) {
 		s.DNSSecondaryIPs = settingsops.NormalizeIPList(v)
 	}),
+	// Server addresses and nameservers: what the REST PATCH sets on Settings →
+	// DNS / General. settingsops.Validate checks them; the reconciler moves the
+	// records that name the server (mail A/AAAA, SPF, in-zone ns1/ns2 A) and
+	// re-pushes every zone with the new NS names on its next pass, as after the
+	// PATCH. A new nameserver address rebinds PowerDNS (applySettingsSideEffects).
+	"public_ipv4": strKey("the server's public IPv4 (mail A, SPF; change the IP pool's default first)", func(s *models.ServerSettings, v string) { s.PublicIPv4 = v }),
+	"public_ipv6": strKey("the server's public IPv6 (mail AAAA, SPF; empty clears)", func(s *models.ServerSettings, v string) { s.PublicIPv6 = v }),
+	"ns1_name":    strKey("primary nameserver name, e.g. ns1.example.com", func(s *models.ServerSettings, v string) { s.NS1Name = v }),
+	"ns1_ipv4":    strKey("primary nameserver IPv4", func(s *models.ServerSettings, v string) { s.NS1IPv4 = v }),
+	"ns2_name":    strKey("secondary nameserver name, e.g. ns2.example.com", func(s *models.ServerSettings, v string) { s.NS2Name = v }),
+	"ns2_ipv4":    strKey("secondary nameserver IPv4", func(s *models.ServerSettings, v string) { s.NS2IPv4 = v }),
 	"dns_user_record_policy_preset": settingDef{
 		help: "set the DNS user-record policy from a named preset (e.g. hosting-safe, locked-down)",
 		apply: func(s *models.ServerSettings, raw string) error {
@@ -435,6 +552,7 @@ var settableKeys = map[string]settingDef{
 	"nginx_keepalive_timeout":     nginxStrKey("nginx keepalive_timeout (e.g. 65s)", func(s *models.ServerSettings, v string) { s.NginxKeepaliveTimeout = v }),
 	"nginx_server_tokens":         nginxBoolKey("nginx server_tokens on/off", func(s *models.ServerSettings, b bool) { s.NginxServerTokens = b }),
 	"nginx_gzip":                  nginxBoolKey("nginx gzip on/off", func(s *models.ServerSettings, b bool) { s.NginxGzip = b }),
+	"nginx_post_quantum_tls":      nginxBoolKey("nginx post-quantum TLS (X25519MLKEM768) on/off", func(s *models.ServerSettings, b bool) { s.NginxPostQuantumTLS = b }),
 	"nginx_client_body_timeout":   nginxStrKey("nginx client_body_timeout (e.g. 60s)", func(s *models.ServerSettings, v string) { s.NginxClientBodyTimeout = v }),
 	"nginx_client_header_timeout": nginxStrKey("nginx client_header_timeout (e.g. 60s)", func(s *models.ServerSettings, v string) { s.NginxClientHeaderTimeout = v }),
 	"nginx_send_timeout":          nginxStrKey("nginx send_timeout (e.g. 60s)", func(s *models.ServerSettings, v string) { s.NginxSendTimeout = v }),

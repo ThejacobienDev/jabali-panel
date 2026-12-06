@@ -13,9 +13,11 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/domainops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/mailaddrowner"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/mailboxops"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/stalwartadmin"
 )
@@ -72,7 +74,13 @@ type agentImportMailboxesResult struct {
 // agentCli nil → observation-only behaviour (legacy stub —
 // per-mailbox 'pending_manual' warnings recorded; no JMAP push).
 // Useful for tests + dry-run paths where Stalwart isn't reachable.
-func ImportMailboxes(ctx context.Context, parsed *ParsedTarball, agentCli agent.AgentInterface, jobID string, mbRepo repository.MailboxRepository, domainsRepo repository.DomainRepository, preserveCreds bool, destUser string) (*MailImportResult, error) {
+//
+// targetUserID is the migrated user. The mail tree comes from the SOURCE
+// account, so its <domain> directory names are source-controlled: only
+// domains the panel holds for targetUserID get mailbox rows, and the agent
+// push is restricted to exactly those domains (allowed_domains). Anything
+// else — another tenant's domain, a domain not on this panel — is refused.
+func ImportMailboxes(ctx context.Context, parsed *ParsedTarball, agentCli agent.AgentInterface, jobID string, mbRepo repository.MailboxRepository, domainsRepo repository.DomainRepository, preserveCreds bool, destUser, targetUserID string) (*MailImportResult, error) {
 	if parsed == nil {
 		return nil, fmt.Errorf("ImportMailboxes: parsed nil")
 	}
@@ -189,8 +197,21 @@ func ImportMailboxes(ctx context.Context, parsed *ParsedTarball, agentCli agent.
 	// (messages_found>0 but messages_pushed=0). Rows first, then import into
 	// them. (Re-running the migration used to "fix" it precisely because the
 	// prior run had by then created the rows.)
-	if mbRepo != nil && domainsRepo != nil {
-		res.Skipped = append(res.Skipped, insertMailboxPanelRows(ctx, mailRoot, parsed.OwnerEmail, preserveCreds, mbRepo, domainsRepo, res)...)
+	//
+	// The same walk verifies each <domain> dir belongs to targetUserID; the
+	// verified set is all the agent may push into. Without the repos nothing
+	// can be verified, so nothing is pushed (fail closed).
+	if mbRepo == nil || domainsRepo == nil {
+		res.Skipped = append(res.Skipped, "mailbox_skip:cannot verify mail domain ownership (no repositories) — nothing pushed")
+		return res, nil
+	}
+	rowMsgs, allowedDomains := insertMailboxPanelRows(ctx, mailRoot, parsed.OwnerEmail, preserveCreds, mailShadowSourceFor(parsed), targetUserID, mbRepo, domainsRepo, res)
+	res.Skipped = append(res.Skipped, rowMsgs...)
+	if len(allowedDomains) == 0 {
+		if res.MaildirsFound > 0 {
+			res.Skipped = append(res.Skipped, "mailbox_skip:no mail domain in the tree belongs to the migrated account — nothing pushed")
+		}
+		return res, nil
 	}
 
 	// Agent path: hand the mail subtree to migration.import_mailboxes
@@ -203,6 +224,9 @@ func ImportMailboxes(ctx context.Context, parsed *ParsedTarball, agentCli agent.
 		// (CyberPanel rsyncs its /home/vmail Maildirs into the target's home, not
 		// the staging tree). Empty for tarball-bundled sources (staging root only).
 		"dest_user": destUser,
+		// Only the domains verified above; the agent refuses every other
+		// <domain> dir and an owner_email outside the set.
+		"allowed_domains": allowedDomains,
 	})
 	if err != nil {
 		// Don't fail the whole restore stage on a mail import
@@ -229,18 +253,54 @@ func ImportMailboxes(ctx context.Context, parsed *ParsedTarball, agentCli agent.
 
 // insertMailboxPanelRows walks mailRoot/<domain>/<localpart> and creates
 // a mailboxes panel row for each Maildir found. Returns extra skip/warn
-// messages for the caller. Best-effort: a single failure does not abort
-// other mailboxes.
+// messages for the caller, and the domains it verified belong to
+// targetUserID — the only domains the agent may push mail into. A <domain>
+// dir that is not one of targetUserID's panel domains is refused whole.
+// Best-effort: a single failure does not abort other mailboxes.
 func insertMailboxPanelRows(
 	ctx context.Context,
 	mailRoot string,
 	ownerEmail string,
 	preserveCreds bool,
+	shadow mailShadowSource,
+	targetUserID string,
 	mbRepo repository.MailboxRepository,
 	domainsRepo repository.DomainRepository,
 	res *MailImportResult,
-) []string {
+) ([]string, []string) {
 	var msgs []string
+	allowed := []string{}
+	seenDomain := map[string]bool{}
+	allow := func(name string) {
+		if !seenDomain[name] {
+			seenDomain[name] = true
+			allowed = append(allowed, name)
+		}
+	}
+	// cPanel's <domain>/shadow (mail_shadow.go), read once per domain and only
+	// for domains already verified as the migrated user's. A HestiaCP
+	// conf/passwd hash, when present, wins: the two never coexist on a source.
+	shadows := map[string]cpanelMailShadow{}
+	shadowFor := func(dom string) cpanelMailShadow {
+		m, ok := shadows[dom]
+		if !ok {
+			m = shadow.read(dom)
+			shadows[dom] = m
+			if line := m.summary(dom); line != "" {
+				msgs = append(msgs, line)
+			}
+		}
+		return m
+	}
+	credFor := func(dom, local, hestiaHash string) sourceMailCred {
+		if hestiaHash != "" {
+			return sourceMailCred{hash: hestiaHash}
+		}
+		if shadow.notCopied {
+			return sourceMailCred{cause: lockoutCopyFailed}
+		}
+		return shadowFor(dom).cred(local, shadow.unreadable[domainops.NormalizeDomainName(dom)])
+	}
 
 	// Owner/default account: top-level mail/{cur,new} → one panel
 	// mailbox row keyed off OwnerEmail (<sourceUser>@<primaryDomain>).
@@ -250,15 +310,20 @@ func insertMailboxPanelRows(
 		if _, ok := looksLikeMaildir(mailRoot); ok {
 			if at := strings.LastIndex(ownerEmail, "@"); at > 0 {
 				lp, dn := ownerEmail[:at], ownerEmail[at+1:]
-				srcHash := loadSourceMailPasswords(filepath.Join(mailRoot, dn))[lp]
-				msgs = append(msgs, insertOneMailboxRow(ctx, lp, dn, srcHash, preserveCreds, mbRepo, domainsRepo, res)...)
+				if _, refusal := ownedMailDomain(ctx, domainsRepo, dn, targetUserID); refusal != "" {
+					msgs = append(msgs, refusal)
+				} else {
+					allow(dn)
+					src := credFor(dn, lp, loadSourceMailPasswords(filepath.Join(mailRoot, dn))[lp])
+					msgs = append(msgs, insertOneMailboxRow(ctx, lp, dn, src, preserveCreds, targetUserID, mbRepo, domainsRepo, res)...)
+				}
 			}
 		}
 	}
 
 	domains, err := os.ReadDir(mailRoot)
 	if err != nil {
-		return append(msgs, fmt.Sprintf("mailbox_rows: readdir mail root: %v", err))
+		return append(msgs, fmt.Sprintf("mailbox_rows: readdir mail root: %v", err)), allowed
 	}
 	for _, dom := range domains {
 		if !dom.IsDir() {
@@ -277,6 +342,11 @@ func insertMailboxPanelRows(
 		if strings.HasPrefix(name, ".") || name == "cur" || name == "new" || name == "tmp" {
 			continue
 		}
+		if _, refusal := ownedMailDomain(ctx, domainsRepo, name, targetUserID); refusal != "" {
+			msgs = append(msgs, refusal)
+			continue
+		}
+		allow(name)
 		usersDir := filepath.Join(mailRoot, dom.Name())
 		// HestiaCP ships the source mailbox password hashes in
 		// mail/<domain>/conf/passwd (dovecot passwd-file). Load them once per
@@ -298,7 +368,7 @@ func insertMailboxPanelRows(
 				continue
 			}
 			seen[localPart] = true
-			msgs = append(msgs, insertOneMailboxRow(ctx, localPart, name, srcPwds[localPart], preserveCreds, mbRepo, domainsRepo, res)...)
+			msgs = append(msgs, insertOneMailboxRow(ctx, localPart, name, credFor(name, localPart, srcPwds[localPart]), preserveCreds, targetUserID, mbRepo, domainsRepo, res)...)
 		}
 		// GH #327: HestiaCP creates a mail account with `mkdir mail/<dom>/<acct>`
 		// but dovecot only materializes cur/new/tmp on first delivery/login — so a
@@ -312,10 +382,39 @@ func insertMailboxPanelRows(
 				continue
 			}
 			seen[localPart] = true
-			msgs = append(msgs, insertOneMailboxRow(ctx, localPart, name, srcPwds[localPart], preserveCreds, mbRepo, domainsRepo, res)...)
+			msgs = append(msgs, insertOneMailboxRow(ctx, localPart, name, credFor(name, localPart, srcPwds[localPart]), preserveCreds, targetUserID, mbRepo, domainsRepo, res)...)
+		}
+		// cPanel likewise lists every account of the domain in
+		// etc/<domain>/shadow but makes its Maildir only on first delivery or
+		// login, so an account that only ever sent (a site's SMTP login) has
+		// none. Create a row for each one the walks above missed.
+		if !shadow.notCopied {
+			for _, localPart := range shadowFor(name).accounts() {
+				if seen[localPart] {
+					continue
+				}
+				seen[localPart] = true
+				msgs = append(msgs, insertOneMailboxRow(ctx, localPart, name, credFor(name, localPart, srcPwds[localPart]), preserveCreds, targetUserID, mbRepo, domainsRepo, res)...)
+			}
 		}
 	}
-	return msgs
+	return msgs, allowed
+}
+
+// ownedMailDomain looks up a mail-tree domain and returns it only when it
+// belongs to targetUserID. Otherwise it returns a refusal line: the name comes
+// from the source account's mail tree, and a mailbox on any other domain would
+// be a mailbox on another tenant's domain (or on none at all). An empty
+// targetUserID verifies nothing, so it refuses everything.
+func ownedMailDomain(ctx context.Context, domainsRepo repository.DomainRepository, name, targetUserID string) (*models.Domain, string) {
+	domain, err := domainsRepo.FindByName(ctx, name)
+	if err != nil || domain == nil {
+		return nil, fmt.Sprintf("mailbox_rows: mail/%s is not a domain on this panel — refused: %v", name, err)
+	}
+	if targetUserID == "" || domain.UserID != targetUserID {
+		return nil, fmt.Sprintf("mailbox_rows: mail/%s is not a domain of the migrated account — refused", name)
+	}
+	return domain, ""
 }
 
 // insertOneMailboxRow creates a single panel mailboxes row for
@@ -326,15 +425,20 @@ func insertMailboxPanelRows(
 func insertOneMailboxRow(
 	ctx context.Context,
 	localPart, domainName string,
-	srcHash string,
+	src sourceMailCred,
 	preserveCreds bool,
+	targetUserID string,
 	mbRepo repository.MailboxRepository,
 	domainsRepo repository.DomainRepository,
 	res *MailImportResult,
 ) []string {
-	domain, dErr := domainsRepo.FindByName(ctx, domainName)
-	if dErr != nil {
-		return []string{fmt.Sprintf("mailbox_rows: domain %s not found in panel: %v", domainName, dErr)}
+	srcHash := src.hash
+	// Re-checked here, not only by the caller's per-domain gate: this is the
+	// function that creates a row or retrofits a password onto an existing one,
+	// and it must never do either on a domain the migrated user does not own.
+	domain, refusal := ownedMailDomain(ctx, domainsRepo, domainName, targetUserID)
+	if refusal != "" {
+		return []string{refusal}
 	}
 	exists, exErr := mbRepo.ExistsByDomainAndLocalPart(ctx, domain.ID, localPart)
 	if exErr != nil {
@@ -389,12 +493,16 @@ func insertOneMailboxRow(
 	// Lifecycle's explicit restore entry point. It takes the already-computed
 	// bcrypt hash verbatim, leaves password_enc NULL (no plaintext to seal), and
 	// applies no EmailEnabled gate or agent notify — the migration's semantics.
+	// A domain whose mail is hosted elsewhere gets no mailbox that receives
+	// (mailboxops.Create's rule): the account keeps only its SMTP login.
+	sendOnly := models.MailHostedElsewhere(domain.EmailEnabled, domain.MailProvider)
 	if _, cErr := mailboxops.CreateForRestore(ctx, mailboxops.Deps{Mailboxes: mbRepo, Addresses: mailAddressReleaser}, mailboxops.RestoreCreateInput{
 		DomainID:     domain.ID,
 		DomainName:   domainName,
 		LocalPart:    localPart,
 		PasswordHash: passwordHash,
 		QuotaBytes:   1073741824,
+		SendOnly:     sendOnly,
 	}); cErr != nil {
 		return []string{fmt.Sprintf("mailbox_rows: create %s@%s: %v", localPart, domainName, cErr)}
 	}
@@ -402,10 +510,16 @@ func insertOneMailboxRow(
 	// MaildirsFound; counting again here double-reported real mailboxes
 	// (johnnyq saw "7" for 3). Count DISTINCT rows created separately.
 	res.MailboxesCreated++
+	var lines []string
+	if sendOnly {
+		lines = append(lines, fmt.Sprintf(
+			"mailbox_rows: %s@%s is send-only: the domain's mail is hosted elsewhere, so the account keeps its SMTP login and receives no mail here",
+			localPart, domainName))
+	}
 	if preserved {
-		return []string{fmt.Sprintf(
+		return append(lines, fmt.Sprintf(
 			"mailbox_rows: created %s@%s — SOURCE password preserved (--preserve-source-state); the tenant's original mail password works",
-			localPart, domainName)}
+			localPart, domainName))
 	}
 	// Loud, explicit notice — a plain "temp password set" read as harmless and
 	// the operator handed a locked-out mailbox to the tenant.
@@ -413,16 +527,19 @@ func insertOneMailboxRow(
 	// JAB-208: the reason matters. Telling an operator who ALREADY passed
 	// --preserve-source-state to pass it reads as a plumbing failure and costs
 	// them a re-run of the whole restore to find out nothing changed. There are
-	// two distinct causes and only one of them is actionable:
+	// several causes and the notice names which one (see lockoutCause):
 	//
-	//   flag off        -> preservation was never attempted; the hint is right.
-	//   flag on, no hash -> nothing portable existed to carry. A cPanel
-	//                       system-account mailbox authenticates against
-	//                       /etc/shadow, so ~/etc/<domain>/shadow holds no
-	//                       entry for it; a hash Stalwart can't verify
-	//                       ({PLAIN}, unknown scheme) is dropped too.
-	//                       Re-running changes nothing.
-	return []string{mailboxLockoutNotice(localPart, domainName, preserveCreds)}
+	//   flag off              -> preservation was never attempted; the hint is right.
+	//   no entry              -> nothing to carry (e.g. a cPanel account's default
+	//                            mailbox signs in with the system password).
+	//   unverifiable scheme   -> an entry Stalwart cannot verify ({PLAIN}, unknown).
+	//   locked on the source  -> the entry is disabled there (! or *).
+	//   source unreadable     -> the account could not read its domain's file.
+	cause := src.cause
+	if !preserveCreds {
+		cause = lockoutPreserveOff
+	}
+	return append(lines, mailboxLockoutNotice(localPart, domainName, cause))
 }
 
 // loadSourceMailPasswords reads a HestiaCP dovecot passwd-file at
@@ -723,17 +840,35 @@ func reconcileMailCounts(found int, pushed int64, agentSkipped []string) []strin
 
 // mailboxLockoutNotice builds the "password not carried" summary line.
 //
-// preserveActive distinguishes the two causes: with the flag off the operator
-// can act on the hint, with it on there was simply no portable hash and saying
-// otherwise sends them to re-run a restore that cannot behave differently
-// (JAB-208).
-func mailboxLockoutNotice(localPart, domainName string, preserveActive bool) string {
-	if preserveActive {
+// cause names why: with preserve off the operator can act on the hint; with it
+// on, saying otherwise sends them to re-run a restore that cannot behave
+// differently (JAB-208), so the line says what the source held instead, and
+// claims a re-run changes nothing only where that is true.
+func mailboxLockoutNotice(localPart, domainName string, cause lockoutCause) string {
+	const locked = "the mailbox owner is locked out until you reset it in the panel"
+	switch cause {
+	case lockoutPreserveOff:
 		return fmt.Sprintf(
-			"mailbox_rows: created %s@%s with a NEW password — the source had no portable password hash for this mailbox (a cPanel system-account mailbox authenticates against the system password, not a mail hash), so --preserve-source-state had nothing to carry; the mailbox owner is locked out until you reset it in the panel. Re-running the restore will not change this.",
+			"mailbox_rows: created %s@%s with a NEW password — the ORIGINAL mail password was NOT migrated; "+locked+" (use --preserve-source-state on a trusted same-owner migration to carry the source password)",
+			localPart, domainName)
+	case lockoutUnverifiableScheme:
+		return fmt.Sprintf(
+			"mailbox_rows: created %s@%s with a NEW password — the source's password hash for this mailbox uses a scheme the mail server cannot verify, so --preserve-source-state could not carry it; "+locked+". Re-running the restore will not change this.",
+			localPart, domainName)
+	case lockoutLockedOnSource:
+		return fmt.Sprintf(
+			"mailbox_rows: created %s@%s with a NEW password — the mailbox was locked or suspended on the source (its password entry is disabled), so there was no password to carry; this is not a migration failure. "+locked+". Re-running the restore will not change this.",
+			localPart, domainName)
+	case lockoutSourceUnreadable:
+		return fmt.Sprintf(
+			"mailbox_rows: created %s@%s with a NEW password — the source's password file for %s was not readable by the source account, so its password could not be carried; "+locked+". Fixing that file's ownership on the source and re-running the restore would carry it.",
+			localPart, domainName, domainName)
+	case lockoutCopyFailed:
+		return fmt.Sprintf(
+			"mailbox_rows: created %s@%s with a NEW password — the source's mail password files were not copied (see the mail_passwords line), so its password could not be carried; "+locked+". Re-running the restore once that copy succeeds would carry it.",
 			localPart, domainName)
 	}
 	return fmt.Sprintf(
-		"mailbox_rows: created %s@%s with a NEW password — the ORIGINAL mail password was NOT migrated; the mailbox owner is locked out until you reset it in the panel (use --preserve-source-state on a trusted same-owner migration to carry the source password)",
+		"mailbox_rows: created %s@%s with a NEW password — the source had no portable password hash for this mailbox (no entry in its mail password file; a cPanel account's default mailbox signs in with the account's system password, not a mail hash), so --preserve-source-state had nothing to carry; "+locked+". Re-running the restore will not change this.",
 		localPart, domainName)
 }

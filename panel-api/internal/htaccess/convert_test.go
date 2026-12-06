@@ -1,6 +1,7 @@
 package htaccess
 
 import (
+	"strings"
 	"testing"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
@@ -71,20 +72,102 @@ RewriteRule . /index.php [L]
 	}
 }
 
-func TestRedirect301PrefixAppend(t *testing.T) {
+// Redirect lines go to the domain's Redirects list (exact nginx locations,
+// their own cap), not the 500-rule Rule Builder: an affiliate site's hundreds
+// of short links must fit, and cost nothing per request.
+func TestRedirectBecomesPageRedirect(t *testing.T) {
 	r := Convert(`Redirect 301 /old-page https://example.com/new-page`, "/")
-	ru, ok := firstRule(r, "rewrite")
-	if !ok {
-		t.Fatalf("expected a rewrite rule, got %+v", r)
+	if len(r.Rules) != 0 {
+		t.Fatalf("a Redirect must not become a rewrite rule: %+v", r.Rules)
 	}
-	if ru.Flag != "permanent" {
-		t.Errorf("301 should map to permanent, got %q", ru.Flag)
+	want := models.PageRedirect{Source: "/old-page", Destination: "https://example.com/new-page", Type: "301", KeepQuery: true, TrailingSlash: true}
+	if len(r.Redirects) != 1 || r.Redirects[0] != want {
+		t.Fatalf("got %+v, want [%+v]", r.Redirects, want)
 	}
-	if ru.Pattern != `^/old-page(.*)$` {
-		t.Errorf("unexpected pattern %q", ru.Pattern)
+}
+
+func TestRedirectStatusesAndTargets(t *testing.T) {
+	cases := []struct {
+		line       string
+		wantType   string // "" = not converted, a warning instead
+		wantSource string
+		wantDest   string
+	}{
+		// PrettyLinks short link: quoted, 307, destination with its own query.
+		{`Redirect 307 "/booking" "http://www.booking.com/index.html?aid=1157792"`, "307", "/booking", "http://www.booking.com/index.html?aid=1157792"},
+		{`Redirect 308 /a https://x.example/b`, "308", "/a", "https://x.example/b"},
+		{`Redirect seeother /a https://x.example/b`, "303", "/a", "https://x.example/b"},
+		{`Redirect 303 /a https://x.example/b`, "303", "/a", "https://x.example/b"},
+		{`RedirectPermanent /a /b`, "301", "/a", "/b"},
+		// Hebrew source, %-encoded in the file: nginx matches the decoded path.
+		{`Redirect 301 /he/%D7%A9%D7%9C%D7%95%D7%9D /he/new/`, "301", "/he/שלום", "/he/new/"},
+		{`Redirect 301 /he/שלום /he/new/`, "301", "/he/שלום", "/he/new/"},
+		// A literal $ would be an nginx variable.
+		{`Redirect 302 /a https://x.example/?p=$1`, "302", "/a", "https://x.example/?p=%241"},
+		{`Redirect gone /a`, "", "", ""},
+		{`Redirect 410 /a`, "", "", ""},
+		{`Redirect 301 /a relative/path`, "", "", ""},
+		{`Redirect 301 /a //evil.example/x`, "", "", ""},
 	}
-	if ru.Replacement != "https://example.com/new-page$1" {
-		t.Errorf("unexpected replacement %q", ru.Replacement)
+	for _, c := range cases {
+		r := Convert(c.line, "/")
+		if c.wantType == "" {
+			if len(r.Redirects) != 0 || len(r.Warnings) == 0 {
+				t.Errorf("%s: want a warning and no redirect, got %+v / %+v", c.line, r.Redirects, r.Warnings)
+			}
+			continue
+		}
+		if len(r.Redirects) != 1 {
+			t.Errorf("%s: want one redirect, got %+v (warnings %+v)", c.line, r.Redirects, r.Warnings)
+			continue
+		}
+		got := r.Redirects[0]
+		if got.Type != c.wantType || got.Source != c.wantSource || got.Destination != c.wantDest || !got.KeepQuery || !got.TrailingSlash {
+			t.Errorf("%s: got %+v", c.line, got)
+		}
+	}
+}
+
+// Apache uses the first Redirect for a path; a second would also be a
+// duplicate nginx location and fail the whole vhost.
+func TestRedirectOfRootPointsAtWholeDomain(t *testing.T) {
+	res := Convert("Redirect 301 / https://new.example/", "/")
+	if len(res.Redirects) != 0 {
+		t.Fatalf("a Redirect of / must not become an exact entry: %+v", res.Redirects)
+	}
+	if len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0].Reason, "whole-domain redirect") {
+		t.Fatalf("warnings %+v", res.Warnings)
+	}
+}
+
+func TestRedirectDuplicatePathKeepsFirst(t *testing.T) {
+	r := Convert("Redirect 301 /a https://one.example/\nRedirect 307 /a/ https://two.example/", "/")
+	if len(r.Redirects) != 1 || r.Redirects[0].Destination != "https://one.example/" {
+		t.Fatalf("want only the first redirect, got %+v", r.Redirects)
+	}
+	if len(r.Warnings) != 1 {
+		t.Fatalf("want a warning for the duplicate, got %+v", r.Warnings)
+	}
+}
+
+// nginx rewrite flags only issue 301/302: a 307/308 must not come out as 302.
+func TestRedirect307NeverDowngradedTo302(t *testing.T) {
+	for _, line := range []string{
+		`RewriteRule ^old$ /new [R=307,L]`,
+		`RewriteRule ^old$ /new [R=308,L]`,
+		`RedirectMatch 307 ^/old/(.*)$ https://x.example/$1`,
+	} {
+		r := Convert(line, "/")
+		if len(r.Rules) != 0 || len(r.Redirects) != 0 || len(r.Warnings) != 1 {
+			t.Errorf("%s: want no rule and one warning, got rules %+v redirects %+v warnings %+v", line, r.Rules, r.Redirects, r.Warnings)
+		}
+	}
+}
+
+func TestErrorDocumentPointsAtRawDirective(t *testing.T) {
+	r := Convert(`ErrorDocument 404 /he/404/index.html`, "/")
+	if len(r.Warnings) != 1 || !strings.Contains(r.Warnings[0].Reason, "error_page 404 /he/404/index.html;") {
+		t.Fatalf("want the error_page line to add under Raw directives, got %+v", r.Warnings)
 	}
 }
 
@@ -401,7 +484,7 @@ func TestUnknownDirectiveWarns(t *testing.T) {
 
 func TestRuleOrderPreserved(t *testing.T) {
 	in := `Header set A 1
-Redirect 301 /x /y
+RedirectMatch 301 ^/x$ /y
 php_value memory_limit 256M`
 	r := Convert(in, "/")
 	if len(r.Rules) != 3 {
@@ -409,5 +492,143 @@ php_value memory_limit 256M`
 	}
 	if r.Rules[0].Type != "custom_header" || r.Rules[1].Type != "rewrite" || r.Rules[2].Type != "php_setting" {
 		t.Errorf("rule order not preserved: %v", []string{r.Rules[0].Type, r.Rules[1].Type, r.Rules[2].Type})
+	}
+}
+
+// Apache runs Redirect and RedirectMatch as one first-match pass, so the
+// earlier exact Redirect lines beat a later catch-all RedirectMatch. A typed
+// rewrite rule would run before their exact locations and shadow them all.
+func TestRedirectMatchAfterExactRedirectsNotTyped(t *testing.T) {
+	in := `Redirect 301 /product/mug/ https://academy.example/product/mug/
+Redirect 301 /he/product/cup/ https://academy.example/he/product/cup/
+RedirectMatch 301 "^/product(-category)?/" "/shop/"
+RedirectMatch 301 "^/he/product(-category)?/" "/he/shop/"
+RedirectMatch 301 ^/blog/(.*)$ https://new.example/$1`
+	r := Convert(in, "/")
+	if len(r.Redirects) != 2 {
+		t.Fatalf("want the 2 exact redirects, got %+v", r.Redirects)
+	}
+	// The later ^/blog/ one follows the demoted ones: a rule would jump ahead.
+	if len(r.Rules) != 0 {
+		t.Fatalf("want no rule, got %+v", r.Rules)
+	}
+	if len(r.Warnings) != 3 {
+		t.Fatalf("want a warning per RedirectMatch, got %+v", r.Warnings)
+	}
+	for i, want := range []string{
+		"(/product/mug/; 1 in all)",
+		"(/he/product/cup/; 1 in all)",
+		"an earlier RedirectMatch was left for Raw directives",
+	} {
+		if w := r.Warnings[i].Reason; !strings.Contains(w, want) {
+			t.Errorf("warning %d: want %q, got %q", i, want, w)
+		}
+	}
+	for i, want := range []string{
+		"location ~ ^/product(-category)?/ { return 301 /shop/$is_args$args; }",
+		"location ~ ^/he/product(-category)?/ { return 301 /he/shop/$is_args$args; }",
+		"location ~ ^/blog/(.*)$ { return 301 https://new.example/$1$is_args$args; }",
+	} {
+		if w := r.Warnings[i].Reason; !strings.Contains(w, want) {
+			t.Errorf("warning %d: want the raw recipe %q, got %q", i, want, w)
+		}
+	}
+}
+
+// A RedirectMatch before the exact lines wins in Apache too: still a rule.
+func TestRedirectMatchBeforeExactRedirectsStaysRule(t *testing.T) {
+	r := Convert("RedirectMatch 301 ^/product/ /shop/\nRedirect 301 /product/mug/ https://academy.example/product/mug/", "/")
+	if len(r.Rules) != 1 || len(r.Redirects) != 1 || len(r.Warnings) != 0 {
+		t.Fatalf("want 1 rule + 1 redirect, no warning, got rules %+v redirects %+v warnings %+v", r.Rules, r.Redirects, r.Warnings)
+	}
+}
+
+// [R=4xx] answers that status: dropping it silently would open the URL.
+func TestRewriteRuleStatus4xxWarns(t *testing.T) {
+	for line, want := range map[string]string{
+		`RewriteRule ^wp-admin/admin-ajax\.php$ - [R=410,L]`: "location = /wp-admin/admin-ajax.php { return 410; }",
+		`RewriteRule ^old/ - [R=403,NC]`:                     "location ~* ^/old/ { return 403; }",
+		`RewriteRule ^gone$ /new [R=404]`:                    "location = /gone { return 404; }",
+	} {
+		r := Convert(line, "/")
+		if len(r.Rules) != 0 || len(r.Warnings) != 1 || !r.Warnings[0].Security || !strings.Contains(r.Warnings[0].Reason, want) {
+			t.Errorf("%s: want no rule and one security warning with %q, got rules %+v warnings %+v", line, want, r.Rules, r.Warnings)
+		}
+	}
+	r := Convert(`RewriteRule ^a$ - [R=301]`, "/")
+	if len(r.Rules) != 0 || len(r.Warnings) != 1 {
+		t.Errorf("- [R=301]: want one warning, got %+v", r)
+	}
+}
+
+// The .htaccess is the tenant's; the recipe is for an administrator to paste
+// into unrestricted raw directives, so it must never carry a token or block
+// break from the file.
+func TestRawRecipeNeverCarriesInjection(t *testing.T) {
+	for _, in := range []string{
+		"Redirect 301 /product/a/ https://x.example/\nRedirectMatch 301 ^/product/ \"/shop/; } location /x { return 200 pwn\"",
+		"Redirect 301 /product/a/ https://x.example/\nRedirectMatch 301 \"^/product/(;})?\" /shop/",
+		"Redirect 301 /product/a/ https://x.example/\nRedirectMatch 301 ^/product/ /shop/$host",
+		`RewriteRule "^a b$" - [R=410]`,
+		`RewriteRule ^a\ - [R=410]`,
+		"RewriteRule ^a#{ - [R=410]",
+	} {
+		r := Convert(in, "/")
+		if len(r.Rules) != 0 || len(r.Warnings) != 1 {
+			t.Errorf("%q: want no rule and one warning, got rules %+v warnings %+v", in, r.Rules, r.Warnings)
+			continue
+		}
+		if w := r.Warnings[0].Reason; strings.Contains(w, "location ~") || strings.Contains(w, "location =") || strings.Contains(w, "pwn") {
+			t.Errorf("%q: recipe must be withheld, got %q", in, w)
+		}
+	}
+}
+
+// An escape the regex decodes into a literal (`\x3b` is ";") must not reach
+// a `location =` recipe; the escaped regex itself is safe as `location ~`.
+func TestRawRecipeDecodedLiteralStaysRegex(t *testing.T) {
+	r := Convert(`RewriteRule ^a\x3b\x7d$ - [R=410]`, "/")
+	if len(r.Warnings) != 1 {
+		t.Fatalf("want one warning, got %+v", r.Warnings)
+	}
+	if w := r.Warnings[0].Reason; !strings.Contains(w, `location ~ ^/a\x3b\x7d$ { return 410; }`) {
+		t.Errorf("want the regex recipe, got %q", w)
+	}
+}
+
+// After a RedirectMatch is left for raw directives, Apache still tries it
+// before every later line: a later RedirectMatch can't become a rule that
+// runs first, and a later Redirect it covers is never reached.
+func TestDemotedRedirectMatchKeepsApacheOrder(t *testing.T) {
+	in := `Redirect 301 /product/mug/ https://x.example/mug/
+RedirectMatch 301 ^/product/ /shop/
+RedirectMatch 301 ^/product/special/(.*)$ /y/$1
+Redirect 301 /product/late/ https://x.example/late/
+Redirect 301 /about https://x.example/about`
+	r := Convert(in, "/")
+	if len(r.Rules) != 0 {
+		t.Fatalf("want no rule, got %+v", r.Rules)
+	}
+	if len(r.Redirects) != 2 || r.Redirects[0].Source != "/product/mug/" || r.Redirects[1].Source != "/about" {
+		t.Fatalf("want /product/mug/ and /about only, got %+v", r.Redirects)
+	}
+	if len(r.Warnings) != 3 || !strings.Contains(r.Warnings[2].Reason, "(^/product/) left for Raw directives already redirects this path") {
+		t.Fatalf("want 3 warnings, the last for /product/late/, got %+v", r.Warnings)
+	}
+}
+
+// A target with its own query keeps it; mod_alias appends none then.
+func TestRedirectMatchRecipeTargetQuery(t *testing.T) {
+	r := Convert("Redirect 301 /p/a https://x.example/\nRedirectMatch 301 ^/p/ /shop/?from=p", "/")
+	if len(r.Warnings) != 1 || !strings.Contains(r.Warnings[0].Reason, "{ return 301 /shop/?from=p; }") {
+		t.Fatalf("want the target unchanged, got %+v", r.Warnings)
+	}
+}
+
+// Only an error status gets a return recipe.
+func TestRewriteRuleOddStatusNoRecipe(t *testing.T) {
+	r := Convert(`RewriteRule ^a$ - [R=200]`, "/")
+	if len(r.Warnings) != 1 || strings.Contains(r.Warnings[0].Reason, "{ return") {
+		t.Fatalf("want a warning without a recipe, got %+v", r.Warnings)
 	}
 }

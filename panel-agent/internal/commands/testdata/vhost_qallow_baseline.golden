@@ -78,18 +78,34 @@ server {
     # native 404 that lands here. Files are converged from the editable
     # page_template rows into /var/www/jabali-errors by the reconciler.
     # The per-domain intercept_errors toggle (GH #879) turns interception
-    # on inside the PHP locations for the 5xx codes only.
-    error_page 404 /jabali-err-404.html;
-    error_page 403 /jabali-err-403.html;
-    error_page 500 502 503 504 /jabali-err-500.html;
+    # on inside the PHP locations for the 5xx codes only. The error_page
+    # lines sit further down, after the domain's own directives, so an
+    # error_page the domain sets wins.
     location = /jabali-err-404.html { internal; root /var/www/jabali-errors; }
     location = /jabali-err-403.html { internal; root /var/www/jabali-errors; }
     location = /jabali-err-500.html { internal; root /var/www/jabali-errors; }
+
+    # WordPress plugin folders that keep themselves private on Apache with a
+    # .htaccess "deny from all", which nginx never reads: WooCommerce's paid
+    # downloads and its logs (order and customer data), FunnelKit's data and
+    # All-in-One WP Migration's full-site backups. Regex, so a WordPress in a
+    # subfolder is covered too, and listed before every other regex location
+    # (static cache, PHP), so it wins over them. woocommerce_uploads is
+    # internal rather than denied: a store using the X-Accel-Redirect download
+    # method still gets the file served. An administrator can override one
+    # with a ^~ prefix location in the domain's raw directives.
+    location ~ /wp-content/uploads/woocommerce_uploads/ { internal; }
+    location ~ /wp-content/(?:uploads/(?:wc-logs|funnelkit)|ai1wm-backups)/ { deny all; }
 
 
 
     # Long-cache static assets (immutable content; 30 days).
     location ~* \.(?:css|js|jpe?g|png|gif|ico|svg|webp|woff2?|ttf|eot)$ {
+        # A file that isn't on disk goes to the app, as it does with the cache
+        # off: plugins serve virtual .js/.ico/images, and .html permalinks are
+        # pages. shortcut: a subfolder WordPress's miss reaches the root front
+        # controller, not its own; route per subfolder if that ever matters.
+        try_files $uri $uri/ /index.php?$query_string;
         expires 30d;
         add_header Cache-Control "public, immutable";
         access_log off;
@@ -108,6 +124,11 @@ server {
     # block below (with X-Jabali-Cache header). Plain HTML hits
     # only this; it does not enable server-side caching.
     location ~* \.html?$ {
+        # A file that isn't on disk goes to the app, as it does with the cache
+        # off: plugins serve virtual .js/.ico/images, and .html permalinks are
+        # pages. shortcut: a subfolder WordPress's miss reaches the root front
+        # controller, not its own; route per subfolder if that ever matters.
+        try_files $uri $uri/ /index.php?$query_string;
         expires 5m;
         add_header Cache-Control "public, max-age=300" always;
     }
@@ -135,7 +156,7 @@ server {
         # never stored and served cross-visitor (the old denylist was fail-open).
         set $jabali_skip 1;
         if ($http_cookie = "") { set $jabali_skip 0; }
-        if ($http_cookie ~* "^(?:\s*(?:_ga[\w-]*|_gid|_gat[\w-]*|_gcl[\w-]*|__utm[\w-]*|__gads|__gpi|_fbp|_fbc|_pk_[\w-]*|_hj[\w-]*|_clck|_clsk|_dc_gtm[\w-]*|cookie_consent[\w-]*|cookie_?notice[\w-]*|cookielawinfo[\w-]*|euconsent[\w-]*|wordpress_test_cookie)=[^;]*;?\s*)+$") { set $jabali_skip 0; }
+        if ($http_cookie ~* "^(?:\s*(?:_ga[\w-]*|_gid|_gat[\w-]*|_gcl[\w-]*|__utm[\w-]*|__gads|__gpi|_fbp|_fbc|_pk_[\w-]*|_hj[\w-]*|_clck|_clsk|_dc_gtm[\w-]*|cookie_consent[\w-]*|cookie_?notice[\w-]*|cookielawinfo[\w-]*|euconsent[\w-]*|sbjs_[\w-]*|__cf_bm|_cfuvid|cf_clearance|wordpress_test_cookie)=[^;]*;?\s*)+$") { set $jabali_skip 0; }
         if ($request_method = POST) { set $jabali_skip 1; }
         # Gitea #610: bypass only when the query has a non-tracking (content-
         # affecting) param. Tracking-only (utm_*/gclid/fbclid/…) and empty query
@@ -172,6 +193,8 @@ server {
         fastcgi_cache_background_update on;
         fastcgi_cache_revalidate on;
         access_log /var/log/nginx/jcache-example.com.log jcache buffer=8k flush=5s;
+        # A location's own access_log replaces the server's: keep the site log too.
+        access_log /var/log/nginx/example.com-access.log;
         add_header X-Jabali-Cache $upstream_cache_status always;
         # JAB-70: re-declare security headers (a location's add_header suppresses
         # server-scope ones).
@@ -210,7 +233,7 @@ server {
         # never stored and served cross-visitor (the old denylist was fail-open).
         set $jabali_skip 1;
         if ($http_cookie = "") { set $jabali_skip 0; }
-        if ($http_cookie ~* "^(?:\s*(?:_ga[\w-]*|_gid|_gat[\w-]*|_gcl[\w-]*|__utm[\w-]*|__gads|__gpi|_fbp|_fbc|_pk_[\w-]*|_hj[\w-]*|_clck|_clsk|_dc_gtm[\w-]*|cookie_consent[\w-]*|cookie_?notice[\w-]*|cookielawinfo[\w-]*|euconsent[\w-]*|wordpress_test_cookie)=[^;]*;?\s*)+$") { set $jabali_skip 0; }
+        if ($http_cookie ~* "^(?:\s*(?:_ga[\w-]*|_gid|_gat[\w-]*|_gcl[\w-]*|__utm[\w-]*|__gads|__gpi|_fbp|_fbc|_pk_[\w-]*|_hj[\w-]*|_clck|_clsk|_dc_gtm[\w-]*|cookie_consent[\w-]*|cookie_?notice[\w-]*|cookielawinfo[\w-]*|euconsent[\w-]*|sbjs_[\w-]*|__cf_bm|_cfuvid|cf_clearance|wordpress_test_cookie)=[^;]*;?\s*)+$") { set $jabali_skip 0; }
         if ($request_method = POST) { set $jabali_skip 1; }
         # Gitea #610: bypass only when the query has a non-tracking (content-
         # affecting) param. Tracking-only (utm_*/gclid/fbclid/…) and empty query
@@ -247,6 +270,8 @@ server {
         fastcgi_cache_background_update on;
         fastcgi_cache_revalidate on;
         access_log /var/log/nginx/jcache-example.com.log jcache buffer=8k flush=5s;
+        # A location's own access_log replaces the server's: keep the site log too.
+        access_log /var/log/nginx/example.com-access.log;
         add_header X-Jabali-Cache $upstream_cache_status always;
         # JAB-70: re-declare security headers (a location's add_header suppresses
         # server-scope ones).
@@ -275,6 +300,14 @@ server {
     
     
     
+
+    # Branded error pages, after the domain's directives: nginx answers a
+    # code with the FIRST error_page listed for it, so one the domain sets
+    # (e.g. a migrated site's own 404 page) wins over these.
+    error_page 404 /jabali-err-404.html;
+    error_page 403 /jabali-err-403.html;
+    error_page 500 502 503 504 /jabali-err-500.html;
+
 
 
 }

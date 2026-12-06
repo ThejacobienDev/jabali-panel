@@ -167,7 +167,19 @@ type PanelCertificate struct {
 	Staging       bool       `gorm:"type:tinyint(1);not null;default:0"                json:"staging"`
 	UseLE         bool       `gorm:"type:tinyint(1);not null;default:0"                json:"use_le"`
 	UpdatedAt     time.Time  `gorm:"autoUpdateTime"                                    json:"updated_at"`
+
+	// LEAutoUntil is set on the hostname row of a new install only: until
+	// then the panel turns Let's Encrypt on by itself once public DNS shows
+	// the panel hostname at this server (ADR-0066 amendment). While use_le
+	// is still off it is the window; with use_le on it marks the first,
+	// automatic issue, which turns Let's Encrypt back off if it fails. Nil
+	// on existing servers and after any admin action on the certificate.
+	LEAutoUntil *time.Time `gorm:"column:le_auto_until" json:"le_auto_until,omitempty"`
 }
+
+// PanelLEAutoWindow is how long a new install watches for its panel hostname
+// to resolve to it before Let's Encrypt is left to the admin.
+const PanelLEAutoWindow = 7 * 24 * time.Hour
 
 // TableName pins the GORM table name to the migration's spelling.
 // Without this GORM would pluralise PanelCertificate to
@@ -191,10 +203,17 @@ func (p *PanelCertificate) QueueIssue(now time.Time) {
 // self_signed otherwise. Pending, retry and failed are Let's Encrypt states
 // that don't apply there, and neither does their error. changed reports
 // whether row differs from it.
+//
+// A current self-signed cert's expiry is on the row too, so a cert rewritten
+// by any path (`jabali panel-cert new-key`, the admin's Regenerate, the
+// reconciler) changes the row at the next pass: the new cert expires at
+// another time. A cert about to be regenerated leaves the expiry alone.
 func SelfSignedState(row *PanelCertificate, v panelcert.Verdict) (status string, expiresAt *time.Time, changed bool) {
 	status = PanelCertStatusSelfSigned
 	if v.Action == panelcert.KeepCA {
 		status = PanelCertStatusIssued
+	}
+	if v.Action == panelcert.KeepCA || (v.Action == panelcert.UpToDate && !v.NotAfter.IsZero()) {
 		exp := v.NotAfter.UTC()
 		expiresAt = &exp
 	}

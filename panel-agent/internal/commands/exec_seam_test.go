@@ -18,6 +18,11 @@ import (
 // real cure for GH #994; the per-test requireHostMutationAllowed gates remain as
 // belt-and-suspenders and compose with it (they skip before reaching exec).
 func TestMain(m *testing.M) {
+	// ftpaccount.delete notes whose a deleted isolated account was, and
+	// orphan_uids prunes those notes with passwd lookups tests stub. A run as
+	// root on a box must never read, write or prune its real notes, host
+	// mutation allowed or not; tests that need notes make their own.
+	ftpDeletedUIDDir = filepath.Join(os.TempDir(), "jabali-agent-tests-absent-ftp-deleted-uids")
 	if os.Getenv("JABALI_ALLOW_HOST_MUTATION") == "1" {
 		// Integration path: real exec, real host. The per-test gates decide what
 		// actually runs.
@@ -71,6 +76,14 @@ func TestMain(m *testing.M) {
 	// points the vars at dirs of its own.
 	userLogsHomeRoot = filepath.Join(dir, "home")
 	phpErrorLogrotateDir = filepath.Join(dir, "logrotate.d")
+	// domain.create writes the default page (GH #2422); keep it out of /var/www.
+	defaultPagesDir = filepath.Join(dir, "default-pages")
+	// The mail and WebAdmin vhost writes put the X-Forwarded-For map in
+	// conf.d first; keep it out of /etc/nginx.
+	if err := os.MkdirAll(filepath.Join(dir, "conf.d"), 0o755); err != nil {
+		panic("conf.d seam: " + err.Error())
+	}
+	stalwartXFFMapConf = filepath.Join(dir, "conf.d", "jabali-stalwart-xff.conf")
 
 	code := m.Run()
 	_ = os.RemoveAll(dir)

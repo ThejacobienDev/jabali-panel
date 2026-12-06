@@ -35,6 +35,8 @@ type mockDomainRepo struct {
 	// sslModeErr, when set, is returned by UpdateSSLMode — lets a test exercise
 	// a dedicated-writer failure inside the domain-apply transaction (JAB-318).
 	sslModeErr error
+	// createWWWCalls records UpdateCreateWWW writes (the dedicated writer).
+	createWWWCalls []bool
 	// txCalls counts Transaction invocations so a handler test can prove the
 	// PATCH apply routes its writes THROUGH Domains.Transaction (atomic) rather
 	// than issuing them directly (JAB-318 AC4).
@@ -179,6 +181,20 @@ func (m *mockDomainRepo) SetSharedCertificate(context.Context, string, *string, 
 	return nil
 }
 
+func (m *mockDomainRepo) UpdateDKIMPublicKeys(_ context.Context, id string, ed25519, rsa *string) error {
+	d, ok := m.domains[id]
+	if !ok {
+		return repository.ErrNotFound
+	}
+	if ed25519 != nil {
+		d.DkimPublicKey = ed25519
+	}
+	if rsa != nil {
+		d.DkimRSAPublicKey = rsa
+	}
+	return nil
+}
+
 func (m *mockDomainRepo) UpdateEmailState(ctx context.Context, id string, state repository.DomainEmailState) error {
 	if m.emailStateErr != nil {
 		return m.emailStateErr
@@ -194,6 +210,9 @@ func (m *mockDomainRepo) UpdateEmailState(ctx context.Context, id string, state 
 	}
 	if state.DkimPublicKey != nil {
 		d.DkimPublicKey = state.DkimPublicKey
+	}
+	if state.DkimRSAPublicKey != nil {
+		d.DkimRSAPublicKey = state.DkimRSAPublicKey
 	}
 	return nil
 }
@@ -264,6 +283,14 @@ func (m *mockDomainRepo) SetRateLimits(ctx context.Context, id string, rps, conn
 }
 
 func (m *mockDomainRepo) UpdateCacheEnabled(ctx context.Context, id string, enabled bool) error {
+	return nil
+}
+
+func (m *mockDomainRepo) UpdateCreateWWW(_ context.Context, id string, on bool) error {
+	m.createWWWCalls = append(m.createWWWCalls, on)
+	if d, ok := m.domains[id]; ok {
+		d.CreateWWW = on
+	}
 	return nil
 }
 
@@ -1374,9 +1401,20 @@ func (*mockDomainRepo) DetachDockerApp(context.Context, string, bool) error {
 func (r *mockDomainRepo) RewriteDocRootPrefix(context.Context, string, string, string) (int64, error) {
 	return 0, nil
 }
+func (*mockDomainRepo) SetReverseProxyPort(context.Context, string, int) error        { return nil }
 func (r *mockDomainRepo) TransferOwner(context.Context, string, string, string) error { return nil }
 
 // ListByZoneIDs added for the JAB-374 batch interface method.
 func (m *mockDNSRecordRepo) ListByZoneIDs(context.Context, []string) ([]models.DNSRecord, error) {
+	return nil, nil
+}
+
+func (m *mockDomainRepo) SetPHPMaxChildren(context.Context, string, *uint32) error { return nil }
+
+// SetPHPDedicated: fake for the GH #2680 phase 2 repo method.
+func (x *mockDomainRepo) SetPHPDedicated(context.Context, string, bool, *uint32) error { return nil }
+
+func (*mockDomainRepo) SetWafDetect(context.Context, string, bool) error { return nil }
+func (*mockDomainRepo) ListWafDetectNames(context.Context) ([]string, error) {
 	return nil, nil
 }

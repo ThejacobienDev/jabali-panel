@@ -57,6 +57,9 @@ server {
   location / {
     proxy_pass http://jabali_bulwark/;
     proxy_set_header Host $host;
+    # Bulwark picks a domain's branding by X-Forwarded-Host before Host
+    # (GH #2502): set it here so the browser can't name another host.
+    proxy_set_header X-Forwarded-Host $host;
     proxy_set_header X-Real-IP $remote_addr;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_set_header Accept-Encoding "";
@@ -67,12 +70,28 @@ server {
     proxy_send_timeout 3600s;
   }
 
+  # Each domain's webmail branding pictures (GH #2502), kept by panel-api
+  # outside Bulwark's own directory, which a webmail upgrade replaces.
+  # Every one is a PNG panel-api encoded itself; served as nothing else.
+  location ^~ /jabali-webmail-branding/ {
+    alias /var/lib/jabali-panel/webmail-branding/;
+    autoindex off;
+    types { }
+    default_type image/png;
+    add_header X-Content-Type-Options nosniff always;
+    add_header Content-Security-Policy "default-src 'none'; sandbox" always;
+    add_header Cache-Control "public, max-age=86400" always;
+  }
+
   # Stalwart JMAP + admin API — everything the browser needs to talk
   # to the mailserver. Routed through Stalwart's single loopback HTTP
-  # listener on 127.0.0.1:8446.
+  # listener on 127.0.0.1:8446. Every location that proxies there overwrites
+  # X-Forwarded-For with the client's address ($jabali_stalwart_xff, declared
+  # in conf.d/jabali-stalwart-xff.conf by the agent).
   location /jmap {
     proxy_pass http://127.0.0.1:8446;
     proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $jabali_stalwart_xff;
     proxy_set_header Accept-Encoding "";
     proxy_http_version 1.1;
     proxy_read_timeout 3600s;
@@ -81,6 +100,7 @@ server {
   location /.well-known/jmap {
     proxy_pass http://127.0.0.1:8446;
     proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $jabali_stalwart_xff;
     proxy_set_header Accept-Encoding "";
   }
 
@@ -96,16 +116,19 @@ server {
   location = /.well-known/caldav {
     proxy_pass http://127.0.0.1:8446;
     proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $jabali_stalwart_xff;
     proxy_set_header Accept-Encoding "";
   }
   location = /.well-known/carddav {
     proxy_pass http://127.0.0.1:8446;
     proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $jabali_stalwart_xff;
     proxy_set_header Accept-Encoding "";
   }
   location /dav/cal {
     proxy_pass http://127.0.0.1:8446;
     proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $jabali_stalwart_xff;
     proxy_set_header Accept-Encoding "";
     proxy_http_version 1.1;
     proxy_read_timeout 3600s;
@@ -114,6 +137,7 @@ server {
   location /dav/card {
     proxy_pass http://127.0.0.1:8446;
     proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $jabali_stalwart_xff;
     proxy_set_header Accept-Encoding "";
     proxy_http_version 1.1;
     proxy_read_timeout 3600s;
@@ -150,6 +174,20 @@ server {
     proxy_http_version 1.1;
   }
 
+  # Mailbox password page (GH #2543): a mailbox user changes their own
+  # password by proving the current one. panel-api serves the form and
+  # throttles it per address and per mailbox; its rate-limit marker feeds
+  # the jabali/mailbox-password-bf CrowdSec scenario.
+  location = /mailbox-password {
+    proxy_pass http://jabali_panel_api/mailbox-password;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_http_version 1.1;
+    client_max_body_size 16k;
+  }
+
   # Mail-client autoconfiguration (GH #1039). panel-api renders the config
   # documents from the domain's mail settings (mail.<domain>, IMAPS 993 /
   # SMTPS 465). Host is forwarded so panel-api derives the domain from
@@ -159,6 +197,12 @@ server {
   #   Thunderbird / Mozilla: GET  /mail/config-v1.1.xml
   #                          GET  /.well-known/autoconfig/mail/config-v1.1.xml
   #   Outlook / Exchange:    POST /autodiscover/autodiscover.xml (+ capitalised)
+  #
+  # With Exchange on (Server Settings -> Mail) the agent's copy of this
+  # template instead sends /autodiscover/autodiscover.(xml|svc|json) to
+  # Stalwart, rewriting its https://<machine hostname> URLs to mail.<domain>,
+  # and adds a location for /ews, /mapi, /oab and
+  # /Microsoft-Server-ActiveSync (panel-agent webmail_vhost.go).
   location = /mail/config-v1.1.xml {
     proxy_pass http://jabali_panel_api;
     proxy_set_header Host $host;

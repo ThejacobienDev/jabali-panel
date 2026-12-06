@@ -26,8 +26,10 @@ import (
 // ErrDuplicate means an exclusion with the same host, path and rule is stored.
 var ErrDuplicate = errors.New("an exclusion for this host, path and rule already exists")
 
-// ErrTooMany means the store holds as many exclusions as the renderer writes.
-var ErrTooMany = fmt.Errorf("the limit of %d operator exclusions is reached", appseccfg.MaxOperatorExclusions)
+// ErrTooMany means the entry would not render: its host and path would be one
+// scope past the renderer's limit (each scope is one rule, however many rule
+// ids it drops), or it names an AppSec rule past that limit.
+var ErrTooMany = fmt.Errorf("the limit of %d exclusion scopes (host + path) is reached", appseccfg.MaxOperatorExclusions)
 
 // InvalidError is a ValidateExclusion refusal. Nothing was stored.
 type InvalidError struct{ Err error }
@@ -69,6 +71,30 @@ type ExclusionView struct {
 	models.CRSRuleExclusion
 	ManagedInstallID string `json:"managed_install_id,omitempty"`
 	ManagedApp       string `json:"managed_app,omitempty"`
+}
+
+// CheckNewExclusion is what every writer checks before storing e next to rows:
+// ErrDuplicate when the same host, path and rule is stored, ErrTooMany when e
+// would not render. The panel and `jabali appsec exclusion add` share it, so
+// neither can store an entry the WAF silently leaves out.
+func CheckNewExclusion(rows []models.CRSRuleExclusion, e appseccfg.Exclusion) error {
+	if hasExclusion(rows, e) {
+		return ErrDuplicate
+	}
+	list := make([]appseccfg.Exclusion, 0, len(rows)+1)
+	for _, r := range rows {
+		list = append(list, ExclusionOf(r))
+	}
+	if !appseccfg.FitsRenderCap(append(list, e)) {
+		return ErrTooMany
+	}
+	return nil
+}
+
+// ExclusionOf is the rendered form of a stored row. Every writer of the
+// operator file converts through it, so none can drop the login gate.
+func ExclusionOf(r models.CRSRuleExclusion) appseccfg.Exclusion {
+	return appseccfg.Exclusion{Host: r.Host, URIPrefix: r.URIPrefix, RuleID: r.RuleID, Note: r.Note, WPLoginOnly: r.WPLoginOnly}
 }
 
 func viewOf(r models.CRSRuleExclusion) ExclusionView {
@@ -128,15 +154,13 @@ func AddExclusion(ctx context.Context, d Deps, in appseccfg.Exclusion) (Exclusio
 	if err != nil {
 		return ExclusionView{}, appseccfg.OperatorApplyResult{}, fmt.Errorf("list CRS exclusions: %w", err)
 	}
-	if hasExclusion(rows, e) {
-		return ExclusionView{}, appseccfg.OperatorApplyResult{}, ErrDuplicate
-	}
-	if len(rows) >= appseccfg.MaxOperatorExclusions {
-		return ExclusionView{}, appseccfg.OperatorApplyResult{}, ErrTooMany
+	if err := CheckNewExclusion(rows, e); err != nil {
+		return ExclusionView{}, appseccfg.OperatorApplyResult{}, err
 	}
 
 	row := models.CRSRuleExclusion{
 		ID: ids.NewULID(), Host: e.Host, URIPrefix: e.URIPrefix, RuleID: e.RuleID, Note: e.Note,
+		WPLoginOnly: e.WPLoginOnly,
 	}
 	if err := d.Exclusions.Create(ctx, &row); err != nil {
 		return ExclusionView{}, appseccfg.OperatorApplyResult{}, fmt.Errorf("save exclusion: %w", err)

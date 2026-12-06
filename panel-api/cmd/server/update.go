@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/crowdsecctl"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/db"
 )
 
@@ -97,6 +99,9 @@ func runUpdate(cmd *cobra.Command, args []string) (retErr error) {
 	// panel (which already logged the run via the API).
 	finishHistory := beginUpdateHistory()
 	defer func() { finishHistory(retErr) }()
+	// install.sh steps reload crowdsec too; check once at the end, whatever
+	// path the update took, that a reload did not leave AppSec down.
+	defer verifyAppsecAfterReload(context.Background(), os.Stdout, os.Stdout)
 
 	repoDir := os.Getenv("JABALI_REPO_DIR")
 	if repoDir == "" {
@@ -142,11 +147,7 @@ func runUpdate(cmd *cobra.Command, args []string) (retErr error) {
 	enforceLayout := func() (bool, error) {
 		return enforceRepoOwnership(repoDir,
 			func(name string, args ...string) error { return run("", name, args...) },
-			func(dst string) error {
-				c := gitRootCmd("", recloneArgs(dst)...)
-				c.Stdout, c.Stderr = os.Stdout, os.Stderr
-				return c.Run()
-			})
+			recloneAtBuild)
 	}
 
 	force, _ := cmd.Flags().GetBool("force")
@@ -598,12 +599,12 @@ chmod 0750 "$WR"`)
 			}
 			return nil
 		}},
-		{"sync nginx TLS curve hardening (CF 525 / OpenSSL 3.5 PQ)", func() error {
-			// OpenSSL 3.5 made X25519MLKEM768 a default TLS 1.3 group;
-			// Cloudflare's origin pull can't negotiate it -> error 525 on
-			// every CF-fronted site. install_nginx_ssl_hardening drops a
-			// conf.d snippet pinning classical curves. PRELUDE so it lands
-			// on every update incl. the fast path. Idempotent.
+		{"seed nginx TLS curve policy if absent (CF 525 / OpenSSL 3.5 PQ)", func() error {
+			// install_nginx_ssl_hardening only writes conf.d/jabali-ssl-curves.conf
+			// when it is missing. Once it exists, Server Settings -> Nginx ->
+			// post-quantum TLS owns it through the agent, so an update never
+			// overwrites the admin's choice. PRELUDE so stray curve lines are
+			// purged on every update incl. the fast path. Idempotent.
 			installSh := repoDir + "/install.sh"
 			if _, err := os.Stat(installSh); err != nil {
 				return nil
@@ -801,7 +802,11 @@ install -m 0644 ` + repoDir + `/install/systemd/jabali-retention-sweep.timer /et
 install -m 0644 ` + repoDir + `/install/systemd/jabali-cache-doctor.service /etc/systemd/system/jabali-cache-doctor.service
 install -m 0644 ` + repoDir + `/install/systemd/jabali-cache-doctor.timer /etc/systemd/system/jabali-cache-doctor.timer
 install -m 0644 ` + repoDir + `/install/systemd/jabali-notify@.service /etc/systemd/system/jabali-notify@.service
-install -m 0644 ` + repoDir + `/install/systemd/jabali-stalwart.service /etc/systemd/system/jabali-stalwart.service
+# Only where Stalwart is installed: a box without the mail module has no binary
+# for the unit to run, and the agent reads /opt/stalwart as "mail is here".
+if [ -d /opt/stalwart ]; then
+  install -m 0644 ` + repoDir + `/install/systemd/jabali-stalwart.service /etc/systemd/system/jabali-stalwart.service
+fi
 # JAB-158 journald cap + JAB-153/157 disk-maintenance timer. install.sh drops
 # these on first install (install_journald_cap + install_disk_maintenance_timer);
 # the update path MUST re-copy them or existing hosts never get the caps.
@@ -889,18 +894,23 @@ fi
 				return nil
 			}
 			cfg := "/etc/crowdsec/appsec-configs/jabali-appsec.yaml"
+			// The acquisition (listener, routines) counts too: a reload
+			// rebuilds the listener, so it needs the same check after.
 			before, _ := os.ReadFile(cfg)
+			beforeAcquis, _ := os.ReadFile(crowdsecctl.AppsecAcquisPath)
 			if err := run("", "bash", "-c",
 				"source "+installSh+" && install_crowdsec_appsec"); err != nil {
 				fmt.Printf("  (install_crowdsec_appsec failed: %v — continuing)\n", err)
 				return nil
 			}
 			after, _ := os.ReadFile(cfg)
-			if string(before) != string(after) {
-				fmt.Println("  (jabali-appsec.yaml changed — reloading crowdsec)")
+			afterAcquis, _ := os.ReadFile(crowdsecctl.AppsecAcquisPath)
+			if string(before) != string(after) || string(beforeAcquis) != string(afterAcquis) {
+				fmt.Println("  (AppSec config or acquisition changed — reloading crowdsec)")
 				if err := run("", "bash", "-c", "systemctl reload crowdsec 2>/dev/null || systemctl restart crowdsec || true"); err != nil {
 					fmt.Printf("  (crowdsec reload failed: %v — continuing)\n", err)
 				}
+				verifyAppsecAfterReload(context.Background(), os.Stdout, os.Stdout)
 			}
 			return nil
 		}},
@@ -1620,17 +1630,21 @@ fi
 			}
 			yamlPath := "/etc/crowdsec/appsec-configs/jabali-appsec.yaml"
 			beforePath := "/var/lib/crowdsec/data/crs-plugins/jabali/jabali-before.conf"
+			afterPluginPath := "/var/lib/crowdsec/data/crs-plugins/jabali/jabali-after.conf"
 			yBefore, _ := os.ReadFile(yamlPath)
 			cBefore, _ := os.ReadFile(beforePath)
+			aBefore, _ := os.ReadFile(afterPluginPath)
 			if err := run("", defaultPanelBinPath, "appsec", "render-config", "--reconcile"); err != nil {
 				fmt.Printf("  (post-build appsec render-config failed: %v — continuing)\n", err)
 				return nil
 			}
 			yAfter, _ := os.ReadFile(yamlPath)
 			cAfter, _ := os.ReadFile(beforePath)
-			if string(yBefore) != string(yAfter) || string(cBefore) != string(cAfter) {
+			aAfter, _ := os.ReadFile(afterPluginPath)
+			if string(yBefore) != string(yAfter) || string(cBefore) != string(cAfter) || string(aBefore) != string(aAfter) {
 				fmt.Println("  (appsec config changed post-build — reloading crowdsec)")
 				_ = run("", "bash", "-c", "systemctl reload crowdsec 2>/dev/null || systemctl restart crowdsec || true")
+				verifyAppsecAfterReload(context.Background(), os.Stdout, os.Stdout)
 			}
 			return nil
 		}},

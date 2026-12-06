@@ -505,9 +505,7 @@ func fixGitPointer(ctx repairCtx) error {
 
 	// Fresh clone from the canonical URL, root-owned (see enforceRepoOwnership).
 	// Re-clone from canonicalRepoURL.
-	c := gitRootCmd("", recloneArgs(repo)...)
-	c.Stdout, c.Stderr = os.Stdout, os.Stderr
-	if err := c.Run(); err != nil {
+	if err := recloneAtBuild(repo); err != nil {
 		return err
 	}
 
@@ -519,11 +517,7 @@ func fixGitPointer(ctx repairCtx) error {
 	}
 	if _, err := enforceRepoOwnership(repo,
 		func(name string, args ...string) error { return run("", name, args...) },
-		func(dst string) error {
-			c := gitRootCmd("", recloneArgs(dst)...)
-			c.Stdout, c.Stderr = os.Stdout, os.Stderr
-			return c.Run()
-		}); err != nil {
+		recloneAtBuild); err != nil {
 		return err
 	}
 
@@ -566,11 +560,7 @@ func detectGitOwnership(ctx repairCtx) (bool, string, error) {
 func fixGitOwnership(ctx repairCtx) error {
 	_, err := enforceRepoOwnership(ctx.repoDir,
 		func(name string, args ...string) error { return run("", name, args...) },
-		func(dst string) error {
-			c := gitRootCmd("", recloneArgs(dst)...)
-			c.Stdout, c.Stderr = os.Stdout, os.Stderr
-			return c.Run()
-		})
+		recloneAtBuild)
 	return err
 }
 
@@ -1107,7 +1097,7 @@ func orphanMigrationStagingDirs(_ repairCtx) ([]string, error) {
 // no read → 403. domain_create now lays docroots down 2750 (setgid) so
 // new files inherit the www-data group; this repair retrofits sites
 // provisioned before that, or whose group ownership was clobbered by an
-// out-of-band restore / chown -R (GH reviews-il.co.il, 2026-06-16).
+// out-of-band restore / chown -R (GH example-l.co.il, 2026-06-16).
 //
 // Not destructive (it was until GH #2266, so Auto-Repair skipped it and
 // the row stayed Broken). It puts back the state domain create lays

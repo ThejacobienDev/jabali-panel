@@ -53,6 +53,7 @@ type mgFake struct {
 	scripts  map[string][]*sieveScriptRec
 	blobs    map[string]string
 	dkim     map[string]string         // signature id → domain id
+	keepDkim map[string]bool           // signature ids whose destroy is refused
 	shares   map[string]map[string]any // "acct/mailbox" → shareWith
 	calls    []string
 	failCopy bool
@@ -412,6 +413,10 @@ func (f *mgFake) dispatch(method string, raw json.RawMessage) (any, *jmapFakeErr
 		for _, id := range a.Destroy {
 			if _, ok := f.dkim[id]; !ok {
 				res.NotDestroyed[id] = json.RawMessage(`{"type":"notFound"}`)
+				continue
+			}
+			if f.keepDkim[id] {
+				res.NotDestroyed[id] = json.RawMessage(`{"type":"forbidden"}`)
 				continue
 			}
 			delete(f.dkim, id)
@@ -805,8 +810,8 @@ func TestMailGroupApplyDistribution_InternalOnlyMemberCap(t *testing.T) {
 	f := newMGFake()
 	wireJMAP(t, f.server(t))
 
-	members := make([]string, 0, maxInternalOnlyListMembers+1)
-	for i := 0; i <= maxInternalOnlyListMembers; i++ {
+	members := make([]string, 0, maxRedirectListRecipients+1)
+	for i := 0; i <= maxRedirectListRecipients; i++ {
 		members = append(members, fmt.Sprintf("m%d@example.com", i))
 	}
 	err := applyDistribution(t, "sales@example.com", true, members...)
@@ -824,6 +829,257 @@ func TestMailGroupApplyDistribution_RejectsUnsafeMemberAddress(t *testing.T) {
 	requireAgentErrorCode(t, err, agentwire.CodeInvalidArgument)
 	if len(f.calls) != 0 {
 		t.Fatalf("an unsafe member address must be rejected before any mail-server call: %v", f.calls)
+	}
+}
+
+func applyDistributionWith(t *testing.T, email string, internalOnly bool, members, external []string) error {
+	t.Helper()
+	params, _ := json.Marshal(map[string]any{
+		"email":           email,
+		"display_name":    "Sales",
+		"group_kind":      "distribution",
+		"internal_only":   internalOnly,
+		"member_emails":   members,
+		"external_emails": external,
+	})
+	_, err := mailGroupApplyHandler(context.Background(), params)
+	return err
+}
+
+// redirectScriptOf returns the active Sieve of the Group account at email.
+func redirectScriptOf(t *testing.T, f *mgFake, email string) string {
+	t.Helper()
+	gid := f.accountByEmail(email)
+	if gid == "" {
+		t.Fatalf("%s needs a Group account to run its redirect Sieve", email)
+	}
+	act := f.activeScript(gid)
+	if act == nil {
+		t.Fatalf("no active Sieve on the %s account", email)
+	}
+	if len(f.scripts[gid]) != 1 {
+		t.Fatalf("want one script on the %s account, got %d", email, len(f.scripts[gid]))
+	}
+	return f.blobs[act.blobID]
+}
+
+// GH #1833: a list with outside addresses delivers by Sieve redirect from the
+// list address, so the copies it sends out carry the list's own envelope
+// sender. It stays open to any sender: no reject.
+func TestMailGroupApplyDistribution_OutsideAddressesRedirectFromList(t *testing.T) {
+	f := newMGFake()
+	f.addList("sales@example.com", "alice@example.com") // was a mailbox-only list
+	f.addAccount("alice@example.com", "User")
+	wireJMAP(t, f.server(t))
+
+	if err := applyDistributionWith(t, "sales@example.com", false, []string{"alice@example.com"}, []string{"Partner@Gmail.com"}); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	if n := len(f.listsByEmail("sales@example.com")); n != 0 {
+		t.Fatalf("a list with outside addresses must not be a MailingList, %d remain", n)
+	}
+	script := redirectScriptOf(t, f, "sales@example.com")
+	for _, want := range []string{`redirect "alice@example.com";`, `redirect "partner@gmail.com";`} {
+		if !strings.Contains(script, want) {
+			t.Fatalf("script missing %q:\n%s", want, script)
+		}
+	}
+	if strings.Contains(script, "reject") {
+		t.Fatalf("a list open to any sender must not reject outside senders:\n%s", script)
+	}
+}
+
+// A bounce (empty envelope sender) to the list address is dropped, as the
+// internal-only reject drops it, instead of being copied to every recipient.
+func TestMailGroupApplyDistribution_OutsideAddressesDropBounces(t *testing.T) {
+	f := newMGFake()
+	wireJMAP(t, f.server(t))
+
+	if err := applyDistributionWith(t, "sales@example.com", false, []string{}, []string{"partner@gmail.com"}); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	script := redirectScriptOf(t, f, "sales@example.com")
+	drop := strings.Index(script, `if envelope :is "from" "" {`)
+	if drop < 0 || !strings.Contains(script[drop:], "discard;") {
+		t.Fatalf("script does not drop an empty-sender message:\n%s", script)
+	}
+	if drop > strings.Index(script, "redirect") {
+		t.Fatalf("a bounce must be dropped before any redirect:\n%s", script)
+	}
+}
+
+// A list of outside addresses only still delivers: it is not "no members".
+func TestMailGroupApplyDistribution_OutsideAddressesOnly(t *testing.T) {
+	f := newMGFake()
+	wireJMAP(t, f.server(t))
+
+	if err := applyDistributionWith(t, "sales@example.com", false, []string{}, []string{"partner@gmail.com"}); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	if !strings.Contains(redirectScriptOf(t, f, "sales@example.com"), `redirect "partner@gmail.com";`) {
+		t.Fatalf("an outside-only list must still deliver")
+	}
+}
+
+// Removing the last outside address turns the list back into a MailingList.
+func TestMailGroupApplyDistribution_LastOutsideAddressRemovedConvertsToList(t *testing.T) {
+	f := newMGFake()
+	f.addAccount("alice@example.com", "User")
+	wireJMAP(t, f.server(t))
+
+	if err := applyDistributionWith(t, "sales@example.com", false, []string{"alice@example.com"}, []string{"partner@gmail.com"}); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	gid := f.accountByEmail("sales@example.com")
+	if err := applyDistributionWith(t, "sales@example.com", false, []string{"alice@example.com"}, []string{}); err != nil {
+		t.Fatalf("re-apply: %v", err)
+	}
+	if _, ok := f.accounts[gid]; ok {
+		t.Fatalf("the Group account must go once the list has no outside address")
+	}
+	lists := f.listsByEmail("sales@example.com")
+	if len(lists) != 1 || fmt.Sprint(recipientsOf(lists[0])) != "[alice@example.com]" {
+		t.Fatalf("want a MailingList for alice@ again; lists=%d", len(lists))
+	}
+}
+
+// The 20-redirect limit covers a list with outside addresses too: mailboxes
+// and outside addresses together.
+func TestMailGroupApplyDistribution_OutsideAddressesCapCountsMailboxes(t *testing.T) {
+	f := newMGFake()
+	wireJMAP(t, f.server(t))
+
+	members := make([]string, 0, maxRedirectListRecipients)
+	for i := 0; i < maxRedirectListRecipients; i++ {
+		members = append(members, fmt.Sprintf("m%d@example.com", i))
+	}
+	err := applyDistributionWith(t, "sales@example.com", false, members, []string{"partner@gmail.com"})
+	requireAgentErrorCode(t, err, agentwire.CodeInvalidArgument)
+	if len(f.calls) != 0 {
+		t.Fatalf("an over-cap apply must not reach the mail server: %v", f.calls)
+	}
+}
+
+// A list of mailboxes only, open to any sender, stays a MailingList with no
+// recipient limit.
+func TestMailGroupApplyDistribution_MailboxOnlyListHasNoCap(t *testing.T) {
+	f := newMGFake()
+	wireJMAP(t, f.server(t))
+
+	members := make([]string, 0, maxRedirectListRecipients+5)
+	for i := 0; i < maxRedirectListRecipients+5; i++ {
+		members = append(members, fmt.Sprintf("m%d@example.com", i))
+	}
+	if err := applyDistributionWith(t, "sales@example.com", false, members, []string{}); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	lists := f.listsByEmail("sales@example.com")
+	if len(lists) != 1 || len(lists[0].recipients) != maxRedirectListRecipients+5 {
+		t.Fatalf("want one MailingList with every mailbox; lists=%d", len(lists))
+	}
+	if f.accountByEmail("sales@example.com") != "" {
+		t.Fatalf("a mailbox-only list must not get a Group account")
+	}
+}
+
+func TestMailGroupApplyDistribution_InternalOnlyRedirectsToOutsideAddresses(t *testing.T) {
+	f := newMGFake()
+	f.addAccount("alice@example.com", "User")
+	wireJMAP(t, f.server(t))
+
+	if err := applyDistributionWith(t, "sales@example.com", true, []string{"alice@example.com"}, []string{"partner@gmail.com"}); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	gid := f.accountByEmail("sales@example.com")
+	if gid == "" || f.activeScript(gid) == nil {
+		t.Fatalf("internal-only list needs a Group account with an active Sieve")
+	}
+	script := f.blobs[f.activeScript(gid).blobID]
+	for _, want := range []string{`redirect "alice@example.com";`, `redirect "partner@gmail.com";`} {
+		if !strings.Contains(script, want) {
+			t.Fatalf("script missing %q:\n%s", want, script)
+		}
+	}
+}
+
+// Mail parked in a legacy Group account is copied to member mailboxes only:
+// an outside address has no account here to copy into, and looking one up
+// must not fail the conversion.
+func TestMailGroupApplyDistribution_LegacyDrainSkipsOutsideAddresses(t *testing.T) {
+	f := newMGFake()
+	gid := f.addAccount("sales@example.com", "Group")
+	f.emails[gid] = []string{"m1"}
+	alice := f.addAccount("alice@example.com", "User")
+	wireJMAP(t, f.server(t))
+
+	if err := applyDistributionWith(t, "sales@example.com", false, []string{"alice@example.com"}, []string{"partner@gmail.com"}); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	if !f.copied[alice]["m1"] {
+		t.Fatalf("the member did not receive the stored group mail: %v", f.copied)
+	}
+	if len(f.copied) != 1 {
+		t.Fatalf("stored mail must be copied to member mailboxes only: %v", f.copied)
+	}
+	if _, ok := f.accounts[gid]; !ok {
+		t.Fatalf("the legacy Group account is reused for the redirect Sieve")
+	}
+	script := redirectScriptOf(t, f, "sales@example.com")
+	for _, want := range []string{`redirect "alice@example.com";`, `redirect "partner@gmail.com";`} {
+		if !strings.Contains(script, want) {
+			t.Fatalf("script missing %q:\n%s", want, script)
+		}
+	}
+}
+
+// An internal-only list of outside addresses only keeps its Group account,
+// which collects the bounces of its outside deliveries. With no mailbox to
+// drain them into, the apply must still succeed and keep the account (and its
+// mail), or every later change would fail to reach the mail server.
+func TestMailGroupApplyDistribution_InternalOnlyOutsideOnlyKeepsStoredMail(t *testing.T) {
+	f := newMGFake()
+	gid := f.addAccount("sales@example.com", "Group")
+	f.emails[gid] = []string{"bounce1"}
+	wireJMAP(t, f.server(t))
+
+	if err := applyDistributionWith(t, "sales@example.com", true, []string{}, []string{"partner@gmail.com"}); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	if _, ok := f.accounts[gid]; !ok {
+		t.Fatalf("the internal-only list's account must be kept")
+	}
+	if len(f.emails[gid]) != 1 {
+		t.Fatalf("stored mail must stay in the account: %v", f.emails[gid])
+	}
+	script := f.blobs[f.activeScript(gid).blobID]
+	if !strings.Contains(script, `redirect "partner@gmail.com";`) {
+		t.Fatalf("script missing the outside redirect:\n%s", script)
+	}
+}
+
+func TestMailGroupApplyDistribution_InternalOnlyCapCountsOutsideAddresses(t *testing.T) {
+	f := newMGFake()
+	wireJMAP(t, f.server(t))
+
+	members := make([]string, 0, maxRedirectListRecipients)
+	for i := 0; i < maxRedirectListRecipients; i++ {
+		members = append(members, fmt.Sprintf("m%d@example.com", i))
+	}
+	err := applyDistributionWith(t, "sales@example.com", true, members, []string{"partner@gmail.com"})
+	requireAgentErrorCode(t, err, agentwire.CodeInvalidArgument)
+	if len(f.calls) != 0 {
+		t.Fatalf("an over-cap apply must not reach the mail server: %v", f.calls)
+	}
+}
+
+func TestMailGroupApplyDistribution_RejectsUnsafeOutsideAddress(t *testing.T) {
+	f := newMGFake()
+	wireJMAP(t, f.server(t))
+
+	err := applyDistributionWith(t, "sales@example.com", true, []string{}, []string{`x";discard;"@gmail.com`})
+	requireAgentErrorCode(t, err, agentwire.CodeInvalidArgument)
+	if len(f.calls) != 0 {
+		t.Fatalf("an unsafe outside address must be rejected before any mail-server call: %v", f.calls)
 	}
 }
 
@@ -878,5 +1134,39 @@ func TestMailDomainPurge_DestroysMailingLists(t *testing.T) {
 	}
 	if _, ok := f.accounts[keepAcct]; !ok {
 		t.Fatalf("purge removed an account in another domain")
+	}
+}
+
+// Stalwart 1.0 trusts a recipient it resolved for 10 minutes, so after a list
+// changes shape the old answer kept the address: a list that had just become a
+// MailingList bounced "Mailbox not found" (seen on 1.0.2). A shape change drops
+// Stalwart's caches once; a re-apply that changes no shape does not.
+func TestMailGroupApplyDistribution_ShapeChangeFlushesStalwartCaches(t *testing.T) {
+	f := newMGFake()
+	f.addAccount("alice@example.com", "User")
+	wireJMAP(t, f.server(t))
+	flusher := useFakeAuthCache(t)
+
+	steps := []struct {
+		name     string
+		internal bool
+		external []string
+		want     int
+	}{
+		{"new mailbox-only list", false, nil, 0},
+		{"same list again", false, nil, 0},
+		{"first outside address: MailingList to Group", false, []string{"partner@gmail.com"}, 1},
+		{"same redirect list again", false, []string{"partner@gmail.com"}, 1},
+		{"internal-only on: Group stays", true, []string{"partner@gmail.com"}, 1},
+		{"last outside address and internal-only off: Group to MailingList", false, nil, 2},
+	}
+	for _, s := range steps {
+		if err := applyDistributionWith(t, "sales@example.com", s.internal, []string{"alice@example.com"}, s.external); err != nil {
+			t.Fatalf("%s: apply: %v", s.name, err)
+		}
+		// A flush inside the flusher's minimum gap is scheduled, not run.
+		if got := flusher.flushes + len(flusher.scheduled); got != s.want {
+			t.Fatalf("%s: %d cache flushes, want %d", s.name, got, s.want)
+		}
 	}
 }

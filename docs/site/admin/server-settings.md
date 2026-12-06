@@ -7,7 +7,7 @@
 - **Panel hostname** — the FQDN the panel and SPA serve on. Changing it triggers reissuance of the [Panel Certificate](./panel-certificate.md).
 - **Primary mail domain** — the FQDN Stalwart presents in `HELO`, the `Message-ID` host, and the default `From:` for system mail.
 - **Default IP pool** — the IP returned by zone creation when no per-domain override is set.
-- **Default package** — the package assigned to new users if the form is left blank.
+- **Default package for migrations** — the package a [migration](./migration.md) gives an account it creates when no package is picked. A new server starts with **Tier 3**, and an update sets Tier 3 on a server that still has a package with that name. Clear it and migrated accounts get no package: no resource limits, and features a package must allow (FTP sub-accounts, Docker apps, Git deploy and others) stay off. Deleting the package clears this setting. Creating a user by hand, in the panel or with `jabali user create`, is not affected. CLI: `jabali settings set default_package="Tier 3"` (a package name or ID; an empty value clears it).
 - **Locale** — default UI locale for new users; users may override per-account.
 - **Tenant domain options** — off by default. When on, non-admin domain owners get three extra tabs on their own domains: *Domain options* (a curated, safe set of nginx options — max upload size, HSTS, security headers, gzip — each rendered as a fixed, vetted directive), *Rewrite rules* (structured `rewrite` and `custom_header` rules, each validated; a `rewrite` target is forced to a local path so it can't become an open redirect or proxy; plus the file-extension *Deny paths* and *Static cache* rules, and a *Front controller* that only changes which `.php` script in the site's own folder handles requests that match no file), and *Advanced directives* (a raw box confined to `add_header` / `expires` / `etag` only — one statement per line, no blocks or backslashes, panel-managed response headers rejected). `proxy_pass`, `root`/`alias`, `location` blocks, IP access, and PHP settings stay admin-only regardless. Surfaced to tenants on the [Domains](../user/domains.md#nginx-options-and-rewrite-rules) page. A tenant's advanced directives are visible to you (with a **Clear** button) on the domain's **Nginx** tab — disabling this toggle does not deactivate a snippet a tenant already saved, so clear it there if you need to remove one.
 - **Tenant document-root editing** — on by default. Lets non-admin owners repoint a domain's document root to a folder inside that domain's own tree (e.g. a framework's `public/` subdir); confined server-side so it can't escape the domain.
@@ -42,6 +42,7 @@ Server-wide nginx tunables. Applied at `http{}` scope so they default for every 
 - **Max upload size** (`client_max_body_size`) — largest request body nginx accepts before returning 413. Default `512m`, the same as the PHP pool's `post_max_size`. Raise it for big-upload apps (ownCloud, Nextcloud); this is also what lets reverse-proxied apps accept uploads.
 - **Show nginx version** (`server_tokens`) — off by default (hides the version from responses and error pages).
 - **Gzip compression** — on by default.
+- **Post-quantum TLS (ML-KEM)** — on by default. Every website and the panel (port 8443) offer the hybrid X25519MLKEM768 key exchange. Browsers that support it use it; other clients and proxies keep the classical exchange. Where nginx's OpenSSL lacks the group (OpenSSL 3.0, as on an older Ubuntu 24.04 install) the server stays classical on its own. Sites behind Cloudflare were tested: Cloudflare connects to the server with the classical exchange, with no handshake retry. Turn it off if another proxy in front of your sites cannot connect (error 525 or a TLS handshake failure). CLI: `jabali settings set nginx_post_quantum_tls=off`.
 - **Keepalive timeout**, **client body / header timeouts**, **send timeout** — slow-client tuning.
 - **Reverse-proxy timeouts** (`proxy_connect_timeout` / `proxy_read_timeout` / `proxy_send_timeout`) — defaults applied to every proxied app. Default `300s`.
 - **Worker processes / connections** — `worker_processes` and `worker_connections`, patched into `nginx.conf`.
@@ -51,6 +52,8 @@ Server-wide nginx tunables. Applied at `http{}` scope so they default for every 
 
 Tunables persist to `server_settings` and are applied by the agent's `nginx.tunables.apply` verb: additive directives render into `/etc/nginx/conf.d/05-jabali-tunables.conf`, while the worker knobs are patched in place in `nginx.conf`. `server_tokens`, `gzip` and `keepalive_timeout` are patched in place where `nginx.conf` declares them; where nothing in the `http{}` block declares one (stock Debian and Ubuntu ship `server_tokens` commented out), it goes in the fragment instead. The panel applies the saved values again each time it starts, so these files follow this page even on a server that has never saved it; nothing is rewritten when they already match.
 
+The TLS curve policy is one line in `/etc/nginx/conf.d/jabali-ssl-curves.conf`, written by the agent under the same `nginx -t` gate and rollback. It is post-quantum or classical, following the switch above. If nginx rejects the post-quantum group, the agent retries once with the classical line and reports that post-quantum is not active. The reason goes to the panel log and to the `jabali settings` output; the Nginx page does not show it. `jabali update` never overwrites this file, so the choice survives updates.
+
 ## Mail
 
 - **Mail hostname** — the name mail clients and webmail use, `mail.<panel-hostname>` by default. See [Mail Hostname](./mail-hostname.md).
@@ -59,6 +62,27 @@ Tunables persist to `server_settings` and are applied by the agent's `nginx.tuna
 - **Outbound throttles** — defaults (see [Mail Throttles](./mail-throttles.md)).
 - **MTA-STS policy mode** — `enforce` or `testing`.
 - **Stalwart expression filters** — admin-defined routing / drop / quarantine expressions.
+- **Exchange** — Outlook (MAPI over HTTP, EWS) and phones (ActiveSync) on every `mail.<domain>`, off by default; `jabali settings set mail_exchange=on`. See [Exchange](../mail.md#exchange-outlook-activesync).
+
+### Document editor
+
+Server Settings → Email → **Document editor** points webmail at a WOPI document editor (EuroOffice, ONLYOFFICE, Collabora). When it is set, Bulwark opens office files from its Files view in that editor, for every webmail user on the server. It is one server-wide setting, off by default; leaving the field empty turns editing off.
+
+To set it up with EuroOffice:
+
+1. Install **EuroOffice Docs** from Docker apps.
+2. In the install dialog, pick a domain for it. The panel creates the domain, sends it to the app, and requests a Let's Encrypt certificate (a self-signed placeholder is served for the first minute or so).
+3. Enter `https://<that domain>` in the Document editor field and save.
+
+The address must be `https`: the editor opens in a frame inside the https webmail, so plain `http` is refused. A path is allowed — Bulwark treats a URL with a path as the WOPI discovery URL itself, and a bare origin as `<origin>/hosting/discovery`.
+
+The editor fetches documents from webmail at the address the browser uses (`mail.<domain>`), so that name must resolve and carry a valid certificate.
+
+The catalog's ONLYOFFICE app keeps WOPI off, so it can't serve as webmail's editor; use EuroOffice Docs.
+
+The reconciler writes the URL to webmail's environment (`webmail.editor.apply`) and restarts webmail only when it changed.
+
+Webmail picks up a change within about a minute.
 
 ## Security
 

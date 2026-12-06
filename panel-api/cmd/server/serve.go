@@ -32,8 +32,10 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/dockerapp"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/drsync"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/eventsources"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ftpops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/gitdeploy"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/limitsync"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/mailaddrowner"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/mailcreds"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/mailscan"
@@ -45,6 +47,7 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/reconciler"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/reconciler/phases"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/scandrops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/sendasops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/services"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/sso"
@@ -379,6 +382,7 @@ func runServe(cmd *cobra.Command, args []string) error {
 		rec.WithSSO(ssoService)
 		rec.WithSSHKeys(sshKeyRepo)
 		rec.WithFtpAccounts(ftpAccountRepo)
+		rec.WithFtpOrphanSweep(func() (string, error) { return limits.QuotaMountFor("/home") })
 		rec.WithCronJobs(cronJobsRepo)
 		rec.WithDockerApps(dockerAppRepo)
 		rec.WithPythonApps(pythonAppRepo)
@@ -399,6 +403,7 @@ func runServe(cmd *cobra.Command, args []string) error {
 		// ReconcileUserLimits and ReconcileNginxRateLimits have every
 		// dep they need. Mount path resolved below after deps are set.
 		rec.WithPackages(packageRepo)
+		rec.WithWebmailBranding(repository.NewDomainWebmailBrandingRepository(sharedDB)) // GH #2502
 		// GH #1422: the package-flip fan-out re-renders pools through the
 		// override-aware ReconcileViaAgent, which needs the ini-override repo.
 		rec.WithPHPPoolIniOverrides(phpPoolIniOverrideRepo)
@@ -606,6 +611,26 @@ func runServe(cmd *cobra.Command, args []string) error {
 					log.Info("app WAF exclusion boot-prune removed stale exclusions")
 				}
 			}()
+			// ITFlow installs made before the installer wrote their nginx deny
+			// include get it here (itflow_nginx_backfill.go). Idempotent; a few
+			// tries in case the agent is still starting.
+			go func() {
+				installs := repository.NewApplicationInstallRepository(sharedDB)
+				domains := repository.NewDomainRepository(sharedDB)
+				for try := 1; try <= 3; try++ {
+					hctx, hcancel := context.WithTimeout(context.Background(), 2*time.Minute)
+					n, err := hardenITFlowInstalls(hctx, sharedAgent, installs, domains)
+					hcancel()
+					if n > 0 {
+						log.Info("ITFlow nginx deny rules added", "installs", n)
+					}
+					if err == nil {
+						return
+					}
+					log.Warn("ITFlow nginx deny rules: some installs not done", "try", try, "err", err)
+					time.Sleep(30 * time.Second)
+				}
+			}()
 		}
 		// Bundle dir resolution: prefer the on-disk install path
 		// (set by `make install` / install.sh); fall back to the source
@@ -630,6 +655,7 @@ func runServe(cmd *cobra.Command, args []string) error {
 		// ping works in the SSH sandbox (agent user.ping_access.apply).
 		rec.WithPingAccess(repository.NewPingAccessRepository(sharedDB))
 		rec.WithDBGrantEscape()
+		rec.WithAppSecOperator(appsecops.Deps{Agent: sharedAgent, Exclusions: repository.NewCRSRuleExclusionRepository(sharedDB), HostModes: repository.NewCRSHostModeRepository(sharedDB)})
 		rec.WithPGPublicAccess(repository.NewPGDatabaseGrantRepository(sharedDB))
 		// GH #2004: objects a restore left owned by postgres go to the
 		// database's user.
@@ -686,6 +712,32 @@ func runServe(cmd *cobra.Command, args []string) error {
 			log.Warn("m18: could not resolve /home mount; disk-quota plumbing disabled", "err", err)
 		}
 
+		// GH #2503: scanners feeding shared Files resources. Built after the
+		// quota mount, which decides whether a scanner login can be isolated.
+		if sharedAgent != nil {
+			deps.Scanners = &scandrops.Deps{
+				Drops:     repository.NewScanDropRepository(sharedDB),
+				Resources: repository.NewSharedResourceRepository(sharedDB),
+				Domains:   deps.Domains,
+				Settings:  repository.NewServerSettingsRepository(sharedDB),
+				Ftp: ftpops.Deps{
+					Agent:      sharedAgent,
+					Accounts:   deps.FtpAccounts,
+					Users:      deps.Users,
+					Packages:   deps.Packages,
+					Log:        log,
+					QuotaMount: deps.QuotaMount,
+					Limits: limitsync.Tenant{
+						Users:     deps.Users,
+						Packages:  deps.Packages,
+						Overrides: deps.LimitOverrides,
+						Settings:  repository.NewServerSettingsRepository(sharedDB),
+					},
+				},
+				Log: log,
+			}
+		}
+
 		// Admin bootstrap — atomic panel row + Kratos identity. Wait up to
 		// 60s for Kratos to answer /health/ready first: install.sh starts
 		// jabali-kratos immediately before jabali-panel, and the panel can
@@ -711,6 +763,7 @@ func runServe(cmd *cobra.Command, args []string) error {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		res, err := auth.BootstrapAdmin(ctx, userRepo, auth.BootstrapOptions{
 			Email:      os.Getenv("JABALI_BOOTSTRAP_ADMIN_EMAIL"),
+			Username:   os.Getenv("JABALI_BOOTSTRAP_ADMIN_USERNAME"),
 			Password:   os.Getenv("JABALI_BOOTSTRAP_ADMIN_PASSWORD"),
 			BcryptCost: bcrypt.DefaultCost,
 			Kratos:     bootstrapKratos,
@@ -858,6 +911,15 @@ func runServe(cmd *cobra.Command, args []string) error {
 			// 000078 already bumps debian-12-v1 → debian-13-v1, but only
 			// matches that exact value; this catches NULL/"" too.
 			fillIfEmpty(&row.DefaultNspawnImageVersion, "debian-13-v1")
+			// Default package for migrated accounts: "Tier 3". Migration 000355
+			// sets it on servers that already have packages; on a fresh install
+			// the packages are seeded above, after the migrations ran, so it is
+			// set here, once, when the row is first created.
+			if created {
+				if p, perr := packageRepo.FindByName(seedCtx, "Tier 3"); perr == nil {
+					row.DefaultPackageID = &p.ID
+				}
+			}
 
 			if mutated {
 				if err := serverSettingsRepo.Upsert(seedCtx, row); err != nil {
@@ -1096,6 +1158,12 @@ func runServe(cmd *cobra.Command, args []string) error {
 	// restored DB or a reset Stalwart gets the current set (0 pairs -> "true").
 	go deps.SendAs.Run(ctx, log)
 
+	// GH #2503: move the scans each scanner finished into its shared folder,
+	// and remove the scanners whose folder or login is gone.
+	if deps.Scanners != nil {
+		go scandrops.Run(ctx, *deps.Scanners)
+	}
+
 	// GH #1993: remove kept uploaded backups whose retention ended, and
 	// archive files no row owns.
 	if deps.UploadedBackups != nil {
@@ -1184,6 +1252,8 @@ func runServe(cmd *cobra.Command, args []string) error {
 
 		// GH #1993: a scheduled backup carries the domains' aliases.
 		WebDomainAliases: deps.WebDomainAliases,
+		// GH #2502: and their webmail branding.
+		WebmailBranding: repository.NewDomainWebmailBrandingRepository(sharedDB),
 	}); sched != nil {
 		go sched.Start(ctx)
 	} else {

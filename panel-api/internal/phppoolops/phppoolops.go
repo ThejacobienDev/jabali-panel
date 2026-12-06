@@ -15,13 +15,16 @@ package phppoolops
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
@@ -169,6 +172,116 @@ type ReconcileDeps struct {
 	// the key off, so the agent applies its #401 command-exec lockdown default.
 	// Fail-closed — a missing wiring can only keep the lockdown, never lift it.
 	Packages repository.PackageRepository
+	// Domains lists the account's domains, so the apply sends the pool's sites
+	// (GH #2680). nil (unwired) leaves the sites out.
+	Domains DomainLister
+	// LimitOverrides resolves the per-user CPU override with the package, the
+	// quota jabali-user-<u>.slice enforces (GH #2680 decision 1). Needed by the
+	// dedicated masters; nil (unwired) means their cap cannot be resolved, so
+	// they are not applied.
+	LimitOverrides repository.UserLimitOverrideRepository
+}
+
+// DomainLister is the one domain call a pool apply makes.
+type DomainLister interface {
+	ListByUserID(ctx context.Context, userID string, opts repository.ListOptions) ([]models.Domain, int64, error)
+}
+
+// SiteMaxChildren is the pm.max_children of one site section (GH #2680). It is
+// a pure function of the worker budget: the domain override wins, then the
+// package value (>0), then the default, half the budget with a floor of 2. The
+// result is clamped to 1..budget, since a site cap above the budget means
+// nothing. A budget below 1 is treated as 1, so the result is never 0.
+func SiteMaxChildren(budget, pkgSiteMax uint32, domainOverride *uint32) uint32 {
+	if budget < 1 {
+		budget = 1
+	}
+	var v uint32
+	switch {
+	case domainOverride != nil:
+		v = *domainOverride
+	case pkgSiteMax > 0:
+		v = pkgSiteMax
+	default:
+		v = budget / 2
+		if v < 2 {
+			v = 2
+		}
+	}
+	if v > budget {
+		v = budget
+	}
+	if v < 1 {
+		v = 1
+	}
+	return v
+}
+
+// PoolSites lists the domains that get their own socket in this pool (GH #2680):
+// those bound to it, plus those keep reports (a domain whose vhost still renders
+// on this pool). A web-off domain has no vhost and is left out. Each site's cap
+// comes from SiteMaxChildren. Callers that only need the site IDs (socket
+// checks) pass pkgSiteCap 0; the cap does not change which sites are listed.
+func PoolSites(pool models.PHPPool, username string, isDefault bool, domains []models.Domain, keep func(domainID string) bool, pkgSiteCap uint32) []map[string]any {
+	sites, _ := PoolSitesAlloc(pool, username, isDefault, domains, keep, pkgSiteCap)
+	return sites
+}
+
+// PoolSitesAlloc is PoolSites with the worker split (GH #2680 phase 2,
+// AllocateWorkers). A dedicated domain whose master fits the account floor is
+// sent dedicated:true with its master's cap; every other site, rejected
+// dedicated ones included, is a section with a cap from the remaining budget.
+// The second result is the account's process.max to send with them.
+func PoolSitesAlloc(pool models.PHPPool, username string, isDefault bool, domains []models.Domain, keep func(domainID string) bool, pkgSiteCap uint32) ([]map[string]any, uint32) {
+	type cand struct {
+		d       models.Domain
+		wantDed bool
+	}
+	var cands []cand
+	var reqs []SiteReq
+	for _, d := range domains {
+		bound := d.PHPPoolID != nil && *d.PHPPoolID == pool.ID
+		if !bound && (keep == nil || !keep(d.ID)) {
+			continue
+		}
+		if d.WebDisabled || models.PoolSiteSocketPath(username, pool.PHPVersion, isDefault, d.ID) == "" {
+			continue
+		}
+		// Dedicated only on the pool it is bound to: a kept section here is not.
+		wantDed := bound && d.PHPDedicated && models.DedicatedSocketPath(username, pool.PHPVersion, isDefault, d.ID) != ""
+		cands = append(cands, cand{d: d, wantDed: wantDed})
+		reqs = append(reqs, SiteReq{DomainID: d.ID, Dedicated: wantDed, PkgSiteMax: pkgSiteCap, Override: d.PHPMaxChildren})
+	}
+	alloc := AllocateWorkers(pool.PmMaxChildren, reqs)
+	rejected := map[string]bool{}
+	for _, id := range alloc.Rejected {
+		rejected[id] = true
+	}
+	sites := []map[string]any{}
+	for _, c := range cands {
+		dedicated := c.wantDed && !rejected[c.d.ID]
+		sites = append(sites, map[string]any{
+			"id":           c.d.ID,
+			"name":         c.d.Name,
+			"max_children": alloc.Caps[c.d.ID],
+			"dedicated":    dedicated,
+		})
+	}
+	return sites, alloc.AccountProcessMax
+}
+
+// AddPoolSitesAlloc sets the sites and the account's process.max from the
+// worker split (PoolSitesAlloc). AddPoolSites is the no-dedicated form.
+func AddPoolSitesAlloc(params map[string]any, processMax uint32, sites []map[string]any) {
+	params["sites"] = sites
+	params["process_max"] = processMax
+}
+
+// AddPoolSites sets the pool's sites and process.max (the account's cap, so the
+// sites share its total) on a php.pool.apply payload (GH #2680).
+func AddPoolSites(params map[string]any, pool models.PHPPool, sites []map[string]any) {
+	params["sites"] = sites
+	params["process_max"] = pool.PmMaxChildren
 }
 
 // ReconcileViaAgent fires php.pool.apply for pool, then writes the resulting
@@ -183,20 +296,28 @@ type ReconcileDeps struct {
 // removes). Returns the agent error (nil on success) so the CLI can surface
 // "apply failed"; HTTP callers run it in a goroutine and read status back from
 // the DB.
-func ReconcileViaAgent(deps ReconcileDeps, pool models.PHPPool) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
+// poolPackageError marks a package lookup that failed for a reason other than
+// "not found"; ReconcileViaAgent records it on the pool.
+type poolPackageError struct{ err error }
 
+func (e *poolPackageError) Error() string { return e.err.Error() }
+func (e *poolPackageError) Unwrap() error { return e.err }
+
+// poolApplyBase builds the php.pool.apply payload for pool that ReconcileViaAgent
+// and a dedicated master share: identity, pm tuning, slowlog, overrides,
+// disable_functions. It also returns the username, whether pool is the user's
+// default, and the package's site cap (GH #2680 phase 2).
+func poolApplyBase(ctx context.Context, deps ReconcileDeps, pool models.PHPPool) (map[string]any, string, bool, uint32, error) {
 	user, err := deps.Users.FindByID(ctx, pool.UserID)
 	if err != nil {
-		slog.ErrorContext(ctx, "phppoolops.ReconcileViaAgent: load user", "error", err, "pool_id", pool.ID)
-		return err
+		slog.ErrorContext(ctx, "phppoolops.poolApplyBase: load user", "error", err, "pool_id", pool.ID)
+		return nil, "", false, 0, err
 	}
 
 	overridesList, err := deps.Overrides.ListByPool(ctx, pool.ID)
 	if err != nil {
-		slog.ErrorContext(ctx, "phppoolops.ReconcileViaAgent: list overrides", "error", err, "pool_id", pool.ID)
-		return err
+		slog.ErrorContext(ctx, "phppoolops.poolApplyBase: list overrides", "error", err, "pool_id", pool.ID)
+		return nil, "", false, 0, err
 	}
 
 	adminValues, adminFlags := SplitIniOverrides(overridesList)
@@ -241,10 +362,54 @@ func ReconcileViaAgent(deps ReconcileDeps, pool models.PHPPool) error {
 	// shell_exec/proc_open for an exec-enabled package. Same helper as
 	// reconciler.applyPHPPool. Fail-closed: nil Packages / no package => the
 	// agent's default.
+	// GH #2680: one package lookup serves both the disable_functions list and
+	// the per-site cap. A missing package (ErrNotFound) uses the defaults, as an
+	// unassigned user does. Any other DB error fails the apply, so a site cap
+	// is never silently replaced by the default.
+	var pkgSiteCap uint32
 	if deps.Packages != nil && user != nil && user.PackageID != nil && *user.PackageID != "" {
-		if pkg, perr := deps.Packages.FindByID(ctx, *user.PackageID); perr == nil && pkg != nil {
+		pkg, perr := deps.Packages.FindByID(ctx, *user.PackageID)
+		switch {
+		case perr == nil && pkg != nil:
 			AddPoolDisableFunctions(params, pkg)
+			pkgSiteCap = pkg.FpmSiteMaxChildren
+		case perr != nil && !errors.Is(perr, repository.ErrNotFound):
+			slog.ErrorContext(ctx, "phppoolops.poolApplyBase: load package", "error", perr, "pool_id", pool.ID)
+			return nil, "", false, 0, &poolPackageError{err: perr}
 		}
+	}
+	return params, username, isDefault, pkgSiteCap, nil
+}
+
+func ReconcileViaAgent(deps ReconcileDeps, pool models.PHPPool) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	params, username, isDefault, pkgSiteCap, err := poolApplyBase(ctx, deps, pool)
+	if err != nil {
+		var pkgErr *poolPackageError
+		if errors.As(err, &pkgErr) {
+			msg := fmt.Sprintf("load package: %v", pkgErr.err)
+			pool.Status = "error"
+			pool.LastError = &msg
+			_ = deps.Pools.Update(ctx, &pool)
+		}
+		return err
+	}
+
+	if deps.Domains != nil {
+		domains, _, derr := deps.Domains.ListByUserID(ctx, pool.UserID, repository.ListOptions{OmitHeavyColumns: true})
+		if derr != nil {
+			// Fail closed: an apply without the list would drop the sites' sections.
+			msg := fmt.Sprintf("list domains: %v", derr)
+			slog.ErrorContext(ctx, "phppoolops.ReconcileViaAgent: list domains", "error", derr, "pool_id", pool.ID)
+			pool.Status = "error"
+			pool.LastError = &msg
+			_ = deps.Pools.Update(ctx, &pool)
+			return derr
+		}
+		sites, processMax := PoolSitesAlloc(pool, username, isDefault, domains, nil, pkgSiteCap)
+		AddPoolSitesAlloc(params, processMax, sites)
 	}
 
 	_, aerr := deps.Agent.Call(ctx, "php.pool.apply", params)
@@ -258,6 +423,15 @@ func ReconcileViaAgent(deps ReconcileDeps, pool models.PHPPool) error {
 	pool.Status = "ready"
 	pool.LastError = nil
 	_ = deps.Pools.Update(ctx, &pool)
+	// GH #2680: the pool's dedicated masters follow the pool. A failure is
+	// logged; the pool stays ready and the sweep retries the masters.
+	socketUp := func(p string) bool {
+		fi, serr := os.Stat(p)
+		return serr == nil && fi.Mode()&os.ModeSocket != 0
+	}
+	if derr := ApplyDedicatedForPool(ctx, deps, pool, socketUp); derr != nil {
+		slog.ErrorContext(ctx, "phppoolops.ReconcileViaAgent: dedicated PHP masters", "error", derr, "pool_id", pool.ID)
+	}
 	return nil
 }
 
@@ -317,6 +491,45 @@ func AddPoolDisableFunctions(params map[string]any, pkg *models.HostingPackage) 
 	if disable := models.PoolDisableFunctions(pkg); disable != nil {
 		params["disable_functions"] = *disable
 	}
+}
+
+// ErrNoUserPool: the user has no PHP pool yet. The reconciler creates every
+// user's default pool, and a versioned pool is based on it.
+var ErrNoUserPool = errors.New("user has no PHP pool yet")
+
+// PoolForVersion is userID's pool for phpVersion (GH #329). The user's default
+// pool (the earliest) serves its own version; another version gets the user's
+// versioned pool, created pending from the default's tuning (JAB-344) when
+// there is none. created reports that. The caller validates phpVersion: it
+// becomes part of the pool's slug and socket.
+func PoolForVersion(ctx context.Context, pools interface {
+	ListByUserID(ctx context.Context, userID string) ([]models.PHPPool, error)
+	FindByUserAndVersion(ctx context.Context, userID, phpVersion string) (*models.PHPPool, error)
+	Create(ctx context.Context, p *models.PHPPool) error
+}, userID, phpVersion string) (pool *models.PHPPool, created bool, err error) {
+	list, err := pools.ListByUserID(ctx, userID)
+	if err != nil {
+		return nil, false, fmt.Errorf("list pools: %w", err)
+	}
+	if len(list) == 0 {
+		return nil, false, ErrNoUserPool
+	}
+	def := &list[0]
+	if phpVersion == def.PHPVersion {
+		return def, false, nil
+	}
+	existing, err := pools.FindByUserAndVersion(ctx, userID, phpVersion)
+	if err == nil {
+		return existing, false, nil
+	}
+	if !errors.Is(err, repository.ErrNotFound) {
+		return nil, false, fmt.Errorf("lookup pool: %w", err)
+	}
+	pool = models.NewVersionedPHPPool(ids.NewULID(), phpVersion, def)
+	if err := pools.Create(ctx, pool); err != nil {
+		return nil, false, fmt.Errorf("create pool: %w", err)
+	}
+	return pool, true, nil
 }
 
 // RemoveSlug is the agent slug of pool, one of username's pools: the user's

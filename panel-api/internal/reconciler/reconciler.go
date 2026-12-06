@@ -19,6 +19,7 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/dnsverify"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/yaseirdomains"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/appsecops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/config"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/dnscompile"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/dockerapp"
@@ -112,14 +113,25 @@ type Reconciler struct {
 	// ftpConfigChecking singleflights the per-tick JAB-260 TLS-drift check so a
 	// hung agent socket cannot stack goroutines across ticks.
 	ftpConfigChecking atomic.Bool
+	// Files of deleted isolated FTP accounts (ftp_orphan_files.go): the
+	// quota mount source (nil = pass off), the singleflight, and the uids
+	// earlier rounds left, each with its file count and wait.
+	ftpOrphanQuotaMount func() (string, error)
+	ftpOrphanRunning    atomic.Bool
+	ftpOrphanMu         sync.Mutex
+	ftpOrphanSeen       map[uint32]ftpOrphanMemo
 	// snippetDirsPruned is set once the agent has pruned the snippet dirs of
 	// names with no domain row (pruneSnippetDirs), so it runs once per process.
 	snippetDirsPruned atomic.Bool
 	// sanDriftAttempt gates the JAB-226 SAN-drift reissue pass: cert ID -> last
-	// attempt, so a cert whose missing SAN isn't reachable yet isn't re-probed
-	// (or re-issued) more than once per sslSANDriftCooldown.
+	// attempt and the names it tried, so a cert whose missing SAN isn't
+	// reachable yet isn't re-probed (or re-issued) more than once per
+	// sslSANDriftCooldown — unless a name it never tried becomes missing.
 	sanDriftMu      sync.Mutex
-	sanDriftAttempt map[string]time.Time
+	sanDriftAttempt map[string]sanDriftStamp
+	// sanDriftKick asks the loop for a SAN-drift pass now (KickSANDrift).
+	// Buffered 1, written non-blocking: kicks coalesce.
+	sanDriftKick chan struct{}
 	// dirtyMu guards the coalescing dirty set of out-of-band reconcile
 	// requests (JAB-369).
 	dirtyMu sync.Mutex
@@ -162,6 +174,11 @@ type Reconciler struct {
 	// mid-rollout agent (missing kratos.config.rehost) or an unreadable config
 	// does not log at Warn every tick.
 	kratosRehostLastErr string
+	// webadminApplied is the hostname|allowlist the WebAdmin door was last
+	// applied for in this process (GH #2542); webadminLastErr debounces its
+	// warnings.
+	webadminApplied string
+	webadminLastErr string
 	// paused is an atomic flag to pause reconciliation (for SSO key rotation)
 	paused atomic.Bool
 
@@ -247,6 +264,13 @@ type Reconciler struct {
 	// panel restart — which every jabali update performs — clears it, so the
 	// desired state is re-asserted exactly when a new build arrives.
 	outboundTLSConverged bool
+	// clientIPConverged latches reconcileStalwartClientIP once Stalwart reads
+	// the client address from nginx's X-Forwarded-For (or cannot).
+	clientIPConverged bool
+	// exchangeApplied is the Exchange switch value ("true"/"false") Stalwart was
+	// last set to this process; exchangeLastErr dedupes the failure warning.
+	exchangeApplied string
+	exchangeLastErr string
 	// ftpAccounts holds the FTP/SFTP subaccount repository (GH #1053).
 	ftpAccounts repository.FtpAccountRepository
 	// cronJobs holds reference to the cron jobs repository
@@ -290,6 +314,22 @@ type Reconciler struct {
 	sharedCerts repository.SharedCertificateRepository
 	// sharedCertExpiryChecked gates the expiry warn to once per panel-api boot.
 	sharedCertExpiryChecked atomic.Bool
+	// GH #2502 — domains' webmail branding; nil skips the webmail.branding
+	// phase. webmailBrandingDir overrides webmailbranding.Dir (tests).
+	webmailBranding    repository.DomainWebmailBrandingRepository
+	webmailBrandingDir string
+	// webmailBrandingMu serializes the phase. webmailBrandingSent is when it
+	// last sent the branding, in Unix nanoseconds (0: not yet); each send that
+	// changes it restarts webmail. Atomic so a save can tell when webmail
+	// shows it without waiting for a send under way. Under the mutex:
+	// webmailBrandingSentKey is what that send carried, webmailBrandingRetryAt
+	// when a change held back by the interval is sent, and
+	// webmailBrandingAfterFunc (tests) replaces time.AfterFunc.
+	webmailBrandingMu        sync.Mutex
+	webmailBrandingSent      atomic.Int64
+	webmailBrandingSentKey   string
+	webmailBrandingRetryAt   time.Time
+	webmailBrandingAfterFunc func(time.Duration, func())
 	// M18 — hosting packages + per-user overrides + /home mount path.
 	packages       repository.PackageRepository
 	limitOverrides repository.UserLimitOverrideRepository
@@ -352,8 +392,15 @@ type Reconciler struct {
 	skelAt          time.Time
 	// dkim2Applied caches, per mail domain, the DKIM2 signing state last
 	// converged to the agent (GH #648) — see dkim2_reconcile.go.
-	dkim2Mu      sync.Mutex
-	dkim2Applied map[string]bool
+	// dkimSigApplied marks the mail domains whose Ed25519 + RSA DKIM
+	// signatures were converged since boot (GH #2475) — see
+	// dkim_signatures_reconcile.go. Both are keyed by domain ID: a domain
+	// deleted and imported again under its name is a new row and must
+	// converge again.
+	dkim2Mu        sync.Mutex
+	dkim2Applied   map[string]bool
+	dkimSigMu      sync.Mutex
+	dkimSigApplied map[string]bool
 	// mailElsewhereSum / mailElsewhereAt: the list of domains whose mail is
 	// off or hosted elsewhere last synced to the mail server, and when — see
 	// mail_elsewhere_reconcile.go.
@@ -373,6 +420,10 @@ type Reconciler struct {
 	// service it drives ssl.panel.issue from ReconcileAll.
 	panelCerts           repository.PanelCertificateRepository
 	panelCertRoutability *services.PanelCertRoutability
+	// A new install's Let's Encrypt window (panel_le_auto_reconciler.go):
+	// public DNS is asked at most every panelLEAutoCheckEvery.
+	panelLEAutoMu        sync.Mutex
+	panelLEAutoLastCheck time.Time
 
 	// M53 Updates Center: update_history repo. When nil the run reconciler
 	// is a no-op (test fixtures / installs without the M53 wiring).
@@ -395,7 +446,8 @@ type Reconciler struct {
 	// pingAccess lists the users whose package allows ping (GH #1798).
 	pingAccess repository.PingAccessRepository
 	// dbGrantEscape enables the legacy MariaDB grant conversion pass.
-	dbGrantEscape bool
+	dbGrantEscape  bool
+	appsecOperator *appsecops.Deps
 	// pgPublicAccess lists the panel's Postgres database grants for the
 	// PUBLIC access pass. nil disables the pass.
 	pgPublicAccess repository.PGDatabaseGrantRepository
@@ -442,6 +494,34 @@ type Reconciler struct {
 	// shell-outs) and re-synced every tenant's keys on every ~60s tick.
 	// Process-local, so a restart or DR promotion re-applies everything.
 	ledger applyLedger
+
+	// vhostPool holds, per domain ID, the PHP pool ID its last successful
+	// vhost write used ("" without PHP). reapOrphanVersionedPools keeps a pool
+	// a rendered vhost still points at, whatever the DB binding says.
+	vhostPool sync.Map
+	// poolAppliedAt holds, per pool ID, when it was last applied: the drift
+	// backoff of poolNeedsApply reads it.
+	poolAppliedAt sync.Map
+	// vhostSocket holds, per domain ID, the FPM socket its last successful
+	// domain.create sent (GH #2680): a dedicated master's socket once the vhost
+	// moved to it. reapDedicatedFPM keeps a master a vhost still uses.
+	vhostSocket sync.Map
+	// dedicatedApplyAt holds, per domain ID, when the sweep last tried to start
+	// its dedicated master (dedicatedApplyBackoff).
+	dedicatedApplyAt sync.Map
+	// dedicatedRevertAt holds, per domain ID, when the sweep last re-rendered a
+	// rejected dedicated domain back to its section (revertRejectedDedicated).
+	dedicatedRevertAt sync.Map
+	// dedicatedReleasable holds, per dedicated slug, when reapDedicatedFPM first
+	// found it unwanted. Guarded by dedicatedMu, rebuilt on every pass.
+	dedicatedMu         sync.Mutex
+	dedicatedReleasable map[string]time.Time
+
+	// releasableSince holds, per versioned pool, when the reap pass first
+	// found it releasable (no domain bound, no live vhost on it). Rebuilt on
+	// every pass, so a pool rebound in between starts its drain over.
+	releasableMu    sync.Mutex
+	releasableSince map[string]time.Time
 }
 
 // WithPanelCertificate injects the M32 panel-cert repo + routability
@@ -693,6 +773,7 @@ func New(domains repository.DomainRepository, users repository.UserRepository, a
 		interval:     cfg.Interval,
 		dirty:        make(map[ResourceKey]struct{}),
 		wake:         make(chan struct{}, 1),
+		sanDriftKick: make(chan struct{}, 1),
 	}
 	// Initialize default socketReady function
 	r.socketReady = r.waitSocketReady
@@ -873,6 +954,10 @@ func (r *Reconciler) Start(ctx context.Context) {
 		case <-ctx.Done():
 			r.log.Info("reconciler stopping")
 			return
+		case <-r.sanDriftKick:
+			if !r.IsPaused() {
+				r.ReconcileSSLSANDrift(ctx)
+			}
 		case <-r.wake:
 			// Pop exactly ONE key per wake; popDirty re-signals while the set is
 			// non-empty, so the loop drains it one key per iteration without
@@ -932,6 +1017,9 @@ type ResourceKind string
 const (
 	// KindDomain addresses a domain by its ID.
 	KindDomain ResourceKind = "domain"
+	// KindWebmailBranding is webmail's branding, server-wide and per domain
+	// (GH #2502); it has no ID.
+	KindWebmailBranding ResourceKind = "webmail_branding"
 )
 
 // ResourceKey is a typed, comparable handle to a reconcilable resource. As the
@@ -1014,6 +1102,11 @@ func (r *Reconciler) drainOne(ctx context.Context) bool {
 		if err := r.ReconcileOne(ctx, key.ID); err != nil {
 			r.log.Error("reconcile one failed", "domain_id", key.ID, "err", err)
 		}
+	case KindWebmailBranding:
+		// A DR standby serves nothing, as in ReconcileAll.
+		if !r.isStandby(ctx) {
+			r.reconcileWebmailBranding(ctx)
+		}
 	default:
 		// No silent drop: an unhandled kind means a future ResourceKind was
 		// scheduled without a dispatch arm here. Loud so it is caught in test.
@@ -1072,6 +1165,9 @@ func (r *Reconciler) ReconcileAll(ctx context.Context) error {
 	// so a panel FQDN change doesn't leave the identity service on the old
 	// origin (a CORS-blocked full login lockout). Cheap noop when they match.
 	r.reconcileKratosHostname(ctx)
+	// GH #2542: the Stalwart WebAdmin door and its OAuth client, once per
+	// process and on a hostname change. Noop while the door is off.
+	r.reconcileStalwartWebadmin(ctx)
 	// JAB-391: converge Stalwart outbound TLS strategies to dane=disable.
 	r.reconcileOutboundMailTLS(ctx)
 	r.reconcileUpdateRuns(ctx)
@@ -1096,6 +1192,10 @@ func (r *Reconciler) ReconcileAll(ctx context.Context) error {
 	// GH #648: converge DKIM2 signing across mail domains to the
 	// server_settings toggle. Applied-state-gated — noop steady state.
 	r.reconcileDKIM2(ctx)
+
+	// GH #2475: every hosted mail domain signs with an RSA key beside the
+	// Ed25519 one. Applied-state-gated — noop steady state.
+	r.reconcileDKIMSignatures(ctx)
 
 	// JAB-230: every domain gets a noreply@ SendOnly relay identity + a
 	// cred file for the jabali-sendmail shim. Fingerprint-gated noop in
@@ -1154,6 +1254,7 @@ func (r *Reconciler) ReconcileAll(ctx context.Context) error {
 	// MariaDB grants written before db_user.grant escaped `_` cover sibling
 	// tenants' databases. Converted once, then re-checked hourly.
 	r.reconcileDBGrantEscape(ctx)
+	r.reconcileAppSecOperator(ctx)
 	// Postgres databases created before the panel revoked PUBLIC's CONNECT
 	// let any tenant role connect. Converted once, then re-checked hourly.
 	r.reconcilePGPublicAccess(ctx)
@@ -1168,14 +1269,22 @@ func (r *Reconciler) ReconcileAll(ctx context.Context) error {
 	// The admin's extra IP blocklists, refreshed daily. After the
 	// self-allowlist, which the agent reads to keep this host off them.
 	r.reconcileCrowdsecLists(ctx)
+	// GH #2502: webmail's branding, server-wide and per domain.
+	r.reconcileWebmailBranding(ctx)
+	// GH #2501: webmail's WOPI document editor URL.
+	r.reconcileWebmailEditor(ctx)
 
 	tt.mark("mail_shared_egress")
 
 	// PHP pool reconciliation first, so domain regens see latest pool state.
 	r.ReconcilePHPPools(ctx)
-	// GH #329: converge the per-domain versioned pools (apply pending, reap
-	// orphans). No-op when no user has a non-default pool.
-	r.reconcileVersionedPHPPools(ctx)
+	// GH #329: converge the per-domain versioned pools (apply pending). No-op
+	// when no user has a non-default pool. Orphans are reaped after the domain
+	// loop, once no vhost points at their socket.
+	versionedOrphans := r.reconcileVersionedPHPPools(ctx)
+	// GH #2680: start the accepted dedicated masters whose socket is missing.
+	r.reconcileDedicatedFPM(ctx)
+	r.revertRejectedDedicated(ctx)
 
 	// GH #686: garbage-collect FPM pools orphaned by a deleted user. user.delete
 	// tears them down inline; this backstop self-heals pools orphaned before that
@@ -1339,6 +1448,12 @@ func (r *Reconciler) ReconcileAll(ctx context.Context) error {
 		}
 	}
 
+	// Moving a domain off a versioned pool only changes its DB row; the loop
+	// above moved its vhost. Reaping before that gave the site 502s.
+	r.reapOrphanVersionedPools(ctx, versionedOrphans, allDomains)
+	// GH #2680: drain and remove the dedicated masters nothing wants any more.
+	r.reapDedicatedFPM(ctx, allDomains, totalDomains)
+
 	// JAB-236: drive pending teardown tombstones FIRST — a site being torn
 	// down through its tombstone is handled, not orphaned, and must not
 	// show up in the orphan report below.
@@ -1359,7 +1474,12 @@ func (r *Reconciler) ReconcileAll(ctx context.Context) error {
 	// Webmail (M6 Step 8): toggle mail.<domain> vhost based on
 	// domains.email_enabled. Self-scoping — no-op when sslCerts isn't
 	// wired; per-domain errors don't abort the sweep.
+	// Stalwart's Exchange switch, before the vhost pass renders its routes.
+	r.reconcileStalwartExchange(ctx)
 	r.reconcileWebmailVhosts(ctx)
+	// After that pass, which rewrites the mail vhosts an older agent left:
+	// Stalwart takes the client address only once every vhost overwrites it.
+	r.reconcileStalwartClientIP(ctx)
 	// M6.6 — per-domain mail TLS. Runs after the webmail pass (GH #2082):
 	// Let's Encrypt checks mail.<domain> over HTTP on that pass's vhost, so a
 	// new domain's first order goes out once its vhost is up in the same tick.
@@ -1464,8 +1584,9 @@ func (r *Reconciler) ReconcileOne(ctx context.Context, domainID string) error {
 	// seconds johnnyq saw even after the zone existed. The forwarder add is
 	// idempotent and self-heals, so running it here + on the loop is safe.
 	// Forced past the JAB-369 ledger: a domain deleted and re-created under
-	// the same name must get its forwarder re-sent at once.
-	r.reconcileRecursorForward(ctx, domain.Name, true)
+	// the same name must get its forwarder re-sent at once. A domain whose DNS
+	// is elsewhere loses it instead.
+	r.reconcileRecursorForwardFor(ctx, domain, true)
 
 	// Converge SSL state next so createDomainOnAgent picks up any
 	// newly-issued (or revoked) cert paths when it regenerates the vhost.
@@ -1515,6 +1636,8 @@ func (r *Reconciler) ReconcileAllForce(ctx context.Context) error {
 	r.ReconcileNginxRateLimits(ctx)
 	r.ReconcileNginxBots(ctx)
 	r.reconcileCrowdsecLists(ctx)
+	r.reconcileWebmailBranding(ctx)
+	r.reconcileWebmailEditor(ctx)
 
 	allDomains, _, err := r.domains.List(ctx, repository.ListOptions{Limit: 10000})
 	if err != nil {
@@ -1556,12 +1679,106 @@ func (r *Reconciler) ReconcileAllForce(ctx context.Context) error {
 // apply path. Admin / usernameless users return false (they own no pool). The
 // probe is a single non-blocking os.Stat (timeout 0 → one check) via the same
 // mockable socketReady the apply path uses, so tests drive it deterministically.
-func (r *Reconciler) activePoolSocketMissing(ctx context.Context, user *models.User, pool *models.PHPPool, isDefault bool) bool {
-	if pool == nil || pool.Status != "active" || user.Username == nil || *user.Username == "" || user.IsAdmin {
+//
+// GH #2680: a live pool (active or ready) also counts as missing when the socket
+// of a bound, listed site is gone, so a site whose section never reached the
+// pool file gets one.
+func (r *Reconciler) activePoolSocketMissing(ctx context.Context, user *models.User, pool *models.PHPPool, isDefault bool, domains []models.Domain) bool {
+	missing, drift := r.activePoolSocketProblem(ctx, user, pool, isDefault, domains)
+	return missing || drift
+}
+
+// activePoolSocketProblem tells the two triggers of activePoolSocketMissing
+// apart: missing is a socket that is gone; drift is a dedicated site whose vhost
+// moved to its master while its section socket still exists (GH #2680 G).
+func (r *Reconciler) activePoolSocketProblem(ctx context.Context, user *models.User, pool *models.PHPPool, isDefault bool, domains []models.Domain) (missing, drift bool) {
+	if pool == nil || (pool.Status != "active" && pool.Status != "ready") || user.Username == nil || *user.Username == "" || user.IsAdmin {
+		return false, false
+	}
+	username := *user.Username
+	if !r.socketReady(ctx, models.PoolSocketPath(username, pool.PHPVersion, isDefault), 0, 0) {
+		return true, false
+	}
+	pkgCap, err := r.pkgSiteCap(ctx, user)
+	if err != nil {
+		// Cannot tell the split apart: no trigger; the pool's own apply reports it.
+		return false, false
+	}
+	sites, _ := phppoolops.PoolSitesAlloc(*pool, username, isDefault, domains, r.poolKeepFn(pool.ID), pkgCap)
+	accepted := phppoolops.AcceptedDedicated(*pool, username, isDefault, domains, r.poolKeepFn(pool.ID), pkgCap)
+	for _, site := range sites {
+		id, _ := site["id"].(string)
+		section := models.PoolSiteSocketPath(username, pool.PHPVersion, isDefault, id)
+		if _, dedicated := accepted[id]; dedicated && r.vhostSocketIs(id, models.DedicatedSocketPath(username, pool.PHPVersion, isDefault, id)) {
+			// The vhost moved to the master: the section must leave (drift trigger),
+			// and its absence is expected.
+			if r.socketReady(ctx, section, 0, 0) {
+				drift = true
+			}
+			continue
+		}
+		if !r.socketReady(ctx, section, 0, 0) {
+			missing = true
+		}
+	}
+	return missing, drift
+}
+
+// poolDriftBackoff is the least time between two applies of one live pool that
+// were triggered by missing sockets, so a site socket that never appears cannot
+// turn every tick into a pool reload.
+const poolDriftBackoff = 5 * time.Minute
+
+// poolDriftKickBackoff is the same for the drift trigger alone (a dedicated
+// site's section still up after its vhost moved). The account is over its cap
+// until the section leaves, so it re-applies within about a tick (GH #2680 G).
+const poolDriftKickBackoff = time.Minute
+
+// poolNeedsApply reports whether the sweep applies pool: a pending or error pool
+// always; a live pool when its sockets are missing, unless it was applied less
+// than poolDriftBackoff ago.
+// shortcut: poolAppliedAt is process-local, so a restart clears the backoff.
+func (r *Reconciler) poolNeedsApply(ctx context.Context, user *models.User, pool *models.PHPPool, isDefault bool, domains []models.Domain) bool {
+	if pool.Status == "pending" || pool.Status == "error" {
+		return true
+	}
+	missing, drift := r.activePoolSocketProblem(ctx, user, pool, isDefault, domains)
+	if !missing && !drift {
 		return false
 	}
-	socket := models.PoolSocketPath(*user.Username, pool.PHPVersion, isDefault)
-	return !r.socketReady(ctx, socket, 0, 0)
+	backoff := poolDriftKickBackoff
+	if missing {
+		backoff = poolDriftBackoff
+	}
+	last, ok := r.poolAppliedAt.Load(pool.ID)
+	return !ok || time.Since(last.(time.Time)) >= backoff
+}
+
+// poolKeepFn reports whether a domain's vhost still renders on pool (vhostPool),
+// so its site stays in the pool file after the domain was rebound away.
+func (r *Reconciler) poolKeepFn(poolID string) func(domainID string) bool {
+	return func(domainID string) bool {
+		v, ok := r.vhostPool.Load(domainID)
+		return ok && v == poolID
+	}
+}
+
+// domainsByUser lists every domain once per sweep, grouped by owner. A failed
+// list yields no sites here: the sweep then checks only the account sockets.
+func (r *Reconciler) domainsByUser(ctx context.Context) map[string][]models.Domain {
+	byUser := map[string][]models.Domain{}
+	if r.domains == nil {
+		return byUser
+	}
+	all, _, err := r.domains.List(ctx, repository.ListOptions{OmitHeavyColumns: true})
+	if err != nil {
+		r.log.Error("failed to list domains for PHP pool sweep", "err", err)
+		return byUser
+	}
+	for _, d := range all {
+		byUser[d.UserID] = append(byUser[d.UserID], d)
+	}
+	return byUser
 }
 
 // reconcilePHPPools ensures every panel user has a default PHP pool
@@ -1580,6 +1797,7 @@ func (r *Reconciler) ReconcilePHPPools(ctx context.Context) {
 		return
 	}
 
+	byUser := r.domainsByUser(ctx)
 	usersNeedingPools := make([]*models.User, 0)
 	for i := range allUsers {
 		user := &allUsers[i]
@@ -1589,10 +1807,9 @@ func (r *Reconciler) ReconcilePHPPools(ctx context.Context) {
 			continue
 		}
 
-		// User needs a pool if no pool exists OR pool is pending/error OR the
-		// pool is active but its socket vanished (JAB-388 self-heal).
-		if pool == nil || pool.Status == "pending" || pool.Status == "error" ||
-			r.activePoolSocketMissing(ctx, user, pool, true) {
+		// User needs a pool if no pool exists OR the pool needs an apply
+		// (pending/error, or a live pool whose socket vanished: JAB-388).
+		if pool == nil || r.poolNeedsApply(ctx, user, pool, true, byUser[user.ID]) {
 			usersNeedingPools = append(usersNeedingPools, user)
 		}
 
@@ -1666,9 +1883,9 @@ func (r *Reconciler) ReconcilePHPPools(ctx context.Context) {
 			r.log.Info("created default PHP pool for user", "user_id", user.ID, "pool_id", pool.ID)
 		}
 
-		// Skip a healthy active pool; but self-heal one whose socket vanished
+		// Skip a healthy live pool; but self-heal one whose socket vanished
 		// (JAB-388) by falling through to re-apply.
-		if pool.Status == "active" && !r.activePoolSocketMissing(ctx, user, pool, true) {
+		if !r.poolNeedsApply(ctx, user, pool, true, byUser[user.ID]) {
 			continue
 		}
 
@@ -1694,16 +1911,38 @@ func (r *Reconciler) ReconcilePHPPools(ctx context.Context) {
 // stay comfortably inside it.
 const versionedPoolReapGrace = 5 * time.Minute
 
-func (r *Reconciler) reconcileVersionedPHPPools(ctx context.Context) {
+// versionedPoolDrain is how long a releasable versioned pool keeps running.
+// nginx's reload returns before its old workers finish: they keep serving the
+// old config to requests in flight (and, briefly, to new ones), and FPM ends a
+// request only at the pool's request_terminate_timeout (0 renders as 330 s,
+// defaultRequestTerminateTimeoutSeconds in the agent).
+func versionedPoolDrain(p *models.PHPPool) time.Duration {
+	s := p.RequestTerminateTimeoutSeconds
+	if s == 0 {
+		s = 330
+	}
+	return time.Duration(s)*time.Second + 30*time.Second
+}
+
+// orphanPool is a versioned pool with no bound domain, past the reap grace.
+type orphanPool struct {
+	user *models.User
+	pool *models.PHPPool
+}
+
+// reconcileVersionedPHPPools applies the versioned pools and returns the
+// orphans for reapOrphanVersionedPools, which runs after the domain loop.
+func (r *Reconciler) reconcileVersionedPHPPools(ctx context.Context) (orphans []orphanPool) {
 	if r.phpPools == nil {
-		return
+		return nil
 	}
 	allUsers, _, err := r.users.List(ctx, repository.ListOptions{Limit: 10000})
 	if err != nil {
 		r.log.Error("failed to list users for versioned PHP pool reconciliation", "err", err)
-		return
+		return nil
 	}
 
+	byUser := r.domainsByUser(ctx)
 	processed := 0
 	for i := range allUsers {
 		user := &allUsers[i]
@@ -1742,15 +1981,14 @@ func (r *Reconciler) reconcileVersionedPHPPools(ctx context.Context) {
 				if time.Since(pool.CreatedAt) < versionedPoolReapGrace {
 					continue
 				}
-				r.reapVersionedPool(ctx, user, pool)
+				orphans = append(orphans, orphanPool{user: user, pool: pool})
 				continue
 			}
 
 			// Apply pending/error versioned pools; also self-heal an active one
 			// whose socket vanished (JAB-388) — otherwise a wiped-but-active pool
 			// is skipped forever and only manual reapply-all recovers it.
-			if pool.Status == "pending" || pool.Status == "error" ||
-				r.activePoolSocketMissing(ctx, user, pool, false) {
+			if r.poolNeedsApply(ctx, user, pool, false, byUser[user.ID]) {
 				r.applyPHPPool(ctx, user, pool, false)
 				processed++
 			}
@@ -1759,6 +1997,57 @@ func (r *Reconciler) reconcileVersionedPHPPools(ctx context.Context) {
 		if processed >= 50 {
 			break // bound agent work per tick, same policy as ReconcilePHPPools
 		}
+	}
+	return orphans
+}
+
+// reapOrphanVersionedPools reaps the orphans reconcileVersionedPHPPools found
+// once they have been releasable for versionedPoolDrain. Releasable: no domain
+// is bound to the pool (one may have been bound while the loop ran), and no
+// live domain's last successful vhost write used it (a failed re-render leaves
+// the vhost on disk pointing at the pool's socket).
+//
+// shortcut: vhostPool and releasableSince are process-local, so right after a
+// panel restart a domain whose re-render failed is not known to use the old
+// pool. Persist the rendered pool on the domain row if that window ever matters.
+func (r *Reconciler) reapOrphanVersionedPools(ctx context.Context, orphans []orphanPool, liveDomains []models.Domain) {
+	inUse := map[string]bool{}
+	for i := range liveDomains {
+		if p, ok := r.vhostPool.Load(liveDomains[i].ID); ok {
+			inUse[p.(string)] = true
+		}
+	}
+	r.releasableMu.Lock()
+	prev := r.releasableSince
+	r.releasableSince = map[string]time.Time{}
+	r.releasableMu.Unlock()
+
+	now := time.Now()
+	for _, o := range orphans {
+		if inUse[o.pool.ID] {
+			r.log.Info("versioned PHP pool kept: a vhost still uses it", "pool_id", o.pool.ID)
+			continue
+		}
+		cnt, err := r.domains.CountByPHPPoolID(ctx, o.pool.ID)
+		if err != nil {
+			r.log.Error("failed to count domains for pool", "pool_id", o.pool.ID, "err", err)
+			continue
+		}
+		if cnt > 0 {
+			continue
+		}
+		since, ok := prev[o.pool.ID]
+		if !ok {
+			since = now
+		}
+		// Carried even after a reap: a failed remove is retried next pass.
+		r.releasableMu.Lock()
+		r.releasableSince[o.pool.ID] = since
+		r.releasableMu.Unlock()
+		if now.Sub(since) < versionedPoolDrain(o.pool) {
+			continue
+		}
+		r.reapVersionedPool(ctx, o.user, o.pool)
 	}
 }
 
@@ -1930,6 +2219,9 @@ func (r *Reconciler) ReapplyPHPPoolForUser(ctx context.Context, userID string) e
 		Overrides: r.phpPoolIniOverrides,
 		Pools:     r.phpPools,
 		Packages:  r.packages,
+		Domains:   r.domains,
+		// GH #2680: the dedicated masters' CPU caps come from the effective quota.
+		LimitOverrides: r.limitOverrides,
 	}
 	for i := range pools {
 		if aerr := phppoolops.ReconcileViaAgent(deps, pools[i]); aerr != nil {
@@ -1945,6 +2237,7 @@ func (r *Reconciler) ReapplyPHPPoolForUser(ctx context.Context, userID string) e
 // applyPHPPool calls the agent to provision a PHP pool, waits for socket ready,
 // and triggers nginx regeneration for bound domains.
 func (r *Reconciler) applyPHPPool(ctx context.Context, user *models.User, pool *models.PHPPool, isDefault bool) {
+	r.poolAppliedAt.Store(pool.ID, time.Now())
 	if user.Username == nil || *user.Username == "" || user.IsAdmin {
 		errMsg := "user has no username"
 		r.phpPools.SetStatus(ctx, pool.ID, "error", &errMsg)
@@ -2008,10 +2301,40 @@ func (r *Reconciler) applyPHPPool(ctx context.Context, user *models.User, pool *
 	// lockdown default so the agent keeps its safe default.
 	// Only an admin-assigned package can change this; a tenant has no path to
 	// it. Fail-closed: no package, or one that can't be read, gets the default.
+	// GH #2680: the same single lookup carries the package's per-site cap. A
+	// DB error fails the apply (status error); a missing package uses the defaults.
+	var pkgSiteCap uint32
 	if r.packages != nil && user.PackageID != nil && *user.PackageID != "" {
-		if pkg, perr := r.packages.FindByID(ctx, *user.PackageID); perr == nil && pkg != nil {
+		pkg, perr := r.packages.FindByID(ctx, *user.PackageID)
+		switch {
+		case perr == nil && pkg != nil:
 			phppoolops.AddPoolDisableFunctions(params, pkg)
+			pkgSiteCap = pkg.FpmSiteMaxChildren
+		case perr != nil && !errors.Is(perr, repository.ErrNotFound):
+			errMsg := fmt.Sprintf("load package: %v", perr)
+			r.log.Error("failed to load package for PHP pool apply", "pool_id", pool.ID, "err", perr)
+			r.phpPools.SetStatus(ctx, pool.ID, "error", &errMsg)
+			return
 		}
+	}
+
+	// GH #2680: the pool's sites. A domain whose vhost still renders on this pool
+	// (vhostPool) stays in the file after it was rebound away. A failed list
+	// fails closed: an apply without it would drop the sites' sections.
+	if r.domains != nil {
+		domains, _, derr := r.domains.ListByUserID(ctx, user.ID, repository.ListOptions{OmitHeavyColumns: true})
+		if derr != nil {
+			errMsg := fmt.Sprintf("list domains: %v", derr)
+			r.log.Error("failed to list domains for PHP pool sites", "pool_id", pool.ID, "err", derr)
+			r.phpPools.SetStatus(ctx, pool.ID, "error", &errMsg)
+			return
+		}
+		keep := func(domainID string) bool {
+			v, ok := r.vhostPool.Load(domainID)
+			return ok && v == pool.ID
+		}
+		sites, processMax := phppoolops.PoolSitesAlloc(*pool, username, isDefault, domains, keep, pkgSiteCap)
+		phppoolops.AddPoolSitesAlloc(params, processMax, sites)
 	}
 
 	agentCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -2040,6 +2363,8 @@ func (r *Reconciler) applyPHPPool(ctx context.Context, user *models.User, pool *
 		return
 	}
 	r.log.Info("PHP pool applied and marked active", "pool_id", pool.ID, "user_id", user.ID, "username", username, "php_version", pool.PHPVersion)
+	// GH #2680: the dedicated masters follow the pool, before the vhosts that move to them.
+	r.applyDedicatedForPool(ctx, pool)
 
 	// Trigger nginx regeneration for all domains bound to this pool
 	r.regenerateNginxForPool(ctx, pool)
@@ -2086,8 +2411,10 @@ func (r *Reconciler) regenerateNginxForPool(ctx context.Context, pool *models.PH
 // if it has no binding yet. This is a no-op if the domain already has a PHPPoolID
 // or if the user has no pools.
 func (r *Reconciler) ensureDomainPHPBinding(ctx context.Context, domain *models.Domain) {
-	// If domain already has a pool binding, nothing to do.
+	// A domain with a pool binding keeps it, unless the pool is another
+	// account's.
 	if domain.PHPPoolID != nil {
+		r.rebindForeignPHPPool(ctx, domain)
 		return
 	}
 
@@ -2133,6 +2460,40 @@ func (r *Reconciler) ensureDomainPHPBinding(ctx context.Context, domain *models.
 
 	r.log.Info("ensure domain PHP binding: auto-bound domain to pool",
 		"domain_id", domain.ID, "domain", domain.Name, "pool_id", pool.ID)
+}
+
+// rebindForeignPHPPool moves a domain bound to another account's pool to its
+// owner's pool for the same PHP version (GH #2421). A change of owner left the
+// binding behind: the vhost then points at a socket of the new owner's that no
+// pool serves, and PHP fails on the domain until its version is picked again.
+// A pool created here is pending; the pool pass applies it, and re-renders the
+// domain once its socket is up.
+func (r *Reconciler) rebindForeignPHPPool(ctx context.Context, domain *models.Domain) {
+	if r.phpPools == nil {
+		return
+	}
+	poolCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	bound, err := r.phpPools.FindByID(poolCtx, *domain.PHPPoolID)
+	if err != nil || bound == nil || bound.UserID == domain.UserID {
+		return
+	}
+	pool, created, err := phppoolops.PoolForVersion(poolCtx, r.phpPools, domain.UserID, bound.PHPVersion)
+	if err != nil {
+		if !errors.Is(err, phppoolops.ErrNoUserPool) {
+			r.log.Warn("ensure domain PHP binding: no pool of the owner's to move the domain to",
+				"domain_id", domain.ID, "domain", domain.Name, "user_id", domain.UserID, "php_version", bound.PHPVersion, "err", err)
+		}
+		return
+	}
+	if err := r.domains.UpdatePHPPoolID(poolCtx, domain.ID, &pool.ID); err != nil {
+		r.log.Error("ensure domain PHP binding: failed to update domain",
+			"domain_id", domain.ID, "domain", domain.Name, "pool_id", pool.ID, "err", err)
+		return
+	}
+	domain.PHPPoolID = &pool.ID
+	r.log.Info("ensure domain PHP binding: moved domain off another account's pool",
+		"domain_id", domain.ID, "domain", domain.Name, "old_pool_id", bound.ID, "pool_id", pool.ID, "php_version", pool.PHPVersion, "pool_created", created)
 }
 
 // effectiveInterceptErrors resolves the branded-application-error toggle for
@@ -2182,7 +2543,7 @@ func (r *Reconciler) createDomainOnAgent(ctx context.Context, domain *models.Dom
 	// Determine PHP configuration from domain's pool binding
 	hasPHP := false
 	var phpVersion string
-	var fpmSocket string
+	var fpmSocket, fpmSiteSocket string
 	var boundPoolID string
 	if domain.PHPPoolID != nil && r.phpPools != nil {
 		phpCtx, phpCancel := context.WithTimeout(ctx, 5*time.Second)
@@ -2205,6 +2566,25 @@ func (r *Reconciler) createDomainOnAgent(ctx context.Context, domain *models.Dom
 			}
 			listCancel()
 			fpmSocket = models.PoolSocketPath(username, pool.PHPVersion, isDefault)
+			// GH #2680: the domain's own socket once it is up. The agent moves
+			// the vhost to it only then, so PHP never points at a missing socket.
+			if site := models.PoolSiteSocketPath(username, pool.PHPVersion, isDefault, domain.ID); site != "" && r.socketReady(ctx, site, 0, 0) {
+				fpmSiteSocket = site
+			}
+			// GH #2680: a dedicated domain the pool split accepts moves to its own
+			// master once that socket is up. Otherwise the section logic above stands.
+			if domain.PHPDedicated {
+				accepted, aerr := r.acceptedDedicated(ctx, user, pool, isDefault)
+				if aerr != nil {
+					r.log.Error("dedicated PHP master: split unavailable, render skipped", "domain_id", domain.ID, "err", aerr)
+					return
+				}
+				if _, ok := accepted[domain.ID]; ok {
+					if ded := models.DedicatedSocketPath(username, pool.PHPVersion, isDefault, domain.ID); ded != "" && r.socketReady(ctx, ded, 0, 0) {
+						fpmSiteSocket = ded
+					}
+				}
+			}
 		}
 	}
 
@@ -2217,8 +2597,10 @@ func (r *Reconciler) createDomainOnAgent(ctx context.Context, domain *models.Dom
 		// GH #329: explicit FPM socket for the domain's bound pool. Empty for
 		// static domains; the agent falls back to the legacy per-user socket
 		// when unset, so older callers stay byte-identical.
-		"fpm_socket": fpmSocket,
-		"is_enabled": domain.IsEnabled,
+		"fpm_socket":      fpmSocket,
+		"fpm_site_socket": fpmSiteSocket,
+		"domain_id":       domain.ID,
+		"is_enabled":      domain.IsEnabled,
 		// ADR-0108 per-domain nginx FastCGI micro-cache opt-in. The
 		// agent renders the cache + bypass directives only when true;
 		// false ⇒ vhost byte-identical to the pre-0108 shape.
@@ -2251,6 +2633,26 @@ func (r *Reconciler) createDomainOnAgent(ctx context.Context, domain *models.Dom
 			if bp := cacheBypassPathsFromInstalls(insts); len(bp) > 0 {
 				params["cache_bypass_paths"] = bp // GH #616 per-install URL exclusions
 			}
+		}
+	}
+
+	// A WordPress in a subfolder serves its permalinks through its own
+	// index.php; the vhost's `location /` falls back to the root's, so each
+	// folder needs its own fallback (agent: wp_subdir_routes.go). Omitted when
+	// none, so the payload and vhost stay byte-identical. A failed lookup skips
+	// this render: dispatching without the routes would 404 every permalink
+	// under the folder until the next tick.
+	if r.wordPressInstalls != nil {
+		wpCtx, wpCancel := context.WithTimeout(ctx, 5*time.Second)
+		all, wpErr := r.wordPressInstalls.ListByDomainIDs(wpCtx, []string{domain.ID})
+		wpCancel()
+		if wpErr != nil {
+			r.log.Warn("reconcile: app installs lookup failed; vhost render skipped this tick",
+				"domain_id", domain.ID, "domain", domain.Name, "err", wpErr)
+			return
+		}
+		if subs := wordPressSubdirsFromInstalls(all); len(subs) > 0 {
+			params["wp_subdirs"] = subs
 		}
 	}
 
@@ -2488,9 +2890,18 @@ func (r *Reconciler) createDomainOnAgent(ctx context.Context, domain *models.Dom
 	// GH #1816: a pending name never presents the shared (CA-issued) cert;
 	// it falls through to its self-signed placeholder row.
 	if domain.SSLMode == models.SSLModeShared && domain.SharedCertificateID != nil && *domain.SharedCertificateID != "" && !ownershipPending(domain) {
-		certPath, keyPath := sharedCertPaths(*domain.SharedCertificateID)
-		params["ssl_cert_path"], params["ssl_key_path"] = certPath, keyPath
-		redirectHTTPS = redirectHTTPSForCert(domain.SSLMode, certPath)
+		certPath, keyPath, serr := r.sharedCertPair(ctx, *domain.SharedCertificateID)
+		if serr != nil {
+			// Not knowing where the certificate is must not render the
+			// domain HTTP-only: leave it dirty and dispatch next run.
+			r.log.Warn("domain vhost deferred: shared certificate lookup failed",
+				"domain_id", domain.ID, "domain", domain.Name, "err", serr)
+			return
+		}
+		if certPath != "" {
+			params["ssl_cert_path"], params["ssl_key_path"] = certPath, keyPath
+			redirectHTTPS = redirectHTTPSForCert(domain.SSLMode, certPath)
+		}
 	} else if r.sslCerts != nil {
 		sslCtx, sslCancel := context.WithTimeout(ctx, 10*time.Second)
 		cert, err := r.sslCerts.FindByDomainID(sslCtx, domain.ID)
@@ -2558,6 +2969,8 @@ func (r *Reconciler) createDomainOnAgent(ctx context.Context, domain *models.Dom
 		return
 	}
 	r.phaseApplied(ctx, PhaseDomainVhost, domain.ID, hash, time.Now(), d)
+	r.vhostPool.Store(domain.ID, boundPoolID)
+	r.vhostSocket.Store(domain.ID, sentSocket(fpmSiteSocket, fpmSocket))
 }
 
 // redirectHTTPSForCert decides whether the agent should render the :80→:443
@@ -2593,6 +3006,31 @@ func redirectHTTPSForCert(mode, certPath string) bool {
 // holds the ONE cert/key pair a shared certificate serves from every attached
 // domain (JAB-170).
 const sharedCertDir = "/etc/jabali/ssl/shared"
+
+// sharedCertPair returns the cert and key paths a domain attached to shared
+// certificate id serves (GH #2545). They come from the certificate's row: an
+// uploaded certificate lives under sharedCertDir, but one the panel issued
+// from Let's Encrypt (DNS-01) lives in its certbot lineage, which the row
+// records. A certificate not issued yet, or gone, has no paths: the domain
+// serves HTTP until it lands. Without a shared-certificate store (tests,
+// minimal wiring) it falls back to sharedCertPaths.
+func (r *Reconciler) sharedCertPair(ctx context.Context, id string) (certPath, keyPath string, err error) {
+	if r.sharedCerts == nil {
+		certPath, keyPath = sharedCertPaths(id)
+		return certPath, keyPath, nil
+	}
+	row, err := r.sharedCertGet(ctx, id)
+	if errors.Is(err, repository.ErrNotFound) {
+		return "", "", nil
+	}
+	if err != nil {
+		return "", "", err
+	}
+	if row.CertPath == nil || row.KeyPath == nil || *row.CertPath == "" || *row.KeyPath == "" {
+		return "", "", nil
+	}
+	return *row.CertPath, *row.KeyPath, nil
+}
 
 // sharedCertPaths returns the on-disk fullchain + privkey paths for a shared
 // certificate id. The agent stat-guards them, so an id whose cert has not been
@@ -2651,7 +3089,13 @@ func (r *Reconciler) reconcileDockerAppDomain(ctx context.Context, domain *model
 	// within a tick of the domain appearing.
 	var certPath, keyPath string
 	if domain.SSLMode == models.SSLModeShared && domain.SharedCertificateID != nil && *domain.SharedCertificateID != "" {
-		certPath, keyPath = sharedCertPaths(*domain.SharedCertificateID)
+		var serr error
+		certPath, keyPath, serr = r.sharedCertPair(ctx, *domain.SharedCertificateID)
+		if serr != nil {
+			r.log.Warn("docker-app vhost deferred: shared certificate lookup failed",
+				"domain", domain.Name, "err", serr)
+			return
+		}
 	} else if r.sslCerts != nil {
 		sslCtx, sslCancel := context.WithTimeout(ctx, 10*time.Second)
 		cert, err := r.sslCerts.FindByDomainID(sslCtx, domain.ID)
@@ -2909,6 +3353,7 @@ func (r *Reconciler) reconcileDNSZone(ctx context.Context, domain *models.Domain
 	// list records for compile. Safe to call every tick: idempotent by
 	// design (re-running finds no rows matching the sentinel content).
 	r.migrateBootstrapShape(ctx, zone, srv)
+	r.convergeServerAddrRecords(ctx, zone, srv)
 
 	// M24: converge the apex A/AAAA records to the domain's effective
 	// listen IP. Idempotent — only writes when content drifts from the
@@ -3061,7 +3506,8 @@ func sanHostnamesForDomain(d *models.Domain, aliases []string) []string {
 	// from p.Domain); resolvableSANs drops it if the record isn't live yet,
 	// so it never tanks issuance. Placed before the SkipAutoSAN return so an
 	// opt-in www survives even when the helper subdomains are skipped.
-	if d.CreateWWW {
+	// A name that already starts with "www." gets no "www.www." (GH #2561).
+	if d.CreateWWW && !strings.HasPrefix(d.Name, "www.") {
 		out = append(out, "www."+d.Name)
 	}
 	// GH #1625 web domain aliases. An alias is served from the SAME
@@ -3290,7 +3736,7 @@ func (r *Reconciler) reconcileSSLForDomain(ctx context.Context, domain *models.D
 		// rate-limits the whole account ("too many failed authorizations (5) per
 		// hostname per hour"). Retrying a capped row every tick just re-caps it
 		// (newRetryCount = cap+1 ≥ cap → marked failed again) and hammers LE
-		// forever — observed on the aramapp fleet: ~45 hopeless Cloudflare-fronted
+		// forever — observed on a production fleet: ~45 hopeless Cloudflare-fronted
 		// domains cycling failed→retry→cap→failed every tick, retry_count climbing
 		// into the 60s. Capped rows wait for an operator "Retry" (which resets
 		// retry_count to 0 and flips status back to pending).
@@ -3470,14 +3916,7 @@ func (r *Reconciler) tryACMEOrFallback(ctx context.Context, domain *models.Domai
 		// is parked with a clear reason when neither is available. Needs
 		// positive evidence on both sides (frontedByCDN) — a resolver
 		// outage or unknown public IP keeps today's HTTP-01 behaviour.
-		var ourAddrs []string
-		if srv.PublicIPv4 != "" {
-			ourAddrs = append(ourAddrs, srv.PublicIPv4)
-		}
-		if srv.PublicIPv6 != "" {
-			ourAddrs = append(ourAddrs, srv.PublicIPv6)
-		}
-		if queried && frontedByCDN(addrs, ourAddrs) {
+		if queried && frontedByCDN(addrs, r.ourAddrs(ctx, srv)) {
 			r.tryDNS01OrPark(ctx, domain, cert, srv, staging)
 			return
 		}
@@ -3955,6 +4394,8 @@ func indexByte(s string, b byte) int {
 // the tenant's vhost binds. The `mail` reconcile is out of scope for
 // Step 7 (no bug reported, no plan task) — if we ever want it, it needs
 // its own sentinel logic.
+// convergeServerAddrRecords now moves the bootstrap `mail` A/AAAA (and
+// the bootstrap SPF) to the server's current public addresses.
 func (r *Reconciler) convergeApexAddrRecords(ctx context.Context, zone *models.DNSZone, domain *models.Domain) {
 	if r.dnsRecords == nil || zone == nil || domain == nil {
 		return
@@ -4264,6 +4705,30 @@ func cachePathsFromInstalls(insts []models.ApplicationInstall) []string {
 	return paths
 }
 
+// wordPressSubdirsFromInstalls returns the domain's subfolder WordPress paths
+// ("/shop"), deduplicated and sorted so the dispatch hash is stable whatever
+// the row order. Root installs and other app types are left out: Drupal,
+// Joomla and ITFlow write their own `location ^~ /<sub>/` snippet, which a
+// second location for the same folder would duplicate. The agent re-sanitizes
+// every entry before rendering it.
+func wordPressSubdirsFromInstalls(insts []models.ApplicationInstall) []string {
+	seen := map[string]bool{}
+	out := []string{}
+	for _, in := range insts {
+		if in.AppType != "wordpress" {
+			continue
+		}
+		s := strings.Trim(strings.TrimSpace(in.Subdirectory), "/")
+		if s == "" || seen[s] {
+			continue
+		}
+		seen[s] = true
+		out = append(out, "/"+s)
+	}
+	sort.Strings(out)
+	return out
+}
+
 // cacheBypassPathsFromInstalls collects the union of every cache-enabled
 // install's per-install URL exclusions (GH #616) on a domain — extra path
 // prefixes that must always bypass the page cache, on top of the built-in
@@ -4362,9 +4827,7 @@ func (r *Reconciler) reconcileEnabledDomain(ctx context.Context, name string, do
 		r.reconcileMTAStsForDomain(ctx, domain)
 		r.ensureTenantEmailEnabled(ctx, domain)
 		r.ensureTenantDKIMRecords(ctx, domain)
-		if !domain.DNSDisabled {
-			r.reconcileRecursorForward(ctx, name, false)
-		}
+		r.reconcileRecursorForwardFor(ctx, domain, false)
 		if err := phases.ReconcileDomainAll(ctx, domain, nil); err != nil {
 			r.log.Error("reconcile: M6.5 phase domain reconciliation failed (web-off)", "domain", name, "err", err)
 		}
@@ -4405,10 +4868,8 @@ func (r *Reconciler) reconcileEnabledDomain(ctx context.Context, name string, do
 	// local resolution hits pdns-server on loopback :5300. Idempotent.
 	// GH #1449: only when we actually host the zone — a domain on external
 	// DNS must resolve via public recursion, not be pinned to our (empty)
-	// pdns for its own name.
-	if !domain.DNSDisabled {
-		r.reconcileRecursorForward(ctx, name, false)
-	}
+	// pdns for its own name, so its forward is removed.
+	r.reconcileRecursorForwardFor(ctx, domain, false)
 
 	// M6.5: Email features (forwarders, autoresponders, catch-all, disclaimer,
 	// shared folders, logs). Each feature is registered as a Phase during init(),

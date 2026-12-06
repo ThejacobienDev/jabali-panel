@@ -13,9 +13,10 @@
 //     there. Cross-directory move goes through /files/move, which is
 //     distinct from rename (same-parent only).
 //
-// Scope: still no multi-select, no chmod, no image preview, no editor —
-// those remain Phase 2.
+// Selection: the checkbox column, or Ctrl/⌘-click and Shift-click on a row
+// (GH #2669, rowSelect.ts). Dragging a selected row drags the whole selection.
 import { useTranslation } from "react-i18next";
+import { nextSelection } from "./rowSelect";
 import type { ReactNode } from "react";
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
@@ -237,7 +238,7 @@ function errMessage(err: unknown): string {
   return "Unexpected error";
 }
 
-type TreeNode = DataNode & { path: string };
+export type TreeNode = DataNode & { path: string };
 
 function makeTreeNode(path: string, name: string): TreeNode {
   return {
@@ -382,6 +383,8 @@ export const FileManagerPage = ({ api = tenantFilesApi, rootPath: rootPathProp }
   // across directories would be surprising and makes the "Delete N" button
   // lie about what it'll actually delete.
   const [selectedNames, setSelectedNames] = useState<string[]>([]);
+  // Anchor row for Shift-click ranges: the last row Ctrl/⌘-clicked or ticked.
+  const selectAnchor = useRef<string | null>(null);
 
   const [bulkMoveOpen, setBulkMoveOpen] = useState(false);
   const [bulkMoveDest, setBulkMoveDest] = useState("");
@@ -478,19 +481,59 @@ export const FileManagerPage = ({ api = tenantFilesApi, rootPath: rootPathProp }
     if (p && p !== currentPath) setCurrentPath(p);
   }, [searchParams, currentPath]);
 
-  // --- list current dir ---
-  const reloadList = useCallback(async (path: string) => {
-    setListLoading(true);
+  // --- tree: lazy-load children on expand ---
+  const loadTreeChildren = useCallback(async (node: TreeNode): Promise<void> => {
     try {
-      const resp = await api.list(path);
-      setEntries(sortEntries(resp.entries));
+      const resp = await api.tree(node.path);
+      // Backend sets has_subdirs per entry; fold it into isLeaf so the
+      // tree hides the chevron on leaf folders — no "expand to discover
+      // it's empty" round trip.
+      const children: TreeNode[] = resp.entries.map((e) => ({
+        key: joinPath(node.path, e.name),
+        title: e.name,
+        path: joinPath(node.path, e.name),
+        isLeaf: !e.has_subdirs,
+        icon: <FolderAddOutlined style={{ color: '#faad14', fontSize: 18 }} />,
+      }));
+      setTreeData((prev) => updateTreeNode(prev, node.path, children));
     } catch (err) {
-      feedback.message.error(`List failed: ${errMessage(err)}`);
-      setEntries([]);
-    } finally {
-      setListLoading(false);
+      feedback.message.error(`Tree load failed: ${errMessage(err)}`);
     }
   }, []);
+
+  // GH #2669: a folder created, deleted, renamed or moved must show in the
+  // folder tree (and the Move dialog, which shares it) without a page reload.
+  // Re-read a folder's children only when the tree has already loaded them;
+  // a folder nobody expanded loads on its own when it is opened.
+  const treeDataRef = useRef(treeData);
+  treeDataRef.current = treeData;
+  const refreshTreeNode = useCallback(
+    async (path: string): Promise<void> => {
+      if (findTreeNode(treeDataRef.current, path)?.children === undefined) return;
+      await loadTreeChildren({ key: path, title: path, path });
+    },
+    [loadTreeChildren],
+  );
+
+  // --- list current dir ---
+  // Every change to a folder's contents ends here, so this also refreshes
+  // that folder in the tree.
+  const reloadList = useCallback(
+    async (path: string) => {
+      setListLoading(true);
+      try {
+        const resp = await api.list(path);
+        setEntries(sortEntries(resp.entries));
+      } catch (err) {
+        feedback.message.error(`List failed: ${errMessage(err)}`);
+        setEntries([]);
+      } finally {
+        setListLoading(false);
+      }
+      void refreshTreeNode(path);
+    },
+    [refreshTreeNode],
+  );
 
   useEffect(() => {
     if (currentPath) void reloadList(currentPath);
@@ -556,26 +599,6 @@ export const FileManagerPage = ({ api = tenantFilesApi, rootPath: rootPathProp }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
-
-  // --- tree: lazy-load children on expand ---
-  const loadTreeChildren = useCallback(async (node: TreeNode): Promise<void> => {
-    try {
-      const resp = await api.tree(node.path);
-      // Backend sets has_subdirs per entry; fold it into isLeaf so the
-      // tree hides the chevron on leaf folders — no "expand to discover
-      // it's empty" round trip.
-      const children: TreeNode[] = resp.entries.map((e) => ({
-        key: joinPath(node.path, e.name),
-        title: e.name,
-        path: joinPath(node.path, e.name),
-        isLeaf: !e.has_subdirs,
-        icon: <FolderAddOutlined style={{ color: '#faad14', fontSize: 18 }} />,
-      }));
-      setTreeData((prev) => updateTreeNode(prev, node.path, children));
-    } catch (err) {
-      feedback.message.error(`Tree load failed: ${errMessage(err)}`);
-    }
   }, []);
 
   // --- actions ---
@@ -866,6 +889,10 @@ export const FileManagerPage = ({ api = tenantFilesApi, rootPath: rootPathProp }
   // draggedPath is set on dragstart from a table row; consumed on drop
   // onto a folder row (or tree node) and cleared on dragend.
   const [draggedPath, setDraggedPath] = useState<string | null>(null);
+  // Folder (row or tree node) a dragged row is over, highlighted so the
+  // drop target is visible (GH #2669).
+  const [dropTarget, setDropTarget] = useState<string | null>(null);
+  const dropHighlight = { background: token.controlItemBgActive, outline: `1px dashed ${token.colorPrimary}`, outlineOffset: -1 };
 
   // --- bulk ops ---
   // Each "bulk X" handler fans out into parallel API calls via
@@ -888,6 +915,8 @@ export const FileManagerPage = ({ api = tenantFilesApi, rootPath: rootPathProp }
       verb: string,
       paths: string[],
       op: (p: string) => Promise<void>,
+      // A move's destination folder, refreshed in the tree as well.
+      destDir?: string,
     ) => {
       // GH #1392: show a live "working…" spinner while the batch runs; the
       // terminal toast reuses the same key so the spinner is replaced, not
@@ -917,8 +946,9 @@ export const FileManagerPage = ({ api = tenantFilesApi, rootPath: rootPathProp }
       });
       setSelectedNames([]);
       if (currentPath) void reloadList(currentPath);
+      if (destDir) void refreshTreeNode(destDir);
     },
-    [currentPath, reloadList],
+    [currentPath, reloadList, refreshTreeNode],
   );
 
   const handleBulkDelete = useCallback(() => {
@@ -948,7 +978,7 @@ export const FileManagerPage = ({ api = tenantFilesApi, rootPath: rootPathProp }
       return;
     }
     setBulkMoveOpen(false);
-    await runBulk("Moved", selectedPaths, (p) => api.move(p, dest));
+    await runBulk("Moved", selectedPaths, (p) => api.move(p, dest), dest);
     setBulkMoveDest("");
   }, [bulkMoveDest, runBulk, selectedPaths]);
 
@@ -1081,11 +1111,12 @@ export const FileManagerPage = ({ api = tenantFilesApi, rootPath: rootPathProp }
         await api.move(srcPath, destDir);
         feedback.message.success({ content: "Moved", key });
         if (currentPath) void reloadList(currentPath);
+        void refreshTreeNode(destDir);
       } catch (err) {
         feedback.message.error({ content: `Move failed: ${errMessage(err)}`, key });
       }
     },
-    [currentPath, reloadList],
+    [currentPath, reloadList, refreshTreeNode],
   );
 
   // --- breadcrumb segments ---
@@ -1381,7 +1412,9 @@ export const FileManagerPage = ({ api = tenantFilesApi, rootPath: rootPathProp }
           <Space
             size={8}
             style={{ cursor: clickable ? "pointer" : "default" }}
-            onClick={() => {
+            onClick={(e) => {
+              // With Ctrl/⌘/Shift held the click selects the row (onRow).
+              if (e.ctrlKey || e.metaKey || e.shiftKey) return;
               if (entry.is_dir) {
                 handleRowClick(entry);
               } else if (isImagePath(entry.name)) {
@@ -1722,12 +1755,20 @@ export const FileManagerPage = ({ api = tenantFilesApi, rootPath: rootPathProp }
               const treeNode = node as TreeNode;
               return (
                 <span
+                  style={dropTarget === treeNode.path ? dropHighlight : undefined}
                   onDragOver={(e) => {
                     if (!e.dataTransfer.types.includes(dragPathMime)) return;
                     e.preventDefault();
                     e.dataTransfer.dropEffect = "move";
+                    setDropTarget(treeNode.path);
+                  }}
+                  onDragLeave={(e) => {
+                    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                      setDropTarget((t) => (t === treeNode.path ? null : t));
+                    }
                   }}
                   onDrop={(e) => {
+                    setDropTarget(null);
                     const raw = e.dataTransfer.getData(dragPathMime);
                     if (!raw) return;
                     e.preventDefault();
@@ -1736,7 +1777,7 @@ export const FileManagerPage = ({ api = tenantFilesApi, rootPath: rootPathProp }
                     if (paths.length === 1) {
                       void handleMove(paths[0], treeNode.path);
                     } else if (paths.length > 1) {
-                      void runBulk("Moved", paths, (p) => api.move(p, treeNode.path));
+                      void runBulk("Moved", paths, (p) => api.move(p, treeNode.path), treeNode.path);
                     }
                   }}
                 >
@@ -1802,10 +1843,32 @@ export const FileManagerPage = ({ api = tenantFilesApi, rootPath: rootPathProp }
               rowSelection={{
                 selectedRowKeys: selectedNames,
                 onChange: (keys) => setSelectedNames(keys as string[]),
+                onSelect: (entry) => {
+                  selectAnchor.current = entry.name;
+                },
                 columnWidth: 40,
               }}
               onRow={(entry) => ({
                 draggable: true,
+                // GH #2669: Ctrl/⌘-click toggles a row, Shift-click selects a
+                // range in the order shown (whatever column it is sorted by).
+                onClick: (e) => {
+                  const toggle = e.ctrlKey || e.metaKey;
+                  if (!toggle && !e.shiftKey) return;
+                  // The checkbox and the row's buttons and menus keep their own click.
+                  if ((e.target as HTMLElement).closest(".ant-table-selection-column, button, a, .ant-dropdown-trigger")) return;
+                  const shown = Array.from(
+                    (e.currentTarget as HTMLElement).closest("tbody")?.querySelectorAll<HTMLElement>("tr[data-row-key]") ?? [],
+                    (tr) => tr.dataset.rowKey ?? "",
+                  );
+                  const next = nextSelection(selectedNames, shown, selectAnchor.current, { key: entry.name, toggle, range: e.shiftKey });
+                  selectAnchor.current = next.anchor;
+                  setSelectedNames(next.selected);
+                },
+                onMouseDown: (e) => {
+                  // Shift-click would otherwise select the page text between the two clicks.
+                  if (e.shiftKey) e.preventDefault();
+                },
                 onContextMenu: (e) => {
                   e.preventDefault();
                   setCtxMenu({ x: e.clientX, y: e.clientY, entry });
@@ -1827,8 +1890,17 @@ export const FileManagerPage = ({ api = tenantFilesApi, rootPath: rootPathProp }
                   if (!e.dataTransfer.types.includes(dragPathMime)) return;
                   e.preventDefault();
                   e.dataTransfer.dropEffect = "move";
+                  setDropTarget(joinPath(currentPath || "", entry.name));
+                },
+                onDragLeave: (e) => {
+                  if (!entry.is_dir) return;
+                  if (!(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node | null)) {
+                    const p = joinPath(currentPath || "", entry.name);
+                    setDropTarget((t) => (t === p ? null : t));
+                  }
                 },
                 onDrop: (e) => {
+                  setDropTarget(null);
                   if (!entry.is_dir || !currentPath) return;
                   const raw = e.dataTransfer.getData(dragPathMime);
                   if (!raw) return;
@@ -1839,14 +1911,17 @@ export const FileManagerPage = ({ api = tenantFilesApi, rootPath: rootPathProp }
                   if (paths.length === 1) {
                     void handleMove(paths[0], destDir);
                   } else if (paths.length > 1) {
-                    void runBulk("Moved", paths, (p) => api.move(p, destDir));
+                    void runBulk("Moved", paths, (p) => api.move(p, destDir), destDir);
                   }
                 },
-                onDragEnd: () => setDraggedPath(null),
-                style:
-                  draggedPath && draggedPath === joinPath(currentPath || "", entry.name)
-                    ? { opacity: 0.4 }
-                    : undefined,
+                onDragEnd: () => {
+                  setDraggedPath(null);
+                  setDropTarget(null);
+                },
+                style: {
+                  ...(draggedPath && draggedPath === joinPath(currentPath || "", entry.name) ? { opacity: 0.4 } : {}),
+                  ...(entry.is_dir && dropTarget === joinPath(currentPath || "", entry.name) ? dropHighlight : {}),
+                },
               })}
             />
           </Spin>
@@ -2275,12 +2350,34 @@ function bitsToOctal(bits: boolean[]): string {
 }
 
 // updateTreeNode replaces the children of a tree node at `path` (immutably).
-function updateTreeNode(nodes: TreeNode[], path: string, children: TreeNode[]): TreeNode[] {
+// A child that is still there keeps the subfolders already loaded under it
+// (GH #2669: a refresh must not collapse an open branch); one that now has no
+// subfolders drops them. Exported for tests.
+export function updateTreeNode(nodes: TreeNode[], path: string, children: TreeNode[]): TreeNode[] {
   return nodes.map((n) => {
-    if (n.path === path) return { ...n, children };
+    if (n.path === path) {
+      const loaded = new Map(((n.children ?? []) as TreeNode[]).map((c) => [c.path, c.children]));
+      return {
+        ...n,
+        children: children.map((c) => {
+          const kept = loaded.get(c.path);
+          return kept !== undefined && !c.isLeaf ? { ...c, children: kept } : c;
+        }),
+      };
+    }
     if (n.children) {
       return { ...n, children: updateTreeNode(n.children as TreeNode[], path, children) };
     }
     return n;
   });
+}
+
+// findTreeNode returns the tree node at `path`, or undefined.
+function findTreeNode(nodes: TreeNode[], path: string): TreeNode | undefined {
+  for (const n of nodes) {
+    if (n.path === path) return n;
+    const hit = n.children ? findTreeNode(n.children as TreeNode[], path) : undefined;
+    if (hit) return hit;
+  }
+  return undefined;
 }

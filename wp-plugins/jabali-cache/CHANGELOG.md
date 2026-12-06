@@ -8,6 +8,26 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 Nothing yet.
 
+## [1.3.3] — 2026-12-02
+
+### Fixed
+- wp-admin no longer loops on "No update required" after a WordPress core update. The update writes the new `db_version` with `WP_INSTALLING` on, which skips the options cache, and relies on `wp_cache_flush()` to drop the cached `alloptions`. When that invalidation never reached Redis (a request that read the old options raced the upgrade, or Redis was unreachable at the flush), the old `alloptions` stayed cached with no expiry: `wp-admin/admin.php` read the old `db_version` and redirected to `upgrade.php`, which reads the database and found nothing to do. `get()` now treats cached `alloptions` whose `db_version` differs from `$wp_db_version` as a miss and deletes the key, so WordPress reloads the options from the database.
+
+## [1.3.2] — 2026-11-29
+
+### Fixed
+- Saving a post with many large revisions no longer runs out of PHP memory. `wp_save_post_revision()` loads every revision and WordPress primes them through one `wp_cache_add_multiple()` call; `add_multiple()` and `set_multiple()` serialized the whole batch before sending one pipeline, so the serialized copy and the pipeline buffer sat on top of the objects (a page with 1,135 revisions of ~200 KB hit a 1 GB limit). The batch is now sent in pieces of about 8 MB (`BATCH_BYTES`); results and NX semantics are unchanged.
+
+## [1.3.1] — 2026-11-25
+
+### Fixed
+- `wp jabali-cache status`, `diagnose` and `stats`, and the settings page, no longer report 0 keys when Redis refuses to let the site count them. On Jabali the site's Redis user may not run `SCAN` (since 1.2.0), so the count was always 0; it now reads "not available", and the Jabali panel shows the count. `wp jabali-cache stats` prints `null` for `keys`, and for `hits`, `misses`, `hit_ratio` and `used_memory` when Redis refuses `INFO`, instead of 0.
+
+## [1.3.0] — 2026-11-18
+
+### Fixed
+- Pages of a site running Jetpack with its Subscriptions module are cached again on Jabali servers. Jetpack's `Request::is_frontend()` sends `Vary: accept, content-type` on every front-end response, and the Jabali nginx page cache never stores a response that varies on anything but `Accept-Encoding`, so no page of such a site was ever cached. On a server with the Jabali page cache (the purge spool directory exists), for a request that asks for neither JSON nor XML, the plugin now removes exactly that pair from the response's `Vary`, last on `init` and `template_redirect` and first on `wp_head`. JSON and XML requests keep it, so nginx never stores their variant; every other `Vary` token stays; a lone `Vary: Accept` is left alone. New filter `jabali_cache_strip_jetpack_vary` (default true) turns it off.
+
 ## [1.2.1] — 2026-10-09
 
 ### Fixed

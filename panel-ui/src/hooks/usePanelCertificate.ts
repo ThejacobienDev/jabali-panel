@@ -8,6 +8,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { apiClient } from "../apiClient";
+import { isPanelRestartError } from "../apiErrors";
 
 export type PanelCertKind = "hostname" | "mail";
 
@@ -30,6 +31,10 @@ export interface PanelCertificate {
   staging: boolean;
   use_le: boolean;
   updated_at: string;
+  // Hostname row of a new install only: until then the panel turns Let's
+  // Encrypt on by itself once the panel hostname resolves publicly to this
+  // server, and back off if that first certificate fails (ADR-0066).
+  le_auto_until?: string | null;
   // Live fields layered on by the GET handler — not stored.
   routable: boolean;
   routable_reason?: string;
@@ -73,6 +78,13 @@ interface PanelCertListResponse {
 
 const QK = ["admin", "panel-certificate"] as const;
 
+// Issuing the panel's certificate, or regenerating its self-signed one,
+// restarts jabali-panel to serve it, and the refetch that follows lands in
+// that restart. nginx answers 502 for its few seconds, so those are retried
+// every 2 seconds for up to 30. Any other error gets the usual single retry.
+const PANEL_RESTART_RETRIES = 15;
+const PANEL_RESTART_RETRY_MS = 2000;
+
 export function usePanelCertificate() {
   return useQuery<PanelCertificate[]>({
     queryKey: QK,
@@ -84,6 +96,10 @@ export function usePanelCertificate() {
     },
     refetchInterval: 30_000,
     refetchIntervalInBackground: false,
+    retry: (failureCount, err) =>
+      isPanelRestartError(err) ? failureCount < PANEL_RESTART_RETRIES : failureCount < 1,
+    retryDelay: (failureCount, err) =>
+      isPanelRestartError(err) ? PANEL_RESTART_RETRY_MS : Math.min(1000 * 2 ** failureCount, 30_000),
   });
 }
 

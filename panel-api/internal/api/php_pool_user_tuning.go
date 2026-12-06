@@ -44,7 +44,11 @@ type PHPUserTuningHandlerConfig struct {
 	Packages            repository.PackageRepository
 	PHPPools            repository.PHPPoolRepository
 	PHPPoolIniOverrides repository.PHPPoolIniOverrideRepository
-	Modes               repository.PHPPerformanceModeRepository
+	// LimitOverrides resolves the effective CPU quota of a dedicated PHP master (GH #2680).
+	LimitOverrides repository.UserLimitOverrideRepository
+	// Domains lists the owner's domains: a pool apply sends their sites (GH #2680).
+	Domains repository.DomainRepository
+	Modes   repository.PHPPerformanceModeRepository
 }
 
 type phpUserTuningHandler struct{ cfg PHPUserTuningHandlerConfig }
@@ -353,6 +357,6 @@ func (h *phpUserTuningHandler) applyToPool(c *gin.Context, pool *models.PHPPool,
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
 		return
 	}
-	go reconcilePHPPoolViaAgent(h.cfg.Agent, h.cfg.Users, h.cfg.PHPPoolIniOverrides, h.cfg.PHPPools, h.cfg.Packages, *pool)
+	go reconcilePHPPoolViaAgent(h.cfg.Agent, h.cfg.Users, h.cfg.PHPPoolIniOverrides, h.cfg.LimitOverrides, h.cfg.PHPPools, h.cfg.Packages, h.cfg.Domains, *pool)
 	c.JSON(http.StatusOK, gin.H{"data": pool})
 }

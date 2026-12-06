@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/appseccfg"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
@@ -253,7 +254,10 @@ func (r *Reconciler) refreshAppSecConfig(ctx context.Context, hosts []string) {
 // and disables it (off). Enable pairs with start so the daemon survives a
 // reboot, symmetric with the disable on the off path (#760). JAB-369: gated
 // by the webmail.daemon phase; the state is stamped only when both calls
-// succeed, so a half-applied transition is retried on the next tick.
+// succeed, so a half-applied transition is retried on the next tick. On the
+// off path a unit that isn't installed counts as stopped and disabled (GH
+// #2474): a server set up without webmail has none, and retrying every tick
+// only logged two warnings a minute.
 func (r *Reconciler) convergeWebmailDaemon(ctx context.Context, on bool) {
 	verbs := []string{"service.stop", "service.disable"}
 	if on {
@@ -265,6 +269,10 @@ func (r *Reconciler) convergeWebmailDaemon(ctx context.Context, on bool) {
 		var errs []error
 		for _, verb := range verbs {
 			if _, err := r.agent.Call(callCtx, verb, map[string]any{"name": "jabali-webmail"}); err != nil {
+				var ae *agent.AgentError
+				if !on && errors.As(err, &ae) && ae.Code == agent.CodeNotFound {
+					continue
+				}
 				r.log.Warn("webmail reconcile: "+verb+" jabali-webmail failed", "err", err)
 				errs = append(errs, err)
 			}
@@ -375,6 +383,11 @@ func (r *Reconciler) applyWebmailVhost(ctx context.Context, d *models.Domain, we
 	}
 	if !webmail {
 		params["no_webmail"] = true
+	}
+	// Exchange routes (Server Settings -> Mail). In the params, so a switch
+	// changes the fingerprint and every mail vhost is re-rendered.
+	if settings != nil && settings.MailExchangeEnabled {
+		params["exchange"] = true
 	}
 	r.addMailVhostListenParams(ctx, d, params)
 	addPanelMailHostnameParams(params, settings, d)
@@ -590,6 +603,14 @@ func (r *Reconciler) webmailSSLPaths(ctx context.Context, d *models.Domain) (str
 	}
 	if !haveDomain {
 		return "", "", false, mailErr
+	}
+	// The panel-primary domain's own row is usually a self-signed
+	// placeholder, its per-domain mail certificate is pruned, and the panel
+	// refuses per-domain issuance for it (GH #2126). The panel mail
+	// certificate is the real one for mail.<hostname>, so it beats the
+	// placeholder.
+	if d.IsPanelPrimary && fileReadable(panelMailCertPair[0]) && fileReadable(panelMailCertPair[1]) {
+		return panelMailCertPair[0], panelMailCertPair[1], true, nil
 	}
 	return *cert.CertPath, *cert.KeyPath, true, nil
 }

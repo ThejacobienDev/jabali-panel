@@ -58,6 +58,18 @@ var domainEmailEnableRequestFixture []byte
 //go:embed testdata/domain_email_enable_response.json
 var domainEmailEnableResponseFixture []byte
 
+//go:embed testdata/domain_email_dkim_ensure_request.json
+var domainEmailDkimEnsureRequestFixture []byte
+
+//go:embed testdata/domain_email_dkim_ensure_response.json
+var domainEmailDkimEnsureResponseFixture []byte
+
+//go:embed testdata/domain_email_dkim_rotate_request.json
+var domainEmailDkimRotateRequestFixture []byte
+
+//go:embed testdata/domain_email_dkim_rotate_response.json
+var domainEmailDkimRotateResponseFixture []byte
+
 //go:embed testdata/domain_email_disable_request.json
 var domainEmailDisableRequestFixture []byte
 
@@ -112,9 +124,44 @@ type DomainEmailRequest struct {
 }
 
 type DomainEmailEnableResponse struct {
-	Ok            bool   `json:"ok"`
-	DKIMSelector  string `json:"dkim_selector"`
-	DKIMPublicKey string `json:"dkim_public_key"`
+	Ok               bool   `json:"ok"`
+	DKIMSelector     string `json:"dkim_selector"`
+	DKIMPublicKey    string `json:"dkim_public_key"`
+	DKIMRSASelector  string `json:"dkim_rsa_selector"`
+	DKIMRSAPublicKey string `json:"dkim_rsa_public_key"`
+}
+
+// domain_email.dkim_ensure (GH #2475), as the reconciler's DKIM pass sends
+// and reads it.
+type DomainEmailDkimEnsureRequest struct {
+	DomainName                string `json:"domain_name"`
+	PublishedEd25519PublicKey string `json:"published_ed25519_public_key"`
+	PublishedRSAPublicKey     string `json:"published_rsa_public_key"`
+}
+
+type DomainEmailDkimEnsureResponse struct {
+	Ok               bool     `json:"ok"`
+	Ed25519Selector  string   `json:"ed25519_selector"`
+	Ed25519PublicKey string   `json:"ed25519_public_key"`
+	RSASelector      string   `json:"rsa_selector"`
+	RSAPublicKey     string   `json:"rsa_public_key"`
+	Created          []string `json:"created"`
+	Healed           []string `json:"healed"`
+}
+
+// domain.email_dkim_rotate, as domainmailops.RotateDKIM sends and reads it.
+// The RSA keys and warnings are GH #2475.
+type DomainEmailDkimRotateRequest struct {
+	DomainName string `json:"domain_name"`
+}
+
+type DomainEmailDkimRotateResponse struct {
+	OldDKIMPublicKey    string   `json:"old_dkim_public_key"`
+	NewDKIMPublicKey    string   `json:"new_dkim_public_key"`
+	OldKeyBackupPath    string   `json:"old_key_backup_path"`
+	OldDKIMRSAPublicKey string   `json:"old_dkim_rsa_public_key"`
+	NewDKIMRSAPublicKey string   `json:"new_dkim_rsa_public_key"`
+	Warnings            []string `json:"warnings"`
 }
 
 // --- round-trip helper ----------------------------------------------
@@ -223,6 +270,26 @@ func TestDomainEmailEnableRequest_RoundTrips(t *testing.T) {
 func TestDomainEmailEnableResponse_RoundTrips(t *testing.T) {
 	t.Parallel()
 	roundTripJSON[DomainEmailEnableResponse](t, domainEmailEnableResponseFixture)
+}
+
+func TestDomainEmailDkimEnsureRequest_RoundTrips(t *testing.T) {
+	t.Parallel()
+	roundTripJSON[DomainEmailDkimEnsureRequest](t, domainEmailDkimEnsureRequestFixture)
+}
+
+func TestDomainEmailDkimEnsureResponse_RoundTrips(t *testing.T) {
+	t.Parallel()
+	roundTripJSON[DomainEmailDkimEnsureResponse](t, domainEmailDkimEnsureResponseFixture)
+}
+
+func TestDomainEmailDkimRotateRequest_RoundTrips(t *testing.T) {
+	t.Parallel()
+	roundTripJSON[DomainEmailDkimRotateRequest](t, domainEmailDkimRotateRequestFixture)
+}
+
+func TestDomainEmailDkimRotateResponse_RoundTrips(t *testing.T) {
+	t.Parallel()
+	roundTripJSON[DomainEmailDkimRotateResponse](t, domainEmailDkimRotateResponseFixture)
 }
 
 func TestDomainEmailDisableRequest_RoundTrips(t *testing.T) {

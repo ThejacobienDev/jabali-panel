@@ -52,6 +52,7 @@ stack was deleted — do NOT re-introduce them.
 | `KRATOS_PUBLIC_URL` | No | `unix:/run/jabali-kratos/public.sock` | Base URL of the Kratos public API. The panel-api whoami client dials this to validate session cookies. M25 ships the unix-socket form; TCP `http://localhost:4433` is the dev fallback. |
 | `KRATOS_ADMIN_URL` | No | `unix:/run/jabali-kratos/admin.sock` | Base URL of the Kratos admin API. Used by impersonation + admin identity ops. M25 ships the unix-socket form; TCP `http://localhost:4434` is the dev fallback. |
 | `JABALI_BOOTSTRAP_ADMIN_EMAIL` | No | *(unset)* | If set at first boot, creates an admin with this email. Paired with `JABALI_BOOTSTRAP_ADMIN_PASSWORD`. |
+| `JABALI_BOOTSTRAP_ADMIN_USERNAME` | No | *(unset)* | The bootstrap admin's login username. install.sh always writes it (the installer's admin username, or the one derived from the email). Unset or not a valid username: derived from the email's part before the `@`. |
 | `JABALI_BOOTSTRAP_ADMIN_PASSWORD` | No | *(unset)* | Plaintext bootstrap password, read only by the boot that creates the admin. install.sh removes it from panel.env once an admin exists (at the end of the install, after showing it, and on every update). `JABALI_BOOTSTRAP_TENANT_PASSWORD` is removed the same way once the tenant exists. |
 <!-- /AUTO-GENERATED -->
 
@@ -150,7 +151,7 @@ production use; listed here so the one-liner env audit stays honest.
 <!-- AUTO-GENERATED:env-install — regenerate via /update-docs -->
 | Variable | Required | Default | Description |
 |----------|----------|---------|-------------|
-| `JABALI_GO_VERSION` | No | `1.27.3` | Go version `install.sh` downloads on a clean box. |
+| `JABALI_GO_VERSION` | No | `1.27.4` | Go version `install.sh` downloads on a clean box. |
 | `JABALI_GO_ROOT` | No | `/usr/local/go` | Where the installer writes the Go toolchain. |
 | `JABALI_SERVICE_USER` | No | `jabali` | Service account the panel + agent run as. |
 | `JABALI_REPO_DIR` | No | `/opt/jabali2` | Git checkout path on the target host. |

@@ -4,7 +4,7 @@
 
 ## List
 
-Columns: domain name, PHP version, SSL state, DNSSEC state, listen IP, last modified.
+Columns: domain name, PHP version, SSL state, DNSSEC state, listen IP, last modified. Under each name is the domain's document root, or its [aliases](#aliases) when it has any.
 
 Filter by SSL state, DNSSEC state, or free-text on the name.
 
@@ -76,6 +76,26 @@ Subdomains are first-class domains in the panel. Add a subdomain by creating a n
 
 By default only you (and the administrator) can add a subdomain of a domain you own. If another account on the server needs one — for example a client who runs `shop.example.com` from their own account — open the domain, and on its **Overview** tab turn on **Allow subdomains by other accounts**. Any account on the server can then add subdomains of that domain without asking you. Turning it off stops new ones; subdomains already created by other accounts stay. Each parent domain needs its own consent: allowing it on `b.example.com` does not let another account create `c.b.example.com` if `example.com` belongs to a third account that has not allowed it.
 
+## The www address
+
+A site always answers on `www.example.com` as well as `example.com`. Whether `www.example.com` is in the site's HTTPS certificate is set by the **www.example.com** switch on the domain's **Overview** tab. A new main domain, such as `example.com` or `example.co.il`, starts with it on. A subdomain such as `blog.example.com` starts with it off; turn the switch on to add www.
+
+- Turning it on adds a `www` CNAME record when this server hosts the domain's DNS and the zone has no `www` record yet. A `www` record you already have is left as it is.
+- `www.example.com` joins the certificate once it points at this server, usually within the hour.
+- Turning it off leaves the current certificate and the DNS record as they are; www is left out of the next certificate.
+- From the command line, an administrator runs `jabali domain set example.com --www on` (or `off`).
+
+## Aliases
+
+An alias is another name for the same site: `example.net` serves the same files as `example.com`. Open the domain, go to the **Aliases** tab, enter the name and click **Add alias**. A domain without web hosting has no Aliases tab.
+
+- For `www.example.com`, use the domain's www switch on its **Overview** tab (see [The www address](#the-www-address)); the panel refuses it as an alias.
+- A name that is already a domain or an alias on this server is refused, and so are the panel's own hostnames and the `www.`, `mail.` and similar names of other domains here.
+- An alias under a domain you have already verified (for example `shop.example.com` under a verified `example.com`) is live at once. Any other name is **Unverified** until you prove you control it, the same way as a [new domain](#verifying-a-new-domain): the tab shows its TXT record, and **Verify now** checks it. An alias that is never verified is removed after 14 days.
+- A live alias is added to the domain's certificate once its A or AAAA record points directly at this server. Until then the tab shows **Certificate pending**, and browsers warn on HTTPS for that name. A name behind a CDN is not added to the certificate.
+
+To remove an alias, click its delete button on the tab.
+
 ## Statistics
 
 A domain's **Statistics** tab shows its web traffic for the last 7, 30 or 90 days:
@@ -132,6 +152,20 @@ Without the tab, ask your administrator: Git deploy is a package setting, off un
 You may change PHP version (from the subset your package allows), SSL on/off, DNSSEC on/off, redirects, aliases, mail enable/disable.
 
 The admin controls listen IP (selected from the [IP Manager](../admin/ip-addresses.md) pool), maximum domain count, and quota-related suspension. The admin may also pin SSL on or force a specific PHP version on a domain; in that case the relevant control is read-only on your side.
+
+## Redirects
+
+A domain's **Redirects** tab sends the whole domain, or single paths, elsewhere.
+
+- **Page redirects**: up to 2,000 per domain. Each one sends a path (`/old-page`) to a full URL or to another path on the same site (`/new-page`), with a 301, 302, 303, 307 or 308 status. A long list shows 50 at a time, with a filter.
+- **Keep the query string** carries the request's query over: `/go?ref=x` to `https://shop.example/p?aid=1` arrives as `https://shop.example/p?aid=1&ref=x`.
+- **Also match the path ending in /** makes `/old-page/` redirect too.
+- **Wildcard matching** redirects everything under a path, keeping the rest of it (301 and 302 only).
+- Two redirects can't share a path. Saving such a list is refused; an import or a restore keeps the first.
+
+When an administrator imports a site's `.htaccess` (the domain's Nginx settings), its `Redirect` lines become page redirects with both options on. Apache also redirects the deeper paths below each one (`/old-page/more`); a page redirect doesn't, so add a wildcard redirect where those matter. A `Redirect` of `/` is left for the whole-domain redirect. An `ErrorDocument` line is listed for the administrator to add as `error_page 404 /path;` in the domain's raw nginx directives, where it takes priority over the panel's branded error pages.
+
+A `RedirectMatch` that also matches an earlier `Redirect` line isn't converted. In Apache, the earlier line wins for its path; a converted rule would run first and send that path to the catch-all target. The import lists the regex location to add under raw directives instead, for example `location ~ ^/product/ { return 301 /shop/$is_args$args; }`, which the exact page redirects still beat. Every later `RedirectMatch` is listed the same way, in file order, and a later `Redirect` that such a regex already covers is skipped, as Apache never reaches it. The suggested `return` keeps the request's query string unless the target has its own, as Apache does. A `RewriteRule` that answers an error status (`[R=410]`, `[R=403]`) is listed the same way, for example `location = /wp-admin/admin-ajax.php { return 410; }`. The suggestion is left out when the line holds characters that could break out of a location block.
 
 ## Nginx options and rewrite rules
 

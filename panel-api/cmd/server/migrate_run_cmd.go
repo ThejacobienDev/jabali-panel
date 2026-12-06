@@ -19,13 +19,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"slices"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
 	"golang.org/x/crypto/bcrypt"
+	"golang.org/x/term"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/fsperm"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/kratosclient"
@@ -42,6 +46,48 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/userops"
 )
+
+// appConfigRoots is where ImportAppConfigs and the index.html quarantine
+// look for an application: every docroot, plus the application roots an
+// adapter found inside one (a second WordPress at public_html/<dir>/). The
+// setgid repair takes the docroots alone: it already walks each recursively.
+func appConfigRoots(docroots []string, parsed *cpanel.ParsedTarball) []string {
+	roots := append(make([]string, 0, len(docroots)+len(parsed.ExtraAppRoots)), docroots...)
+	return append(roots, parsed.ExtraAppRoots...)
+}
+
+// daNativeParseKind routes the parse step for a DirectAdmin user backup
+// restored offline (`jabali migrate restore --directadmin`). It is not a
+// migration_jobs.source_kind: the job's kind stays "directadmin".
+const daNativeParseKind = "directadmin-native"
+
+// defaultOwnerEmail sets the owner's default mailbox, <source user>@<primary
+// domain>, when the parser left it empty. The agent's ImportMailboxes uses it
+// to import the mail/{cur,new,tmp,.Drafts,...} root tree a cPanel owner reads
+// as their default mailbox.
+//
+// A DirectAdmin backup restored offline is left as parsed: its parser already
+// decided, and an empty address there means the owner's mailbox is not
+// carried because the domain had no mail on the source. Filling it in would
+// create that mailbox, and turn mail on for the domain, anyway.
+func defaultOwnerEmail(parsed *cpanel.ParsedTarball, parseKind, sourceUser, primaryDomain string) {
+	if parsed == nil || parsed.OwnerEmail != "" || primaryDomain == "" || parseKind == daNativeParseKind {
+		return
+	}
+	parsed.OwnerEmail = sourceUser + "@" + primaryDomain
+}
+
+// accountMetaUser is the name the extracted cpmove files the account meta
+// (contact email, primary domain) under. A Plesk job carries the
+// subscription's domain, but the Plesk pull names its cpmove after the slug
+// (cpmove-<slug>/cp/<slug>), so looking under the domain found nothing and
+// the new user got a <user>@<source host> placeholder email.
+func accountMetaUser(sourceKind, sourceUser string) string {
+	if sourceKind == models.MigrationSourcePlesk {
+		return plesk.Slug(sourceUser)
+	}
+	return sourceUser
+}
 
 func newMigrateImportCmd() *cobra.Command {
 	var jobID, targetUser, targetEmail, targetPassword, targetPackageID string
@@ -93,6 +139,7 @@ failed stage. Already-done stages are skipped.`,
 			arRepo := repository.NewEmailAutoresponderRepository(sharedDB)
 			filtersRepo := repository.NewEmailFilterRepository(sharedDB)
 			phpPoolsRepo := repository.NewPHPPoolRepository(sharedDB)
+			sslCertsRepo := repository.NewSSLCertificateRepository(sharedDB)
 			kc := kratosclient.NewClient(sharedCfg.Auth.Kratos.PublicURL, sharedCfg.Auth.Kratos.AdminURL)
 
 			job, err := jobsRepo.FindByID(ctx, jobID)
@@ -161,13 +208,27 @@ failed stage. Already-done stages are skipped.`,
 			// override; absent values fall through to:
 			//   user → job.SourceUser (always present)
 			//   email → cpmove contactemail file or CONTACTEMAIL kv
-			//   password → 16-char random (printed to stdout once
-			//              so the operator can hand it to the user)
+			//   password → only when the user must be created: 16-char
+			//              random, shown once on an interactive terminal
+			//              and never in a non-interactive run's output
+			//              (findOrPrepareTargetUser)
 			// Source's crypt(3) shadow hash isn't reusable (Kratos
 			// expects Argon2/bcrypt) but is surfaced so the operator
 			// can verify the hash style before sending a reset link.
 			extractDir := filepath.Join("/var/lib/jabali-migrations", jobID, "extracted")
-			meta, _ := cpanel.PeekAccountMeta(extractDir, job.SourceUser)
+			meta, _ := cpanel.PeekAccountMeta(extractDir, accountMetaUser(job.SourceKind, job.SourceUser))
+			if job.SourceKind == models.MigrationSourceDirectAdmin && meta == nil {
+				// A DirectAdmin user backup restored offline: its contact email,
+				// primary domain and shadow hash are in backup/user.conf and
+				// backup/.shadow, read off the staged archive before extraction.
+				if p := directadmin.NativeStagedPath(filepath.Join("/var/lib/jabali-migrations", jobID), job.SourceUser); p != "" {
+					if nm, nerr := directadmin.PeekNativeMeta(p); nerr == nil {
+						meta = &cpanel.AccountMeta{Email: nm.Email, PasswordHash: nm.ShadowHash, PrimaryDomain: nm.PrimaryDomain}
+					} else {
+						fmt.Fprintf(cmd.ErrOrStderr(), "warning: read DirectAdmin backup/user.conf: %v\n", nerr)
+					}
+				}
+			}
 			if targetUser == "" {
 				targetUser = job.SourceUser
 				fmt.Printf("  → target-user defaulted from source: %s\n", targetUser)
@@ -214,24 +275,17 @@ failed stage. Already-done stages are skipped.`,
 				targetEmail = targetUser + "@" + hostPart
 				fmt.Printf("  → target-email synthesized (no contactemail in tarball): %s\n", targetEmail)
 			}
-			if targetPassword == "" {
-				// Generate a random strong password the operator can
-				// hand to the customer. Print ONCE — we never store
-				// this in the DB.
-				if pw, perr := randomPassword(16); perr == nil {
-					targetPassword = pw
-					fmt.Printf("  → target-password auto-generated: %s   (share with customer; reset via Kratos when needed)\n", targetPassword)
-					if meta != nil && meta.PasswordHash != "" {
-						fmt.Printf("    (source had a crypt(3) hash but Kratos uses Argon2; original password not recoverable)\n")
-					}
-				}
-			}
-
-			user, err := usersRepo.FindByUsername(ctx, targetUser)
+			// The lookup comes first: an existing user keeps its password, so
+			// none is generated or printed for it. A password is resolved only
+			// when the user has to be created.
+			user, createPassword, err := findOrPrepareTargetUser(ctx, usersRepo, cmd.OutOrStdout(),
+				term.IsTerminal(int(os.Stdout.Fd())), targetUser, targetPassword,
+				meta != nil && meta.PasswordHash != "")
 			if err != nil {
-				if !errors.Is(err, repository.ErrNotFound) {
-					return failJob(fmt.Errorf("destination user %q lookup: %w", targetUser, err))
-				}
+				return failJob(err)
+			}
+			if user == nil {
+				targetPassword = createPassword
 				// Auto-create when operator supplied --target-email
 				// + --target-password. Otherwise fail with helpful
 				// message pointing at the auto-create flags.
@@ -246,8 +300,15 @@ failed stage. Already-done stages are skipped.`,
 					Username: &targetUser,
 					IsAdmin:  false,
 				}
-				if targetPackageID != "" {
-					cu.PackageID = &targetPackageID
+				pkgID, fromDefault, pErr := migrationPackageID(ctx, targetPackageID, repository.NewServerSettingsRepository(sharedDB))
+				if pErr != nil {
+					return failJob(pErr)
+				}
+				if pkgID != "" {
+					cu.PackageID = &pkgID
+					if fromDefault {
+						fmt.Printf("  → no target package given; using the default package %s (Server Settings → General)\n", pkgID)
+					}
 				}
 				// GH #327 (johnnyq): carry the HestiaCP Contact Name onto the
 				// created user's name. Read it from the STAGED tarball, not the
@@ -360,7 +421,32 @@ failed stage. Already-done stages are skipped.`,
 			// extractDir is already resolved earlier (above the user
 			// resolution block) — re-use the same value here.
 			var parsed *cpanel.ParsedTarball
-			switch job.SourceKind {
+			// A DirectAdmin user backup restored offline (`jabali migrate
+			// restore --directadmin`) is DA's own archive, not the cpmove the
+			// SSH pull synthesizes: it has its own parser.
+			parseKind := job.SourceKind
+			daNativePath := ""
+			var parseNotes []string
+			if job.SourceKind == models.MigrationSourceDirectAdmin {
+				daNativePath = directadmin.NativeStagedPath(filepath.Join("/var/lib/jabali-migrations", job.ID), job.SourceUser)
+				if daNativePath != "" {
+					parseKind = daNativeParseKind
+				}
+			}
+			switch parseKind {
+			case daNativeParseKind:
+				nb, nerr := directadmin.ParseNativeBackup(daNativePath, extractDir)
+				if nerr != nil {
+					return failJob(fmt.Errorf("directadmin backup %s: %w", filepath.Base(daNativePath), nerr))
+				}
+				if nb.SourceUser != job.SourceUser {
+					return failJob(fmt.Errorf("security: the backup's account %q (backup/user.conf) does not match the job's source account %q", nb.SourceUser, job.SourceUser))
+				}
+				fmt.Fprintf(cmd.ErrOrStderr(),
+					"directadmin import: %d domain(s), %d subdomain(s), %d DNS zone(s), %d database dump(s), owner mailbox=%v\n",
+					len(nb.Domains), len(nb.Subdomains), len(nb.ZoneFiles), len(nb.MySQLDumps), nb.OwnerMaildir)
+				parsed = nb.ToCpanelParsed(*user.Username)
+				parseNotes = nb.Skipped
 			case models.MigrationSourceDirectAdmin:
 				// DA pull-stage runs jabali's BackupUser script on the
 				// source, which synthesises a cpmove-shaped tarball
@@ -662,20 +748,18 @@ failed stage. Already-done stages are skipped.`,
 				parsed = p
 			}
 
-			// Owner default mailbox: cpanel-side <user> @ primary domain.
-			// Agent's ImportMailboxes uses this to import the
-			// mail/{cur,new,tmp,.Drafts,...} root tree the cpanel owner
-			// reads as their default mailbox.
-			if parsed != nil && parsed.OwnerEmail == "" {
-				if meta != nil && meta.PrimaryDomain != "" {
-					parsed.OwnerEmail = job.SourceUser + "@" + meta.PrimaryDomain
-				}
+			primaryDomain := ""
+			if meta != nil {
+				primaryDomain = meta.PrimaryDomain
 			}
+			defaultOwnerEmail(parsed, parseKind, job.SourceUser, primaryDomain)
 
 			payload := &cpanelRunPayload{
 				parsed:         parsed,
 				targetUserID:   user.ID,
 				targetUsername: *user.Username,
+				notes:          parseNotes,
+				nativeHome:     parseKind == daNativeParseKind,
 			}
 
 			runner := &migrate.Runner{
@@ -685,7 +769,7 @@ failed stage. Already-done stages are skipped.`,
 					migrate.StageAnalyze:  cpanelAnalyzeCallback(jobsRepo),
 					migrate.StageValidate: validateStageCallback(usersRepo, domainsRepo, *user.Username),
 					migrate.StageRestore: cpanelRestoreCallback(
-						sshRepo, cronsRepo, dbsRepo, dbUsersRepo, dbGrantsRepo, domainsRepo, mbRepo, fwdRepo, arRepo, filtersRepo, phpPoolsRepo, dnsZonesRepo, dnsRecordsRepo, usersRepo, kc, preserveSourceState,
+						sshRepo, cronsRepo, dbsRepo, dbUsersRepo, dbGrantsRepo, domainsRepo, mbRepo, fwdRepo, arRepo, filtersRepo, phpPoolsRepo, dnsZonesRepo, dnsRecordsRepo, usersRepo, sslCertsRepo, kc, preserveSourceState,
 					),
 				},
 			}
@@ -755,6 +839,8 @@ failed stage. Already-done stages are skipped.`,
 							fmt.Fprintf(cmd.ErrOrStderr(), "warning: record dest_domain: %v\n", derr)
 						}
 					}
+					registerImportedApps(ctx, cmd.OutOrStdout(), sharedAgent, domainsRepo,
+						repository.NewApplicationInstallRepository(sharedDB), user)
 				}
 			}
 
@@ -1003,6 +1089,13 @@ type cpanelRunPayload struct {
 	// The run command reads it after the runner finishes and, when non-empty,
 	// downgrades the job from done to degraded + exits non-zero.
 	criticals []string
+	// notes are the parse step's lines for the restore summary: what an
+	// adapter read but does not carry (DirectAdmin's FTP accounts, pointers,
+	// local-name forwarders, ...), so the report lists them.
+	notes []string
+	// nativeHome: parsed.HomeDir is already the jabali home layout (a
+	// DirectAdmin user backup), copied docroot by docroot, then the rest.
+	nativeHome bool
 }
 
 // Core-area failure thresholds (JAB-31). Each returns true when an area ran but
@@ -1145,6 +1238,7 @@ func cpanelRestoreCallback(
 	dnsZonesRepo repository.DNSZoneRepository,
 	dnsRecordsRepo repository.DNSRecordRepository,
 	usersRepo repository.UserRepository,
+	sslCertsRepo repository.SSLCertificateRepository,
 	kc *kratosclient.Client,
 	preserveSourceState bool,
 ) migrate.StageCallback {
@@ -1165,6 +1259,7 @@ func cpanelRestoreCallback(
 		}
 		var warnings []string
 		var bytes int64
+		warnings = append(warnings, p.notes...)
 
 		// The migration imports (home rsync, mailbox maildirs, big DB
 		// loads) routinely run far longer than the shared agent client's
@@ -1227,6 +1322,33 @@ func cpanelRestoreCallback(
 			warnings = append(warnings, "databases: skipped (databases disabled in plan)")
 		}
 
+		// cPanel/WHM SSH pull: pkgacct ran with --skiphomedir, which on cPanel
+		// excludes homedir/* — the Maildirs under ~/mail included. Nothing else
+		// copies ~/mail, so the import walked an empty tree and moved ZERO
+		// mailboxes while the job reported done. Same gap JAB-152 closed for
+		// Plesk and CyberPanel.
+		//
+		// The copy runs HERE, before ImportDomains: a domain's mail facet is
+		// decided from the ~/mail/<domain> directories (scanMailDomains), and on
+		// an SSH pull they only exist once this copy has run. Copied after the
+		// domains, every domain of a live pull was created mail-off and every
+		// mailbox came in send-only ("hosted elsewhere"), though the source
+		// received its mail. The password-hash files are still copied right
+		// before the mailbox import (below), so they sit on disk for that step
+		// only, not through the docroot rsync.
+		cpanelMailCrit := ""
+		if plan.Mailboxes {
+			root, lines, crit := cpanelPullMail(ctx, restoreAgent.Call, job, p.parsed.SourceUser, p.targetUsername)
+			warnings = append(warnings, lines...)
+			if crit != "" {
+				cpanelMailCrit = crit
+				p.criticals = append(p.criticals, crit)
+			}
+			if root != "" {
+				p.parsed.MailRoot = root
+			}
+		}
+
 		// JAB-56: gate all website content (home/docroot rsync + domain rows) on
 		// the websites plan area. Skipped => no home copy, no domain creation.
 		if plan.Websites {
@@ -1281,50 +1403,19 @@ func cpanelRestoreCallback(
 				if job.SourceHost == "" {
 					break
 				}
-				for _, root := range []string{
-					filepath.Join(p.parsed.ExtractDir, "cpmove-"+p.parsed.SourceUser, "userdata"),
-					filepath.Join(p.parsed.ExtractDir, "userdata"),
-					filepath.Join(p.parsed.ExtractDir, "cp", p.parsed.SourceUser, "userdata"),
-				} {
-					entries, derr := os.ReadDir(root)
-					if derr != nil {
-						continue
-					}
-					for _, e := range entries {
-						if e.IsDir() {
-							continue
-						}
-						name := e.Name()
-						if strings.HasSuffix(name, ".php-fpm.yaml") ||
-							strings.HasSuffix(name, ".php-fpm.yaml.transferred") ||
-							strings.HasSuffix(name, "_SSL") ||
-							name == "main" || name == "cache.json" || name == "scope" {
-							continue
-						}
-						body, rerr := os.ReadFile(filepath.Join(root, name))
-						if rerr != nil {
-							continue
-						}
-						dom := name
-						var docroot string
-						for _, ln := range strings.Split(string(body), "\n") {
-							ln = strings.TrimSpace(ln)
-							if strings.HasPrefix(ln, "documentroot:") {
-								docroot = strings.TrimSpace(strings.TrimPrefix(ln, "documentroot:"))
-								docroot = strings.Trim(docroot, `'"`)
-							}
-							if strings.HasPrefix(ln, "servername:") {
-								dom = strings.Trim(strings.TrimSpace(strings.TrimPrefix(ln, "servername:")), `'"`)
-							}
-						}
-						if docroot == "" || dom == "" {
-							continue
-						}
-						rsyncRows = append(rsyncRows, rsyncPair{Dom: dom, SrcPath: docroot})
-					}
-					if len(rsyncRows) > 0 {
-						break
-					}
+				// The JAB-45 guard below scopes docroots to /home/<parsed
+				// SourceUser>, read from the pulled tarball. Pin it to the
+				// account the operator picked before any rsync dials the source.
+				if p.parsed.SourceUser != job.SourceUser {
+					p.criticals = append(p.criticals, fmt.Sprintf(
+						"security: tarball account %q does not match the job's source account %q — home rsync refused",
+						p.parsed.SourceUser, job.SourceUser))
+					break
+				}
+				// Addon sites come back keyed by their addon domain, not the
+				// backing subdomain their userdata file is named after.
+				for _, s := range cpanel.UserdataSiteDocroots(p.parsed) {
+					rsyncRows = append(rsyncRows, rsyncPair{Dom: s.Domain, SrcPath: s.DocRoot})
 				}
 			}
 			daHomeHandled := false
@@ -1410,7 +1501,12 @@ func cpanelRestoreCallback(
 				if job.SourceKind == models.MigrationSourcePlesk {
 					srcRootOverride = "/var/www/vhosts"
 				}
-				for _, r := range rsyncRows {
+				srcPaths := make([]string, len(rsyncRows))
+				for i, r := range rsyncRows {
+					srcPaths[i] = r.SrcPath
+				}
+				nested := nestedDocrootExcludes(srcPaths)
+				for i, r := range rsyncRows {
 					destPath := filepath.Join("/home", p.targetUsername, "domains", r.Dom, "public_html")
 					rawResp, rerr := restoreAgent.Call(ctx, "migration.rsync_remote_home", map[string]any{
 						"port":   srcSSHPort(job),
@@ -1423,14 +1519,19 @@ func cpanelRestoreCallback(
 						// E2E). The source home is /home/<SourceUser> for these
 						// sources (CyberPanel's SourceUser is its dotted domain,
 						// which the agent now accepts).
-						"src_account": p.parsed.SourceUser,
-						"host":        job.SourceHost,
-						"ssh_user":    remoteSSHUser,
-						"secret_path": secretPath,
-						"src_path":    r.SrcPath,
-						"src_root":    srcRootOverride,
-						"dest_path":   destPath,
-						"dest_user":   p.targetUsername,
+						"src_account":       p.parsed.SourceUser,
+						"host":              job.SourceHost,
+						"ssh_user":          remoteSSHUser,
+						"secret_path":       secretPath,
+						"expected_host_key": job.ExpectedHostKey,
+						"src_path":          r.SrcPath,
+						"src_root":          srcRootOverride,
+						"dest_path":         destPath,
+						"dest_user":         p.targetUsername,
+						// A docroot nested in this one (a cPanel addon domain
+						// in public_html/<addon>) is copied to its own
+						// docroot, so not a second time inside this one.
+						"excludes": nested[i],
 					})
 					if rerr != nil {
 						warnings = append(warnings, fmt.Sprintf("home_rsync_remote: %s: %v", r.Dom, rerr))
@@ -1441,6 +1542,9 @@ func cpanelRestoreCallback(
 						Files       int64 `json:"files"`
 					}
 					_ = json.Unmarshal(rawResp, &rs)
+					if note := rsyncPartialNote("home_rsync_remote: "+r.Dom, rawResp); note != "" {
+						warnings = append(warnings, note)
+					}
 					totalBytes += rs.BytesCopied
 					domCount++
 				}
@@ -1466,17 +1570,18 @@ func cpanelRestoreCallback(
 					excludes := pleskExtraExcludes(vhostRoot, docroots)
 					extraDest := filepath.Join("/home", p.targetUsername, "plesk-files")
 					rawResp, rerr := restoreAgent.Call(ctx, "migration.rsync_remote_home", map[string]any{
-						"port":        srcSSHPort(job),
-						"job_id":      job.ID,
-						"src_account": p.parsed.SourceUser,
-						"host":        job.SourceHost,
-						"ssh_user":    remoteSSHUser,
-						"secret_path": secretPath,
-						"src_path":    vhostRoot,
-						"src_root":    srcRootOverride,
-						"dest_path":   extraDest,
-						"dest_user":   p.targetUsername,
-						"excludes":    excludes,
+						"port":              srcSSHPort(job),
+						"job_id":            job.ID,
+						"src_account":       p.parsed.SourceUser,
+						"host":              job.SourceHost,
+						"ssh_user":          remoteSSHUser,
+						"secret_path":       secretPath,
+						"expected_host_key": job.ExpectedHostKey,
+						"src_path":          vhostRoot,
+						"src_root":          srcRootOverride,
+						"dest_path":         extraDest,
+						"dest_user":         p.targetUsername,
+						"excludes":          excludes,
 					})
 					if rerr != nil {
 						warnings = append(warnings, fmt.Sprintf("plesk_extra_files: %v", rerr))
@@ -1489,6 +1594,9 @@ func cpanelRestoreCallback(
 						warnings = append(warnings, fmt.Sprintf(
 							"plesk_extra_files: bytes=%d dest=~/plesk-files (non-docroot subscription files; excluded %d docroots + %d system dirs)",
 							rs.BytesCopied, len(excludes)-len(pleskSystemExcludes), len(pleskSystemExcludes)))
+						if note := rsyncPartialNote("plesk_extra_files", rawResp); note != "" {
+							warnings = append(warnings, note)
+						}
 					}
 				}
 				daHomeHandled = true
@@ -1502,7 +1610,18 @@ func cpanelRestoreCallback(
 			// rest of the homedir (mail/ etc/ application_backups/) minus
 			// public_html. Falls back to the legacy whole-homedir rsync
 			// when no userdata YAML is present.
-			if !daHomeHandled && job.SourceKind == models.MigrationSourceHestia {
+			if !daHomeHandled && p.nativeHome {
+				// A DirectAdmin user backup: each docroot without --delete (a
+				// resumed job keeps what the site wrote since), then the rest of
+				// the home, like the cPanel split below.
+				nhRes, err := directadmin.ImportNativeHome(ctx, restoreAgent, p.parsed, job.ID, p.targetUsername)
+				if err != nil {
+					return bytes, warnings, fmt.Errorf("home: %w", err)
+				}
+				bytes += nhRes.BytesCopied
+				warnings = append(warnings, fmt.Sprintf("home: bytes=%d files=%d domains=%d (per-domain docroots, then the rest of the home)", nhRes.BytesCopied, nhRes.Files, nhRes.DomainsCopied))
+				warnings = append(warnings, nhRes.Skipped...)
+			} else if !daHomeHandled && job.SourceKind == models.MigrationSourceHestia {
 				// JAB-26: Hestia web content must land in the configured docroot
 				// /home/<user>/web/<dom>/public_html, not /home/<user>/<dom> via the
 				// legacy full-homedir rsync. Per-domain copy into DocRoots.
@@ -1540,7 +1659,14 @@ func cpanelRestoreCallback(
 				}
 			}
 
-			domainsRes, err := cpanel.ImportDomains(ctx, domainsRepo, restoreAgent, p.parsed, p.targetUserID, p.targetUsername)
+			// Shuki 11-28: a domain whose public DNS or MX is not the source
+			// server's keeps it there — DNS hosted elsewhere / mail "custom".
+			hosting := &cpanel.SourceHosting{ImportsDNS: plan.DNS}
+			if s, serr := repository.NewServerSettingsRepository(sharedDB).Get(ctx); serr == nil && s != nil {
+				hosting.ServerNS = []string{s.NS1Name, s.NS2Name}
+				hosting.ServerIPs = []string{s.PublicIPv4, s.PublicIPv6}
+			}
+			domainsRes, err := cpanel.ImportDomainsWith(ctx, domainsRepo, restoreAgent, p.parsed, p.targetUserID, p.targetUsername, hosting)
 			if err != nil {
 				return bytes, warnings, fmt.Errorf("domains: %w", err)
 			}
@@ -1647,20 +1773,25 @@ func cpanelRestoreCallback(
 						continue
 					}
 					local, mdom := addr[:at], addr[at+1:]
-					if _, mrErr := restoreAgent.Call(ctx, "migration.rsync_remote_home", map[string]any{
-						"port":        srcSSHPort(job),
-						"job_id":      job.ID,
-						"src_account": p.parsed.SourceUser,
-						"src_root":    "/var/qmail/mailnames",
-						"host":        job.SourceHost,
-						"ssh_user":    remoteSSHUser,
-						"secret_path": secretPath,
-						"src_path":    srcMaildir,
-						"dest_path":   filepath.Join(destMailRoot, mdom, local),
-						"dest_user":   p.targetUsername,
-					}); mrErr != nil {
+					mrRaw, mrErr := restoreAgent.Call(ctx, "migration.rsync_remote_home", map[string]any{
+						"port":              srcSSHPort(job),
+						"job_id":            job.ID,
+						"src_account":       p.parsed.SourceUser,
+						"src_root":          "/var/qmail/mailnames",
+						"host":              job.SourceHost,
+						"ssh_user":          remoteSSHUser,
+						"secret_path":       secretPath,
+						"expected_host_key": job.ExpectedHostKey,
+						"src_path":          srcMaildir,
+						"dest_path":         filepath.Join(destMailRoot, mdom, local),
+						"dest_user":         p.targetUsername,
+					})
+					if mrErr != nil {
 						warnings = append(warnings, fmt.Sprintf("mail_rsync: %s: %v", addr, mrErr))
 						continue
+					}
+					if note := rsyncPartialNote("mail_rsync: "+addr, mrRaw); note != "" {
+						warnings = append(warnings, note)
 					}
 					mboxCount++
 				}
@@ -1702,19 +1833,24 @@ func cpanelRestoreCallback(
 					}
 					local, mdom := addr[:at], addr[at+1:]
 					destPath := filepath.Join(destMailRoot, mdom, local)
-					if _, mrErr := restoreAgent.Call(ctx, "migration.rsync_remote_home", map[string]any{
-						"port":        srcSSHPort(job),
-						"job_id":      job.ID,
-						"src_account": "vmail",
-						"host":        job.SourceHost,
-						"ssh_user":    remoteSSHUser,
-						"secret_path": secretPath,
-						"src_path":    srcMaildir,
-						"dest_path":   destPath,
-						"dest_user":   p.targetUsername,
-					}); mrErr != nil {
+					mrRaw, mrErr := restoreAgent.Call(ctx, "migration.rsync_remote_home", map[string]any{
+						"port":              srcSSHPort(job),
+						"job_id":            job.ID,
+						"src_account":       "vmail",
+						"host":              job.SourceHost,
+						"ssh_user":          remoteSSHUser,
+						"secret_path":       secretPath,
+						"expected_host_key": job.ExpectedHostKey,
+						"src_path":          srcMaildir,
+						"dest_path":         destPath,
+						"dest_user":         p.targetUsername,
+					})
+					if mrErr != nil {
 						warnings = append(warnings, fmt.Sprintf("mail_rsync: %s: %v", addr, mrErr))
 						continue
+					}
+					if note := rsyncPartialNote("mail_rsync: "+addr, mrRaw); note != "" {
+						warnings = append(warnings, note)
 					}
 					mboxCount++
 				}
@@ -1725,8 +1861,30 @@ func cpanelRestoreCallback(
 			}
 		}
 
+		// The cPanel/WHM SSH pull's ~/mail copy ran before the domains (above).
 		if plan.Mailboxes {
-			mailRes, err := cpanel.ImportMailboxes(ctx, p.parsed, restoreAgent, job.ID, mbRepo, domainsRepo, preserve.Credentials, p.targetUsername)
+			// The same pull leaves out <home>/etc/<domain>/shadow, so every
+			// mailbox got a new password even with --preserve-source-state.
+			// Copy just those files; the import reads them and they are
+			// removed as soon as it is over (dropMailShadow, deferred as a
+			// backstop).
+			if cpanelMailCrit == "" {
+				shadowDir, unreadable, shadowLines, notCopied := cpanelPullMailShadow(ctx, restoreAgent.Call, job, p.parsed.SourceUser, preserve.Credentials)
+				warnings = append(warnings, shadowLines...)
+				p.parsed.MailShadowUnreadable = unreadable
+				p.parsed.MailShadowNotCopied = notCopied
+				if shadowDir != "" {
+					p.parsed.MailShadowDir = shadowDir
+					defer func() { _ = dropMailShadow(p.parsed) }()
+				}
+			}
+		}
+
+		if plan.Mailboxes {
+			mailRes, err := cpanel.ImportMailboxes(ctx, p.parsed, restoreAgent, job.ID, mbRepo, domainsRepo, preserve.Credentials, p.targetUsername, p.targetUserID)
+			if line := dropMailShadow(p.parsed); line != "" {
+				warnings = append(warnings, line)
+			}
 			if err != nil {
 				return bytes, warnings, fmt.Errorf("mailboxes: %w", err)
 			}
@@ -1746,7 +1904,14 @@ func cpanelRestoreCallback(
 
 		// M35.8 P3: per-domain custom SSL certs from apache_tls/.
 		if plan.SSL {
-			sslRes, err := cpanel.ImportSSL(ctx, restoreAgent, p.parsed, preserve.SSL)
+			sslRes, err := cpanel.ImportSSL(ctx, cpanel.SSLImport{
+				Agent:    restoreAgent,
+				Domains:  domainsRepo,
+				Certs:    sslCertsRepo,
+				UserID:   p.targetUserID,
+				Preserve: preserve.SSL,
+				Now:      time.Now,
+			}, p.parsed)
 			if err != nil {
 				return bytes, warnings, fmt.Errorf("ssl: %w", err)
 			}
@@ -1770,8 +1935,9 @@ func cpanelRestoreCallback(
 		for _, dr := range p.parsed.DocRoots {
 			appDocroots = append(appDocroots, dr)
 		}
+		appRoots := appConfigRoots(appDocroots, p.parsed)
 		if plan.Websites {
-			appRes, aerr := cpanel.ImportAppConfigs(ctx, restoreAgent, p.targetUserID, p.targetUsername, dbsRes.Credentials, appDocroots)
+			appRes, aerr := cpanel.ImportAppConfigs(ctx, restoreAgent, p.targetUserID, p.targetUsername, dbsRes.Credentials, appRoots)
 			if aerr != nil {
 				warnings = append(warnings, fmt.Sprintf("appconfigs: %v", aerr))
 			} else {
@@ -1790,7 +1956,7 @@ func cpanelRestoreCallback(
 		// skipped for want of credentials — the shadow does not care whether
 		// the database was re-credentialed.
 		if plan.Websites {
-			shadowRes := cpanel.QuarantineShadowingIndexHTML(ctx, restoreAgent, p.targetUserID, p.targetUsername, appDocroots)
+			shadowRes := cpanel.QuarantineShadowingIndexHTML(ctx, restoreAgent, p.targetUserID, p.targetUsername, appRoots)
 			warnings = append(warnings, fmt.Sprintf(
 				"index_shadow: quarantined=%d flagged=%d",
 				len(shadowRes.Quarantined), len(shadowRes.Flagged)))
@@ -2013,17 +2179,92 @@ func migrationSSHUser(job *models.MigrationJob) string {
 	// pull forced root via --ssh-user, but the import's analyze inherited the
 	// subscription and died at `stage analyze: connect: plesk.Connect … [none
 	// publickey]` on a source where the account is not an SSH principal.
+	//
+	// WHM (whm_pkgacct) is the same case again. The wizard discovers accounts
+	// with `whmapi1 listaccts` and the pull runs pkgacct, both over the
+	// operator's WHM ROOT session (pull-source is kicked with ssh_user=root);
+	// SourceUser is the picked cPanel account, not the login. Dialing the
+	// account with root's credentials fails, and an account whose shell is
+	// cPanel's noshell can never be an rsync login at all — so the analyze stage
+	// and every docroot/mail rsync of a WHM job failed after a good pull.
 	switch job.SourceKind {
 	case models.MigrationSourceHestia,
 		models.MigrationSourceCloudPanel,
 		models.MigrationSourceCyberPanel,
-		models.MigrationSourcePlesk:
+		models.MigrationSourcePlesk,
+		models.MigrationSourceWHMpkgacct:
 		return "root"
 	}
 	if job.SourceUser != "" {
 		return job.SourceUser
 	}
 	return "root"
+}
+
+// agentCallFunc is the one agent call the cPanel pull mail leg makes;
+// (*agent.Client).Call satisfies it, and tests pass a recorder.
+type agentCallFunc func(ctx context.Context, command string, params any) (json.RawMessage, error)
+
+// cpanelPullMail copies the source account's ~/mail tree for a cPanel or WHM
+// SSH pull into /home/<target>/mail and returns that path as the MailRoot for
+// ImportMailboxes. The pull runs pkgacct --skiphomedir, which leaves the
+// Maildirs out of the tarball, so without this leg the pull migrated no mail.
+//
+// It does nothing for other source kinds, and nothing for an offline restore
+// (SourceHost == ""), whose full cpmove already carries homedir/mail. The
+// agent's JAB-45 guard scopes the source path to /home/<srcUser>.
+//
+// A failed copy is returned as a critical, not a warning: it means every
+// mailbox of the account is lost, which must not end as a clean "done".
+//
+// Returns the new MailRoot ("" when nothing was copied), lines for the run
+// summary, and a critical message ("" when none).
+func cpanelPullMail(ctx context.Context, call agentCallFunc, job *models.MigrationJob, srcUser, targetUser string) (string, []string, string) {
+	if job == nil || job.SourceHost == "" {
+		return "", nil, ""
+	}
+	if job.SourceKind != models.MigrationSourceCpanel && job.SourceKind != models.MigrationSourceWHMpkgacct {
+		return "", nil, ""
+	}
+	if srcUser == "" || srcUser == "." || srcUser == ".." || strings.ContainsAny(srcUser, "/\x00") {
+		return "", nil, fmt.Sprintf("mail_rsync: source account %q is not a valid cPanel user — ~/mail not copied, no mailboxes migrated", srcUser)
+	}
+	// srcUser is read from the pulled tarball; job.SourceUser is the account the
+	// operator picked. They must agree before a root rsync reads /home/<srcUser>.
+	if srcUser != job.SourceUser {
+		return "", nil, fmt.Sprintf("security: tarball account %q does not match the job's source account %q — ~/mail not copied, no mailboxes migrated", srcUser, job.SourceUser)
+	}
+	src := "/home/" + srcUser + "/mail"
+	dest := filepath.Join("/home", targetUser, "mail")
+	raw, err := call(ctx, "migration.rsync_remote_home", map[string]any{
+		"port":              srcSSHPort(job),
+		"job_id":            job.ID,
+		"src_account":       srcUser,
+		"host":              job.SourceHost,
+		"ssh_user":          migrationSSHUser(job),
+		"secret_path":       fmt.Sprintf("/etc/jabali-panel/migration-secrets/%s.env", job.ID),
+		"expected_host_key": job.ExpectedHostKey,
+		"src_path":          src,
+		"dest_path":         dest,
+		"dest_user":         targetUser,
+	})
+	if err != nil {
+		return "", nil, fmt.Sprintf("mail_rsync: copying %s from the source failed — no mailboxes migrated: %v", src, err)
+	}
+	var rs struct {
+		BytesCopied int64 `json:"bytes_copied"`
+		Files       int64 `json:"files"`
+	}
+	_ = json.Unmarshal(raw, &rs)
+	lines := []string{fmt.Sprintf(
+		"mail: rsynced %s -> %s (bytes=%d files=%d; cPanel pull ships no homedir)",
+		src, dest, rs.BytesCopied, rs.Files)}
+	// A live inbox changes during the copy (rsync exit 24): the rest is copied
+	// and imported, and the summary says what was left for a re-run.
+	if note := rsyncPartialNote("mail_rsync: "+src, raw); note != "" {
+		lines = append(lines, note)
+	}
+	return dest, lines, ""
 }
 
 func cpanelAnalyzeCallback(jobsRepo repository.MigrationJobRepository) migrate.StageCallback {
@@ -2397,6 +2638,35 @@ var pleskSystemExcludes = []string{
 	"/bin", "/dev", "/etc", "/lib", "/lib64", "/sbin", "/usr", "/var", "/tmp",
 }
 
+// nestedDocrootExcludes returns, for each source docroot in srcPaths, the
+// rsync excludes of the other docroots nested inside it, anchored to its
+// transfer root ("/<rel>/"). cPanel puts an addon domain's docroot inside the
+// main one (public_html/<addon>), and each site is copied to its own docroot:
+// without these the main site's copy carried every addon a second time, a
+// stale copy served under the main domain's path. The tarball restore
+// (cpanel.ImportHomeSplit) already leaves nested docroots out.
+func nestedDocrootExcludes(srcPaths []string) [][]string {
+	out := make([][]string, len(srcPaths))
+	for i, outer := range srcPaths {
+		outer = filepath.Clean(outer)
+		for j, inner := range srcPaths {
+			if i == j {
+				continue
+			}
+			rel, err := filepath.Rel(outer, filepath.Clean(inner))
+			if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, "../") {
+				continue
+			}
+			ex := "/" + rel + "/"
+			if !slices.Contains(out[i], ex) {
+				out[i] = append(out[i], ex)
+			}
+		}
+		sort.Strings(out[i])
+	}
+	return out
+}
+
 // pleskExtraExcludes builds the --exclude list for the vhost-extra rsync
 // (GH #429 follow-up): every already-rsynced docroot, expressed RELATIVE to
 // the vhost root, plus the Plesk system dirs. A docroot outside the vhost
@@ -2412,4 +2682,86 @@ func pleskExtraExcludes(vhostRoot string, docroots []string) []string {
 		out = append(out, "/"+rel)
 	}
 	return out
+}
+
+// registerImportedApps adds the application_installs rows for the WordPress /
+// Joomla / Drupal / Magento sites an import brought over, the rows a fresh
+// install or `jabali app scan` gives them; without them the panel lists none
+// of the account's apps. Best-effort: the account is restored either way.
+func registerImportedApps(ctx context.Context, out io.Writer, ag agent.AgentInterface, domains appScanDomains, installs appScanInstalls, u *models.User) {
+	sctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	scanned, added, report, err := registerScannedApps(sctx, ag, domains, installs, u, u.Email)
+	if err != nil {
+		fmt.Fprintf(out, "warning: apps not registered: %v (run: jabali app scan --user %s)\n", err, *u.Username)
+		return
+	}
+	fmt.Fprintf(out, "apps: %d found, %d registered\n", scanned, added)
+	fctx, fcancel := context.WithTimeout(ctx, 10*time.Minute)
+	defer fcancel()
+	for _, r := range report {
+		if r.Action != "added" && r.Action != "skipped_already_present" {
+			fmt.Fprintf(out, "  apps: %s %s/%s not registered: %s\n", r.AppType, r.Domain, r.Subdirectory, r.Action)
+			continue
+		}
+		if r.AppType == "wordpress" {
+			fixImportedUploadPath(fctx, out, ag, *u.Username, r)
+		}
+	}
+}
+
+// fixImportedUploadPath clears a WordPress upload_path that still names the
+// source server's folder (cPanel keeps an addon site's as
+// /home/<u>/public_html/<addon>/wp-content/uploads), which otherwise sends
+// media uploads and generated CSS to a directory that does not exist here.
+// The agent decides, and changes nothing it cannot tell is stale.
+func fixImportedUploadPath(ctx context.Context, out io.Writer, ag agent.AgentInterface, username string, r appScanRow) {
+	site := strings.TrimSuffix(r.Domain+"/"+r.Subdirectory, "/")
+	cctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	raw, err := ag.Call(cctx, "wordpress.upload_path_fix", map[string]any{
+		"os_user": username,
+		"path":    filepath.Join("/home", username, "domains", r.Domain, "public_html", r.Subdirectory),
+	})
+	if err != nil {
+		fmt.Fprintf(out, "  wordpress %s: upload_path not checked: %v\n", site, err)
+		return
+	}
+	var res struct {
+		Before string `json:"before"`
+		Action string `json:"action"`
+		Reason string `json:"reason"`
+	}
+	if jErr := json.Unmarshal(raw, &res); jErr != nil {
+		fmt.Fprintf(out, "  wordpress %s: upload_path not checked: %v\n", site, jErr)
+		return
+	}
+	switch res.Action {
+	case "cleared":
+		fmt.Fprintf(out, "  wordpress %s: upload_path %s was the old server's folder; cleared, so uploads go to the site's own wp-content/uploads\n", site, res.Before)
+	case "kept":
+		fmt.Fprintf(out, "  wordpress %s: upload_path %s left as is (%s); check that media uploads work\n", site, res.Before, res.Reason)
+	}
+}
+
+// migrationPackageID is the package a migration gives the user it creates:
+// the target package when one is named, else the server's default package
+// (Server Settings → General), else none. fromDefault reports the second case.
+func migrationPackageID(ctx context.Context, target string, settings interface {
+	Get(context.Context) (*models.ServerSettings, error)
+}) (id string, fromDefault bool, err error) {
+	if target != "" {
+		return target, false, nil
+	}
+	s, err := settings.Get(ctx)
+	if errors.Is(err, repository.ErrNotFound) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("read the default package for migrations: %w", err)
+	}
+	if s.DefaultPackageID == nil || *s.DefaultPackageID == "" {
+		return "", false, nil
+	}
+	return *s.DefaultPackageID, true, nil
 }

@@ -67,6 +67,12 @@ type phpPoolApplyParams struct {
 	// step-debug/remote-connect. Requires xdebug.so installed; the agent refuses
 	// to enable it otherwise so the master can't crash-loop on a missing .so.
 	XdebugEnabled bool `json:"xdebug_enabled,omitempty"`
+	// Sites are the domains bound to this pool (GH #2680). Each gets its own
+	// pool section and socket; the account section keeps its own socket.
+	Sites []poolSite `json:"sites"`
+	// ProcessMax is the master-wide process.max (GH #2680): the account's
+	// pm.max_children, so the sites' caps share the same total.
+	ProcessMax uint32 `json:"process_max"`
 }
 
 // phpExtNameRE bounds an extension name to a safe module identifier before it is
@@ -83,6 +89,23 @@ type KV struct {
 type phpPoolApplyResponse struct {
 	SocketPath string `json:"socket_path"`
 	PoolName   string `json:"pool_name"`
+}
+
+// defaultRequestTerminateTimeoutSeconds is what a pool's request_terminate_timeout
+// of 0 renders as. nginx gives up on a PHP request after fastcgi_read_timeout
+// (60 s, 300 s on Nextcloud vhosts), but FPM keeps running it, and
+// max_execution_time counts only CPU time, so a worker blocked on a lock or the
+// network never ends; enough of them leave the site with no free worker. This
+// ends such a request a little after the longest nginx wait.
+const defaultRequestTerminateTimeoutSeconds = 330
+
+// requestTerminateTimeout is the pool's request_terminate_timeout: its own value,
+// or the default when the panel sends 0.
+func requestTerminateTimeout(seconds uint32) uint32 {
+	if seconds == 0 {
+		return defaultRequestTerminateTimeoutSeconds
+	}
+	return seconds
 }
 
 // phpPoolSpecTemplate represents the template data for rendering the pool config.
@@ -117,7 +140,7 @@ var phpPoolUsernameRegex = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
 // regex that also permits the "-php<X.Y>" versioned suffix (dot + hyphen).
 // Panel constructs slugs as "<user>-php<version>"; the regex is defense in
 // depth against a malformed slug ever reaching a filesystem path.
-var phpPoolSlugRegex = regexp.MustCompile(`^[a-z][a-z0-9_.-]{0,63}$`)
+var phpPoolSlugRegex = regexp.MustCompile(`^[a-z][a-z0-9_.-]{0,79}$`)
 
 // adminValueAllowlist is the set of allowed php_admin_value directives.
 var adminValueAllowlist = map[string]bool{
@@ -217,6 +240,14 @@ func validatePoolIniOverrides(values, flags []KV) *agentwire.AgentError {
 				Message: fmt.Sprintf("admin_value %s: value contains a control character", av.Name),
 			}
 		}
+		// OPcache sizing goes into an ini file the master reads at startup
+		// (GH #2466): only a plain size, count or JIT mode word.
+		if !validOpcacheStartupValue(av.Name, av.Value) {
+			return &agentwire.AgentError{
+				Code:    agentwire.CodeInvalidArgument,
+				Message: fmt.Sprintf("admin_value %s: invalid value %q", av.Name, av.Value),
+			}
+		}
 	}
 
 	// Validate admin_flags directives and values.
@@ -312,6 +343,11 @@ func restartOrReloadUserFPM(ctx context.Context, username string, oldVersion, ne
 	}
 
 	serviceName := fmt.Sprintf("jabali-fpm@%s.service", username)
+	// A dedicated master that systemd gave up on (start limit) refuses both
+	// reload and restart until its failure is cleared (GH #2680 C).
+	if dedicatedMasterSlugRE.MatchString(username) {
+		_ = execCommandContext(ctx, "systemctl", "reset-failed", serviceName).Run()
+	}
 
 	// Try reload if versions match and oldVersion is not empty.
 	if oldVersion == newVersion && oldVersion != "" {
@@ -384,7 +420,7 @@ func writeVersionPinFile(username, version string) error {
 }
 
 // writePerUserFPMConfig writes the per-user FPM config that includes only this user's pool.
-func writePerUserFPMConfig(username, version string) error {
+func writePerUserFPMConfig(username, version string, processMax uint32) error {
 	fpmConfRoot := os.Getenv("JABALI_FPM_CONFIG_ROOT")
 	if fpmConfRoot == "" {
 		fpmConfRoot = "/etc/jabali-panel/fpm"
@@ -396,14 +432,23 @@ func writePerUserFPMConfig(username, version string) error {
 	fpmConfPath := filepath.Join(fpmConfRoot, username+".conf")
 	poolConfigPath := fmt.Sprintf("/etc/php/%s/fpm/pool.d/jabali-%s.conf", version, username)
 
+	// process.max caps the workers of all pools in this master (GH #2680).
+	processMaxLine := ""
+	if processMax > 0 {
+		processMaxLine = fmt.Sprintf("process.max = %d\n", processMax)
+	}
+
 	confContent := fmt.Sprintf(`[global]
 pid = /run/php/jabali-%s/fpm.pid
 error_log = /var/log/php-fpm-%s.log
 daemonize = no
-
+; A reload lets running requests finish for up to 10 s (GH #2680). At the
+; default 0 they were left hanging; the account's sites wait at most this long.
+process_control_timeout = 10s
+%s
 ; Include only this user's pool file — prevents multi-master-loads-all-pools bug.
 include=%s
-`, username, username, poolConfigPath)
+`, username, username, processMaxLine, poolConfigPath)
 
 	if err := os.WriteFile(fpmConfPath, []byte(confContent), 0644); err != nil {
 		return fmt.Errorf("failed to write per-user fpm config: %w", err)
@@ -546,7 +591,30 @@ func phpPoolApplyHandler(ctx context.Context, params json.RawMessage) (any, erro
 			Message: "invalid slug format",
 		}
 	}
+	// A slug must belong to this account: a dedicated master of another user
+	// would otherwise be written under this user's name (GH #2680).
+	if usernameForSlug(slug) != p.Username {
+		return nil, &agentwire.AgentError{
+			Code:    agentwire.CodeInvalidArgument,
+			Message: "slug does not belong to this username",
+		}
+	}
 	isVersioned := slug != p.Username
+
+	for _, s := range p.Sites {
+		if !ulidRE.MatchString(strings.ToUpper(s.ID)) {
+			return nil, &agentwire.AgentError{
+				Code:    agentwire.CodeInvalidArgument,
+				Message: "invalid site id",
+			}
+		}
+		if s.MaxChildren == 0 {
+			return nil, &agentwire.AgentError{
+				Code:    agentwire.CodeInvalidArgument,
+				Message: "site max_children must be > 0",
+			}
+		}
+	}
 
 	poolDir := fmt.Sprintf("/etc/php/%s/fpm/pool.d/", p.PHPVersion)
 	if info, err := os.Stat(poolDir); err != nil || !info.IsDir() {
@@ -747,6 +815,10 @@ func phpPoolApplyHandler(ctx context.Context, params json.RawMessage) (any, erro
 		slowlogPath = filepath.Join(logsDir, name)
 	}
 
+	// OPcache sizing is read by the master at startup, not from the pool
+	// (GH #2466): it goes into the slug's own ini below, not the pool conf.
+	poolValues, opcacheStartup := splitOpcacheStartupValues(p.AdminValues)
+
 	spec := phpPoolSpecTemplate{
 		PoolName:                       poolName,
 		User:                           p.Username,
@@ -759,10 +831,10 @@ func phpPoolApplyHandler(ctx context.Context, params json.RawMessage) (any, erro
 		PmMinSpareServers:              p.PmMinSpareServers,
 		PmMaxSpareServers:              p.PmMaxSpareServers,
 		PmMaxRequests:                  p.PmMaxRequests,
-		RequestTerminateTimeoutSeconds: p.RequestTerminateTimeoutSeconds,
+		RequestTerminateTimeoutSeconds: requestTerminateTimeout(p.RequestTerminateTimeoutSeconds),
 		SlowlogTimeoutSeconds:          slowlogTimeout,
 		SlowlogPath:                    slowlogPath,
-		AdminValues:                    p.AdminValues,
+		AdminValues:                    poolValues,
 		AdminFlags:                     p.AdminFlags,
 		DisableFunctions:               disableFunctions,
 	}
@@ -791,8 +863,8 @@ func phpPoolApplyHandler(ctx context.Context, params json.RawMessage) (any, erro
 		spec.AdminValues = merged
 	}
 
-	var buf strings.Builder
-	if err := tmpl.Execute(&buf, spec); err != nil {
+	conf, siteSockets, keptDedicated, err := renderPoolSectionsEx(tmpl, spec, p.Sites)
+	if err != nil {
 		return nil, &agentwire.AgentError{
 			Code:    agentwire.CodeInternal,
 			Message: fmt.Sprintf("failed to render pool template: %v", err),
@@ -800,7 +872,7 @@ func phpPoolApplyHandler(ctx context.Context, params json.RawMessage) (any, erro
 	}
 
 	// Write the pool config file.
-	if err := os.WriteFile(poolConfigPath, []byte(buf.String()), 0644); err != nil {
+	if err := os.WriteFile(poolConfigPath, []byte(conf), 0644); err != nil {
 		return nil, &agentwire.AgentError{
 			Code:    agentwire.CodeInternal,
 			Message: fmt.Sprintf("failed to write pool config: %v", err),
@@ -808,7 +880,9 @@ func phpPoolApplyHandler(ctx context.Context, params json.RawMessage) (any, erro
 	}
 
 	// Write the per-user FPM config (includes only this user's pool).
-	if err := writePerUserFPMConfig(slug, p.PHPVersion); err != nil {
+	// process.max = the sent budget + the caps of kept dedicated sections
+	// (GH #2680 decision 2): the account shrinks only after the vhost flipped.
+	if err := writePerUserFPMConfig(slug, p.PHPVersion, p.ProcessMax+keptDedicated); err != nil {
 		return nil, &agentwire.AgentError{
 			Code:    agentwire.CodeInternal,
 			Message: fmt.Sprintf("failed to write per-user fpm config: %v", err),
@@ -864,6 +938,12 @@ func phpPoolApplyHandler(ctx context.Context, params json.RawMessage) (any, erro
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: pderr.Error()}
 	}
 
+	// GH #2466: the pool's OPcache sizing, in the slug's scan dir.
+	opcacheChanged, operr := applyPoolOpcacheIni(p.PHPVersion, slug, opcacheStartup)
+	if operr != nil {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: operr.Error()}
+	}
+
 	// Restart or reload the slug's FPM service.
 	if err := restartOrReloadUserFPM(ctx, slug, oldVersion, p.PHPVersion); err != nil {
 		return nil, &agentwire.AgentError{
@@ -871,11 +951,14 @@ func phpPoolApplyHandler(ctx context.Context, params json.RawMessage) (any, erro
 			Message: err.Error(),
 		}
 	}
+	// Sockets of sites that left the pool go once the master has dropped them.
+	pruneSiteSockets(filepath.Dir(socketPath), siteSockets)
 
 	// A changed Xdebug state needs a FULL restart — a USR2 reload (which
 	// restartOrReloadUserFPM may have done for an unchanged version) never
-	// re-reads a zend_extension.
-	if xdebugChanged && os.Getenv("JABALI_PHP_POOL_SKIP_RELOAD") == "" {
+	// re-reads a zend_extension. Changed OPcache sizing likewise: the
+	// master sizes its shared memory only when it starts.
+	if (xdebugChanged || opcacheChanged) && os.Getenv("JABALI_PHP_POOL_SKIP_RELOAD") == "" {
 		_ = execCommandContext(ctx, "systemctl", "restart", fmt.Sprintf("jabali-fpm@%s.service", slug)).Run()
 	}
 
