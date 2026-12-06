@@ -212,9 +212,10 @@ type advisoryState struct {
 	// Fixed: HEAD contains one of jabali.fixed_in.
 	Fixed bool `json:"fixed,omitempty"`
 	// The *Done flags mean the action ran, or the admin was told how to run it.
-	AptDone       bool `json:"apt_done,omitempty"`
-	UpdateDone    bool `json:"update_done,omitempty"`
-	ConvergerDone bool `json:"converger_done,omitempty"`
+	AptDone        bool `json:"apt_done,omitempty"`
+	UpdateDone     bool `json:"update_done,omitempty"`
+	ConvergerDone  bool `json:"converger_done,omitempty"`
+	YaseirNotified bool `json:"yaseir_notified,omitempty"`
 	// Unsent holds alert lines whose notification could not be queued yet.
 	Unsent []string `json:"unsent,omitempty"`
 }
@@ -229,6 +230,7 @@ const securityOffNote = "Security advisories do not apply automatically on this 
 // securityFeedHost is the server as an advisory sees it.
 type securityFeedHost struct {
 	Now             func() time.Time
+	YaseirManaged   bool // panel updates must be merged into the Yaseir release
 	AptEnabled      bool // OS security auto-updates (Updates page)
 	SecurityEnabled bool // apply security advisories automatically (Updates page)
 	OnStable        bool // release channel is stable
@@ -247,8 +249,18 @@ func processAdvisory(h securityFeedHost, adv securityAdvisory, st *advisoryState
 	if st.FirstSeen.IsZero() {
 		st.FirstSeen = h.Now()
 		if pub, err := time.Parse("2006-01-02", adv.Published); err == nil && st.FirstSeen.Sub(pub) > securityAdvisoryMaxAge {
-			st.Ignored = true
+			if h.YaseirManaged && adv.Jabali != nil {
+				// A managed build can lag behind upstream; do not replay an
+				// old OS update, but do report the panel advisory.
+				st.AptDone = true
+			} else {
+				st.Ignored = true
+			}
 		}
+	}
+	if st.Ignored && h.YaseirManaged && adv.Jabali != nil && !st.YaseirNotified {
+		st.Ignored = false
+		st.AptDone = true
 	}
 	if st.Ignored {
 		return nil
@@ -269,8 +281,18 @@ func processAdvisory(h securityFeedHost, adv securityAdvisory, st *advisoryState
 			}
 		}
 	}
-	if adv.Jabali != nil && !st.Fixed {
-		if headContainsAny(h.Git, adv.Jabali.FixedIn) {
+	if adv.Jabali != nil {
+		if h.YaseirManaged {
+			// Checkout HEAD may not identify the binaries in a managed build.
+			// Never claim the fix was applied just because Git contains it.
+			st.Fixed = false
+			if !st.YaseirNotified {
+				st.YaseirNotified = true
+				lines = append(lines, "Yaseir-managed panel: review this security fix and include it in a tested Yaseir release; automatic application has not been verified.")
+			}
+		} else if st.Fixed {
+			// Upstream already verified this advisory.
+		} else if headContainsAny(h.Git, adv.Jabali.FixedIn) {
 			st.Fixed = true
 		} else {
 			lines = append(lines, jabaliAdvisoryAction(h, adv, st)...)

@@ -17,6 +17,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/crowdsecctl"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/yaseirbuild"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/db"
 )
 
@@ -87,6 +88,9 @@ func newUpdateCmd() *cobra.Command {
 }
 
 func runUpdate(cmd *cobra.Command, args []string) (retErr error) {
+	if yaseirbuild.Managed {
+		return fmt.Errorf("this Yaseir-managed panel cannot use jabali self-update; merge and deploy a tested Yaseir release")
+	}
 	// Must run as root to install binaries and restart services.
 	if os.Geteuid() != 0 {
 		return fmt.Errorf("jabali update must run as root (try: sudo jabali-panel update)")
