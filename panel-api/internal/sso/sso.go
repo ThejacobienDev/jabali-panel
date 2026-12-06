@@ -94,6 +94,11 @@ func (s *Service) EnsureShadow(ctx context.Context, userID string) error {
 			First(&currentUser, "id = ?", userID).Error; err != nil {
 			return fmt.Errorf("select for update: %w", err)
 		}
+		// The pre-transaction read can be stale if suspension committed while
+		// we waited for the row lock. Never create or unlock a suspended owner.
+		if currentUser.Suspended {
+			return ErrAccountSuspended
+		}
 
 		// If shadow account exists, just return nil
 		if currentUser.MysqladminUsername != nil {
@@ -228,4 +233,3 @@ func (s *Service) MintToken(ctx context.Context, userID, databaseID string, dbNa
 
 	return plaintextToken, nil
 }
-

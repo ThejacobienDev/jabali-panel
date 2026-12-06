@@ -75,6 +75,11 @@ func (s *AdminerService) EnsurePgShadow(ctx context.Context, userID string) erro
 			First(&current, "id = ?", userID).Error; err != nil {
 			return fmt.Errorf("select for update: %w", err)
 		}
+		// Recheck under the row lock: suspension may have committed after the
+		// initial lookup but before this transaction acquired the lock.
+		if current.Suspended {
+			return ErrAccountSuspended
+		}
 		if current.PgadminUsername != nil {
 			if current.PgadminPasswordEnc == nil {
 				return errors.New("pg shadow account exists but password is null")
