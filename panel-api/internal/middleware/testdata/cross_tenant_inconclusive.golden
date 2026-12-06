@@ -5,11 +5,14 @@ DELETE /api/v1/files  A=400 path_required  B=400 path_required
 DELETE /api/v1/forwarders/:id  A=404 domain_scoped_forwarder  B=404 domain_scoped_forwarder
 DELETE /api/v1/me/api-tokens/:id  A=403 token_cannot_manage_tokens  B=403 token_cannot_manage_tokens
 DELETE /api/v1/me/backup-schedules/:id  A=404 schedule_not_found  B=404 schedule_not_found
+DELETE /api/v1/me/backups/:id/verified  A=400 invalid_verified_delete  B=400 invalid_verified_delete
 DELETE /api/v1/me/notifications/channels/:id  A=403 token_cannot_manage_tokens  B=403 token_cannot_manage_tokens
 DELETE /api/v1/me/notifications/routes/:id  A=403 token_cannot_manage_tokens  B=403 token_cannot_manage_tokens
 DELETE /api/v1/notifications/webpush/subscribe  A=422 endpoint required  B=422 endpoint required
 DELETE /api/v1/shared-resources/:rid  A=500 internal  B=500 internal
 DELETE /api/v1/shared-resources/:rid/scanner  A=500 internal  B=500 internal
+GET /api/v1/applications/:id/wp-inventory  A=404 install_not_found  B=404 install_not_found
+GET /api/v1/applications/:id/wp-plugin-files-delete-v1/:requestId  A=404 install_not_found  B=404 install_not_found
 GET /api/v1/branding/logo/:variant  A=400 variant must be light or dark  B=400 variant must be light or dark
 GET /api/v1/docker-apps  A=403 docker_tenant_not_enabled  B=403 docker_tenant_not_enabled
 GET /api/v1/docker-apps/:id  A=403 docker_tenant_not_enabled  B=403 docker_tenant_not_enabled
@@ -50,6 +53,9 @@ PATCH /api/v1/me/notifications/channels/:id  A=403 token_cannot_manage_tokens  B
 PATCH /api/v1/shared-resources/:rid  A=500 internal  B=500 internal
 POST /api/v1/applications  A=400 invalid_request  B=400 invalid_request
 POST /api/v1/applications/:id/clone  A=400 invalid_request  B=400 invalid_request
+POST /api/v1/applications/:id/wp-plugin-files-delete-v1  A=404 install_not_found  B=404 install_not_found
+POST /api/v1/applications/:id/wp-plugin-state  A=404 install_not_found  B=404 install_not_found
+POST /api/v1/applications/:id/wp-theme-activate  A=404 install_not_found  B=404 install_not_found
 POST /api/v1/cron  A=400 invalid_request  B=400 invalid_request
 POST /api/v1/database-users  A=400 invalid_request  B=400 invalid_request
 POST /api/v1/database-users/:id/grants  A=400 invalid_request  B=400 invalid_request
@@ -60,6 +66,16 @@ POST /api/v1/docker-apps/:id/restart  A=403 docker_tenant_not_enabled  B=403 doc
 POST /api/v1/docker-apps/:id/start  A=403 docker_tenant_not_enabled  B=403 docker_tenant_not_enabled
 POST /api/v1/docker-apps/:id/stop  A=403 docker_tenant_not_enabled  B=403 docker_tenant_not_enabled
 POST /api/v1/domains  A=422 validation_failed  B=422 validation_failed
+POST /api/v1/domains/:id/files/delete  A=404 domain_not_found  B=403 site_files_unavailable
+POST /api/v1/domains/:id/files/download  A=404 domain_not_found  B=403 site_files_unavailable
+POST /api/v1/domains/:id/files/inspect  A=404 domain_not_found  B=403 site_files_unavailable
+POST /api/v1/domains/:id/files/list  A=404 domain_not_found  B=403 site_files_unavailable
+POST /api/v1/domains/:id/files/mkdir  A=404 domain_not_found  B=403 site_files_unavailable
+POST /api/v1/domains/:id/files/move  A=404 domain_not_found  B=403 site_files_unavailable
+POST /api/v1/domains/:id/files/preview  A=404 domain_not_found  B=403 site_files_unavailable
+POST /api/v1/domains/:id/files/rename  A=404 domain_not_found  B=403 site_files_unavailable
+POST /api/v1/domains/:id/files/save  A=404 domain_not_found  B=403 site_files_unavailable
+POST /api/v1/domains/:id/files/upload  A=404 domain_not_found  B=403 site_files_unavailable
 POST /api/v1/domains/:id/php-pool  A=400 pool_id_or_php_version_required  B=400 pool_id_or_php_version_required
 POST /api/v1/domains/:id/ssl/renew  A=403 forbidden  B=403 forbidden
 POST /api/v1/domains/:id/ssl/retry  A=403 forbidden  B=403 forbidden
