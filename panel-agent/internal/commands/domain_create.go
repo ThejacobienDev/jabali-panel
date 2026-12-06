@@ -293,7 +293,7 @@ const vhostTemplate = `{{define "ownershipgate"}}{{ if .OwnershipGate }}    # GH
     location @yaseir_sso_missing {
 {{ template "wordpress-privacy" . }}        return 404;
     }
-{{define "staticmiss"}}{{ if and .HasPHP (not .RootOverridden) }}
+{{end}}{{define "staticmiss"}}{{ if and .HasPHP (not .RootOverridden) }}
         # A file that isn't on disk goes to the app, as it does with the cache
         # off: plugins serve virtual .js/.ico/images, and .html permalinks are
         # pages. shortcut: a subfolder WordPress's miss reaches the root front

@@ -181,13 +181,11 @@ func userLimitsApplyHandler(ctx context.Context, params json.RawMessage) (any, e
 	if noChange {
 		resp := &userLimitsApplyResponse{Username: p.Username, DropinPath: dropinPath, CgroupApplied: true, QuotaApplied: quotaApplied, NoChange: true}
 		if root == "/etc/systemd/system" {
-			mismatch := convergeLiveLimits(ctx, runCmdFn, p.Username, effective, false)
+			// Verification must re-apply IO: cgroup verification below checks
+			// CPU, memory and tasks, but does not inspect per-device io.max.
+			mismatch := convergeLiveLimits(ctx, runCmdFn, p.Username, effective, verifyCgroup)
 			if verifyCgroup && mismatch != "" {
-				if err := applyActiveUserCgroupLimits(ctx, userCgroupPath(p.Username), effective); err != nil {
-					mismatch = err.Error()
-				} else {
-					mismatch = verifyCgroupState(p.Username, effective, true)
-				}
+				mismatch = fallbackVerifiedCgroup(ctx, userCgroupPath(p.Username), effective, mismatch)
 			}
 			if verifyCgroup && mismatch == "" {
 				mismatch = verifyCgroupState(p.Username, effective, true)
@@ -231,11 +229,7 @@ func userLimitsApplyHandler(ctx context.Context, params json.RawMessage) (any, e
 	if root == "/etc/systemd/system" {
 		mismatch := convergeLiveLimits(ctx, runCmdFn, p.Username, effective, true)
 		if verifyCgroup && mismatch != "" {
-			if err := applyActiveUserCgroupLimits(ctx, userCgroupPath(p.Username), effective); err != nil {
-				mismatch = err.Error()
-			} else {
-				mismatch = verifyCgroupState(p.Username, effective, true)
-			}
+			mismatch = fallbackVerifiedCgroup(ctx, userCgroupPath(p.Username), effective, mismatch)
 		}
 		if verifyCgroup && mismatch == "" {
 			mismatch = verifyCgroupState(p.Username, effective, true)
@@ -392,6 +386,18 @@ func checkUserCgroupMemory(cgroupDir string, memoryLimitMB uint32) error {
 		return fmt.Errorf("active cgroup memory usage exceeds the requested limit")
 	}
 	return nil
+}
+
+// The direct fallback cannot apply or verify IO limits. Retain an IO failure
+// instead of acknowledging a partially applied plan.
+func fallbackVerifiedCgroup(ctx context.Context, cgroupDir string, want limits.EffectiveLimits, mismatch string) string {
+	if strings.Contains(mismatch, "set-property io:") {
+		return mismatch
+	}
+	if err := applyActiveUserCgroupLimits(ctx, cgroupDir, want); err != nil {
+		return mismatch + "; fallback: " + err.Error()
+	}
+	return verifyCgroupDirectory(cgroupDir, want, true)
 }
 
 func applyActiveUserCgroupLimits(ctx context.Context, cgroupDir string, want limits.EffectiveLimits) error {

@@ -40,3 +40,12 @@ func TestUserLimitsApplyActiveCgroup(t *testing.T) {
 	}
 	check("memory.max", "1073741824")
 }
+
+func TestFallbackVerifiedCgroupRetainsIOFailure(t *testing.T) {
+	dir := t.TempDir()
+	want := limits.EffectiveLimits{IOReadMbps: 20}
+	mismatch := "set-property io: permission denied"
+	if got := fallbackVerifiedCgroup(context.Background(), dir, want, mismatch); got != mismatch {
+		t.Fatalf("IO failure must not be acknowledged or hidden, got %q", got)
+	}
+}
