@@ -112,6 +112,8 @@ type AutomationConfig struct {
 	// API keys at once (mailcreds.Sweeper). Optional: nil leaves it to the
 	// reconciler's next tick.
 	MailCredentials userops.MailCredentialSweeper
+	// PythonApps lets billing deletion remove the user's app units immediately.
+	PythonApps repository.PythonAppRepository
 }
 
 // AutomationLimitsReconciler applies the limits for a single billing account.

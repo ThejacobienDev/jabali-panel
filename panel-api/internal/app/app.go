@@ -598,6 +598,7 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				DatabaseUsers:    deps.DatabaseUsers,
 				FtpAccounts:      deps.FtpAccounts,
 				DockerApps:       deps.DockerApps,
+				PythonApps:       deps.PythonApps,
 				KratosClient:     deps.KratosClient,
 				LimitsReconciler: automationLimitsReconciler(deps.Reconciler),
 				DomainTeardowns:  deps.DomainTeardowns,

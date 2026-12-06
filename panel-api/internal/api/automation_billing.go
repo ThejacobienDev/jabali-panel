@@ -89,6 +89,7 @@ func billingDeleteDeps(cfg AutomationConfig) userops.DeleteDeps {
 		Databases:     cfg.Databases,
 		DatabaseUsers: cfg.DatabaseUsers,
 		FtpAccounts:   cfg.FtpAccounts,
+		PythonApps:    cfg.PythonApps,
 	}
 	if cfg.Redis != nil {
 		rdb := cfg.Redis
