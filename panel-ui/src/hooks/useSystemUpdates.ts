@@ -208,6 +208,7 @@ export interface AutoupdateConfig {
   apt_optout_acknowledged?: boolean;
   apt_time: string;
   jabali_enabled: boolean;
+  self_update_managed?: boolean;
   jabali_time: string;
   // Apply Jabali security advisories as soon as the hourly check sees them,
   // independent of jabali_enabled. On by default.

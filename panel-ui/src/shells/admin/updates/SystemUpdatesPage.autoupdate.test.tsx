@@ -87,6 +87,23 @@ beforeEach(() => {
 });
 
 describe("Automatic Updates applies each change (GH #2221)", () => {
+  it("explains managed panel updates and prevents enabling the blocked schedule", async () => {
+    store.cfg = { ...initial, self_update_managed: true };
+    renderPage();
+    expect(await screen.findByText(/Yaseir manages panel updates through tested releases/)).toBeInTheDocument();
+    expect(await rowSwitch("Jabali panel self-update")).toBeDisabled();
+    expect(await rowSwitch("OS security updates")).not.toBeDisabled();
+    expect(screen.getByText(/Panel advisories are reported for review/)).toBeInTheDocument();
+  });
+
+  it("lets a managed host disable an existing self-update schedule", async () => {
+    store.cfg = { ...initial, self_update_managed: true, jabali_enabled: true };
+    renderPage();
+    const sw = await rowSwitch("Jabali panel self-update");
+    expect(sw).not.toBeDisabled();
+    fireEvent.click(sw);
+    await waitFor(() => expect(put).toHaveBeenCalledWith("/admin/updates/autoupdate", expect.objectContaining({ jabali_enabled: false })));
+  });
   it("turning OS security updates off saves it once the risk is confirmed", async () => {
     renderPage();
     fireEvent.click(await rowSwitch("OS security updates"));

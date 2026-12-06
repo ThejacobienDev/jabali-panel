@@ -354,6 +354,7 @@ function StatCards({ state, jabali, jabaliFailed, apt, checking, onCheckNow }: S
 function JabaliPanelCard({ check }: { check: ReturnType<typeof useJabaliCheck> }) {
   const [since, setSince] = useState<string | null>(null);
   const run = useJabaliRun();
+  const auto = useAutoupdateConfig();
   const stop = useJabaliStop();
   const status = useJabaliStatus(since);
 
@@ -403,6 +404,9 @@ function JabaliPanelCard({ check }: { check: ReturnType<typeof useJabaliCheck> }
         </Space>
       }
     >
+      {auto.data?.self_update_managed && (
+        <Alert type="info" showIcon message="Panel updates are managed by Yaseir" description="Review upstream updates and deploy them as a tested Yaseir release." style={{ marginBottom: 12 }} />
+      )}
       <Row gutter={16}>
         <Col span={12}>
           <Text type="secondary">Current Version</Text>
@@ -474,7 +478,7 @@ function JabaliPanelCard({ check }: { check: ReturnType<typeof useJabaliCheck> }
           type="primary"
           icon={<DownloadOutlined />}
           loading={run.isPending}
-          disabled={running || behind === 0}
+          disabled={running || behind === 0 || auto.isLoading || auto.isError || auto.data?.self_update_managed === true}
           onClick={onRun}
         >
           Update now
@@ -1021,7 +1025,7 @@ function AutomaticUpdatesCard() {
               type="warning"
               showIcon
               message="Security advisories do not apply automatically"
-              description="When Jabali publishes a security fix, this server only alerts you. You install the fix with the commands in the alert."
+              description={cfg.self_update_managed ? "Panel advisories are reported for review in a Yaseir release; OS advisory actions are also disabled." : "When Jabali publishes a security fix, this server only alerts you. You install the fix with the commands in the alert."}
             />
           )}
           <Row align="middle" gutter={[12, 12]}>
@@ -1029,8 +1033,9 @@ function AutomaticUpdatesCard() {
               <Text strong>Security advisories</Text>
               <div>
                 <Text type="secondary" style={{ fontSize: 12 }}>
-                  When Jabali publishes a security advisory, apply its fix within the hour: install the patched
-                  packages and update the panel, even with panel self-update off.
+                  {cfg.self_update_managed
+                    ? "OS security updates can be applied automatically. Panel advisories are reported for review and inclusion in a tested Yaseir release."
+                    : "When Jabali publishes a security advisory, apply its fix within the hour: install the patched packages and update the panel, even with panel self-update off."}
                 </Text>
               </div>
             </Col>
@@ -1053,7 +1058,9 @@ function AutomaticUpdatesCard() {
               </Text>
               <div>
                 <Text type="secondary" style={{ fontSize: 12 }}>
-                  Run <code>jabali update</code> automatically on a schedule.
+                  {cfg.self_update_managed
+                    ? "Yaseir manages panel updates through tested releases. Automatic Jabali self-update cannot run; OS updates remain separate."
+                    : <>Run <code>jabali update</code> automatically on a schedule.</>}
                 </Text>
               </div>
             </Col>
@@ -1062,7 +1069,7 @@ function AutomaticUpdatesCard() {
                 format="HH:mm"
                 minuteStep={15}
                 allowClear={false}
-                disabled={!cfg.jabali_enabled || save.isPending}
+                disabled={cfg.self_update_managed || !cfg.jabali_enabled || save.isPending}
                 value={dayjs(cfg.jabali_time, "HH:mm")}
                 onChange={(d) => patch({ jabali_time: d ? d.format("HH:mm") : cfg.jabali_time })}
               />
@@ -1071,6 +1078,7 @@ function AutomaticUpdatesCard() {
               <Switch
                 checked={cfg.jabali_enabled}
                 onChange={(v) => patch({ jabali_enabled: v })}
+                disabled={!!cfg.self_update_managed && !cfg.jabali_enabled}
                 loading={save.isPending}
               />
             </Col>

@@ -41,7 +41,8 @@ export const UpdatesPendingBanner = () => {
   // and then it is not there when it matters.
   if (state.isLoading || state.isError || behind <= 0) return null;
 
-  const enabled = auto.data?.jabali_enabled ?? false;
+  const enabled = !!auto.data?.jabali_enabled && !auto.data?.self_update_managed;
+  const managed = auto.data?.self_update_managed === true;
   const time = auto.data?.jabali_time ?? "04:30";
 
   return (
@@ -60,7 +61,9 @@ export const UpdatesPendingBanner = () => {
       }
       description={
         <Typography.Text>
-          {enabled
+          {managed
+            ? "Review upstream changes and include them in a tested Yaseir release."
+            : enabled
             ? t("dashboard.updates_pending.body_auto", { time })
             : t("dashboard.updates_pending.body")}
         </Typography.Text>
