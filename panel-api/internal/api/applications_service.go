@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/appsecops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
@@ -81,7 +82,18 @@ func newInstallErr(status int, code, detail string) *InstallError {
 // the previous gin handler. The body is deliberately a near-1:1 move
 // — diffing it against the old handler should show only `c.JSON(...);
 // return` → `return nil, newInstallErr(...)` translations.
+// The legacy WordPress route provisions its resources before the staged path.
+func wordpressInstallationBlocked() bool { return true }
+
 func InstallApplication(ctx context.Context, deps ApplicationHandlerConfig, p InstallParams) (*InstallResult, *InstallError) {
+	// Block before database provisioning, install-row creation or async work.
+	// The agent also enforces a fail-closed guard for queued and direct RPCs.
+	if p.AppType == "wordpress" && (p.Subdirectory != "wordpress" || p.UseWWW) {
+		return nil, newInstallErr(http.StatusServiceUnavailable, "wordpress_install_unavailable", "WordPress requires a new /wordpress directory")
+	}
+	if p.AppType != "wordpress" && strings.Trim(p.Subdirectory, "/") == "wordpress" {
+		return nil, newInstallErr(http.StatusConflict, "reserved_install_path", "This path is reserved for staged WordPress installation")
+	}
 	if deps.Apps == nil {
 		// Wiring bug, not user error — fail loud so it shows up in
 		// dev/test. In production this is impossible because
@@ -131,6 +143,9 @@ func InstallApplication(ctx context.Context, deps ApplicationHandlerConfig, p In
 		}
 		return nil, newInstallErr(http.StatusNotFound, "domain_not_found", "")
 	}
+	if p.AppType == "wordpress" && (!domain.OwnershipState.Verified() || !domain.IsEnabled || domain.WebDisabled || domain.IsQuotaSuspended) {
+		return nil, newInstallErr(http.StatusConflict, "wordpress_domain_unavailable", "WordPress requires an enabled, verified domain")
+	}
 
 	// (domain, subdirectory) precheck — at most one app per slot
 	// regardless of app_type. Migration 000046 still includes app_type
@@ -164,6 +179,20 @@ func InstallApplication(ctx context.Context, deps ApplicationHandlerConfig, p In
 	// here too. Operator must unsuspend first.
 	if suspended {
 		return nil, newInstallErr(http.StatusConflict, "user_suspended", "user is suspended — unsuspend before installing applications")
+	}
+	if p.AppType == "wordpress" {
+		if deps.Agent == nil {
+			return nil, newInstallErr(http.StatusServiceUnavailable, "wordpress_staging_unavailable", "WordPress staging unavailable")
+		}
+		if _, err := deps.Agent.Call(ctx, "wordpress.install_preflight", map[string]any{
+			"os_user": osUser, "docroot": domain.DocRoot, "site_url": buildSiteURL(domain.Name, false, p.Subdirectory),
+		}); err != nil {
+			var agentErr *agentwire.AgentError
+			if errors.As(err, &agentErr) && agentErr.Code == agentwire.CodeAlreadyExists {
+				return nil, newInstallErr(http.StatusConflict, "wordpress_destination_occupied", "WordPress requires a new /wordpress directory")
+			}
+			return nil, newInstallErr(http.StatusServiceUnavailable, "wordpress_staging_unavailable", "WordPress staging unavailable")
+		}
 	}
 
 	now := time.Now().UTC()

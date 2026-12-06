@@ -10,12 +10,39 @@ type recPlanAgent struct {
 	method string
 	params map[string]any
 	err    error
+	reply  json.RawMessage
 }
 
 func (a *recPlanAgent) Call(_ context.Context, method string, params any) (json.RawMessage, error) {
 	a.method = method
 	a.params, _ = params.(map[string]any)
+	if a.reply != nil {
+		return a.reply, a.err
+	}
 	return json.RawMessage(`{}`), a.err
+}
+
+func TestLimitsPlan_ExecuteVerified(t *testing.T) {
+	plan := PlanFor(pkgLimits(), nil, true, "/home")
+	for _, tc := range []struct {
+		name, reply string
+		wantError   bool
+	}{
+		{"old agent or inactive", `{"cgroup_applied":true,"quota_applied":true}`, true},
+		{"kernel mismatch", `{"cgroup_verified":true,"cgroup_applied":false,"quota_applied":true}`, true},
+		{"disk quota missing", `{"cgroup_verified":true,"cgroup_applied":true,"quota_applied":false}`, true},
+		{"verified", `{"cgroup_verified":true,"cgroup_applied":true,"quota_applied":true}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			agent := &recPlanAgent{reply: json.RawMessage(tc.reply)}
+			if err := plan.ExecuteVerified(context.Background(), agent, "alice"); (err != nil) != tc.wantError {
+				t.Fatalf("unexpected verification result: %v", err)
+			}
+			if agent.params["verify_cgroup"] != true {
+				t.Fatal("request did not require a cgroup readback")
+			}
+		})
+	}
 }
 
 func pkgLimits() *PackageLimits {

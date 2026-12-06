@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -48,14 +50,16 @@ type userLimitsApplyParams struct {
 	// Panel-api resolves it from limits.QuotaMountFor("/home") on startup
 	// and passes it on every call — we NEVER use `setquota -a` (ADR-0032
 	// §3). Empty string means "skip quota apply" (cgroups-only install).
-	QuotaMount string `json:"quota_mount"`
+	QuotaMount   string `json:"quota_mount"`
+	VerifyCgroup bool   `json:"verify_cgroup,omitempty"`
 }
 
 type userLimitsApplyResponse struct {
-	Username      string `json:"username"`
-	DropinPath    string `json:"dropin_path"`
-	CgroupApplied bool   `json:"cgroup_applied"`
-	QuotaApplied  bool   `json:"quota_applied"`
+	Username       string `json:"username"`
+	DropinPath     string `json:"dropin_path"`
+	CgroupApplied  bool   `json:"cgroup_applied"`
+	CgroupVerified bool   `json:"cgroup_verified,omitempty"`
+	QuotaApplied   bool   `json:"quota_applied"`
 	// Set when cgroup state doesn't match the rendered directive after
 	// daemon-reload — drop-in is on disk but the kernel didn't pick it
 	// up. Reconciler logs this and retries on the next pass.
@@ -100,6 +104,11 @@ func userLimitsApplyHandler(ctx context.Context, params json.RawMessage) (any, e
 	runCmdFn := runCmd
 	testMutex.Unlock()
 	root := systemdRootFn()
+	if root == "/etc/systemd/system" {
+		if err := checkUserCgroupMemory(userCgroupPath(p.Username), effective.MemoryLimitMB); err != nil {
+			return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: err.Error()}
+		}
+	}
 
 	dropinDir := filepath.Join(root, fmt.Sprintf("jabali-user-%s.slice.d", p.Username))
 	dropinPath := filepath.Join(dropinDir, "limits.conf")
@@ -178,13 +187,15 @@ func userLimitsApplyHandler(ctx context.Context, params json.RawMessage) (any, e
 	// (someone edited the slice by hand) won't auto-heal until the
 	// operator triggers a real change. The disk quota above is re-asserted
 	// on every call, so it does not carry that caveat.
-	if noChange {
+	verifyCgroup := p.VerifyCgroup && root == "/etc/systemd/system"
+	if noChange && (!verifyCgroup || verifyCgroupState(p.Username, effective, true) == "") {
 		return &userLimitsApplyResponse{
-			Username:      p.Username,
-			DropinPath:    dropinPath,
-			CgroupApplied: true,
-			QuotaApplied:  quotaApplied,
-			NoChange:      true,
+			Username:       p.Username,
+			DropinPath:     dropinPath,
+			CgroupApplied:  true,
+			CgroupVerified: verifyCgroup,
+			QuotaApplied:   quotaApplied,
+			NoChange:       true,
 		}, nil
 	}
 
@@ -220,11 +231,12 @@ func userLimitsApplyHandler(ctx context.Context, params json.RawMessage) (any, e
 	time.Sleep(250 * time.Millisecond)
 
 	resp := &userLimitsApplyResponse{
-		Username:      p.Username,
-		DropinPath:    dropinPath,
-		CgroupApplied: true,
-		QuotaApplied:  quotaApplied,
-		NoChange:      noChange,
+		Username:       p.Username,
+		DropinPath:     dropinPath,
+		CgroupApplied:  true,
+		CgroupVerified: verifyCgroup,
+		QuotaApplied:   quotaApplied,
+		NoChange:       noChange,
 	}
 
 	// Verify the in-kernel state matches what we wrote (review M10).
@@ -232,7 +244,18 @@ func userLimitsApplyHandler(ctx context.Context, params json.RawMessage) (any, e
 	// the kernel doesn't know about fake slice files. Detected via the
 	// cgroup root path — only real systemd roots have /sys/fs/cgroup.
 	if root == "/etc/systemd/system" {
-		if mismatch := verifyCgroupState(p.Username, effective); mismatch != "" {
+		mismatch := verifyCgroupState(p.Username, effective, verifyCgroup)
+		// Reloading unit definitions updates the next start. Some systemd
+		// versions leave an already-active slice's controller values unchanged.
+		// Enforce the same limits on that slice before acknowledging billing.
+		if verifyCgroup && mismatch != "" {
+			if err := applyActiveUserCgroupLimits(ctx, userCgroupPath(p.Username), effective); err != nil {
+				mismatch = err.Error()
+			} else {
+				mismatch = verifyCgroupState(p.Username, effective, true)
+			}
+		}
+		if mismatch != "" {
 			resp.KernelMismatch = mismatch
 			resp.CgroupApplied = false
 		}
@@ -289,52 +312,187 @@ func buildLimitsDropinContent(e limits.EffectiveLimits) string {
 // least one live process. If the user hasn't logged in or spawned
 // anything, the drop-in is authoritative but invisible to the kernel.
 // We treat that case as success (no cgroup dir → no mismatch).
-func verifyCgroupState(username string, want limits.EffectiveLimits) string {
-	cgroupDir := fmt.Sprintf("/sys/fs/cgroup/jabali.slice/jabali-user.slice/jabali-user-%s.slice", username)
-	if _, err := os.Stat(cgroupDir); err != nil {
+func userCgroupPath(username string) string {
+	return "/sys/fs/cgroup/jabali.slice/jabali-user.slice/jabali-user-" + username + ".slice"
+}
+
+func maxCgroupValue(value uint64) string {
+	if value == 0 {
+		return "max"
+	}
+	return strconv.FormatUint(value, 10)
+}
+
+func checkUserCgroupMemory(cgroupDir string, memoryLimitMB uint32) error {
+	if memoryLimitMB == 0 {
+		return nil
+	}
+	data, err := os.ReadFile(filepath.Join(cgroupDir, "memory.current"))
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read current cgroup memory: %w", err)
+	}
+	used, err := strconv.ParseUint(strings.TrimSpace(string(data)), 10, 64)
+	if err != nil {
+		return fmt.Errorf("parse current cgroup memory: %w", err)
+	}
+	if used > uint64(memoryLimitMB)*1024*1024 {
+		return fmt.Errorf("active cgroup memory usage exceeds the requested limit")
+	}
+	return nil
+}
+
+func applyActiveUserCgroupLimits(ctx context.Context, cgroupDir string, want limits.EffectiveLimits) error {
+	// All paths are named cgroup v2 controller files under the validated
+	// Jabali user slice. Never create files or accept a path over the wire.
+	if err := checkUserCgroupMemory(cgroupDir, want.MemoryLimitMB); err != nil {
+		return err
+	}
+	cpuPath := filepath.Join(cgroupDir, "cpu.max")
+	data, err := os.ReadFile(cpuPath)
+	if err != nil {
+		return fmt.Errorf("could not read the active user cgroup: %w", err)
+	}
+	fields := strings.Fields(string(data))
+	if len(fields) != 2 {
+		return fmt.Errorf("cpu.max contains an invalid period")
+	}
+	period, err := strconv.ParseUint(fields[1], 10, 64)
+	if err != nil || period < 1000 || period > 1000000 {
+		return fmt.Errorf("cpu.max contains an invalid period")
+	}
+	cpu := maxCgroupValue(uint64(want.CPUQuotaPercent)*period/100) + " " + fields[1]
+	for _, limit := range []struct {
+		file, value string
+	}{
+		{"cpu.max", cpu},
+		{"memory.high", maxCgroupValue(uint64(limits.MemoryHighMB(want.MemoryLimitMB)) * 1024 * 1024)},
+		{"memory.max", maxCgroupValue(uint64(want.MemoryLimitMB) * 1024 * 1024)},
+		{"pids.max", maxCgroupValue(uint64(want.MaxTasks))},
+	} {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		path := filepath.Join(cgroupDir, limit.file)
+		current, err := os.ReadFile(path)
+		if err != nil {
+			return fmt.Errorf("read cgroup %s: %w", limit.file, err)
+		}
+		if strings.TrimSpace(string(current)) == limit.value {
+			continue
+		}
+		file, err := os.OpenFile(path, os.O_WRONLY|os.O_TRUNC, 0)
+		if err != nil {
+			return fmt.Errorf("open cgroup %s: %w", limit.file, err)
+		}
+		_, err = file.WriteString(limit.value + "\n")
+		closeErr := file.Close()
+		if err != nil {
+			return fmt.Errorf("set cgroup %s: %w", limit.file, err)
+		}
+		if closeErr != nil {
+			return fmt.Errorf("close cgroup %s: %w", limit.file, closeErr)
+		}
+	}
+	return nil
+}
+
+func verifyCgroupState(username string, want limits.EffectiveLimits, requireActive bool) string {
+	return verifyCgroupDirectory(userCgroupPath(username), want, requireActive)
+}
+
+func verifyCgroupDirectory(cgroupDir string, want limits.EffectiveLimits, requireActive bool) string {
+	if _, err := os.Stat(cgroupDir); os.IsNotExist(err) {
 		// Slice not active (no processes yet). Drop-in is on disk;
 		// first process that lands in the slice will inherit the
 		// right limits via the unit's config. Not a mismatch.
-		return ""
-	}
-	// memory.max — "max" string means unlimited, numeric is bytes.
-	if want.MemoryLimitMB > 0 {
-		data, err := os.ReadFile(filepath.Join(cgroupDir, "memory.max"))
-		if err == nil {
-			wantBytes := uint64(want.MemoryLimitMB) * 1024 * 1024
-			got := strings.TrimSpace(string(data))
-			if got != fmt.Sprintf("%d", wantBytes) {
-				return fmt.Sprintf("memory.max=%s want=%d", got, wantBytes)
-			}
+		if requireActive {
+			return "user cgroup is inactive"
 		}
+		return ""
+	} else if err != nil {
+		return "could not inspect the user cgroup"
 	}
-	// pids.max — "max" or numeric.
-	if want.MaxTasks > 0 {
-		data, err := os.ReadFile(filepath.Join(cgroupDir, "pids.max"))
-		if err == nil {
-			got := strings.TrimSpace(string(data))
-			if got != fmt.Sprintf("%d", want.MaxTasks) {
-				return fmt.Sprintf("pids.max=%s want=%d", got, want.MaxTasks)
-			}
+	for _, limit := range []struct {
+		file  string
+		value uint64
+	}{
+		{"memory.max", uint64(want.MemoryLimitMB) * 1024 * 1024},
+		{"memory.high", uint64(limits.MemoryHighMB(want.MemoryLimitMB)) * 1024 * 1024},
+		{"pids.max", uint64(want.MaxTasks)},
+	} {
+		if limit.value == 0 && !requireActive {
+			continue
+		}
+		expected := maxCgroupValue(limit.value)
+		data, err := os.ReadFile(filepath.Join(cgroupDir, limit.file))
+		if err != nil {
+			return "could not read " + limit.file
+		}
+		if got := strings.TrimSpace(string(data)); got != expected {
+			return fmt.Sprintf("%s=%s want=%s", limit.file, got, expected)
 		}
 	}
 	// cpu.max format: "<quota> <period>" — period default 100000us.
 	// CPUQuota=200% → 200000 quota / 100000 period = 2.0 cores.
-	if want.CPUQuotaPercent > 0 {
+	if want.CPUQuotaPercent > 0 || requireActive {
 		data, err := os.ReadFile(filepath.Join(cgroupDir, "cpu.max"))
-		if err == nil {
-			fields := strings.Fields(strings.TrimSpace(string(data)))
-			if len(fields) >= 1 && fields[0] != "max" {
-				// Accept any period; just check the quota is roughly right.
-				// We don't strict-eq here because systemd may slightly round.
-			} else if fields[0] == "max" {
-				return fmt.Sprintf("cpu.max=max want=%d%%", want.CPUQuotaPercent)
+		if err != nil {
+			return "could not read cpu.max"
+		}
+		fields := strings.Fields(string(data))
+		if len(fields) != 2 {
+			return "cpu.max contains an invalid quota period"
+		}
+		if want.CPUQuotaPercent == 0 {
+			if fields[0] != "max" {
+				return fmt.Sprintf("cpu.max=%s want=max", fields[0])
 			}
+			return ""
+		}
+		quota, quotaErr := strconv.ParseUint(fields[0], 10, 64)
+		period, periodErr := strconv.ParseUint(fields[1], 10, 64)
+		if quotaErr != nil || periodErr != nil || period == 0 ||
+			math.Abs(float64(quota)*100/float64(period)-float64(want.CPUQuotaPercent)) > 0.1 {
+			return fmt.Sprintf("cpu.max=%s want=%d%%", strings.Join(fields, " "), want.CPUQuotaPercent)
 		}
 	}
 	return ""
 }
 
+// The service readiness check is read-only. Require PHP worker membership
+// in the intended cgroup as well as live controller values.
+func userLimitsVerifyHandler(_ context.Context, params json.RawMessage) (any, error) {
+	var p struct {
+		Username        string `json:"username"`
+		CPUQuotaPercent uint32 `json:"cpu_quota_percent"`
+		MemoryLimitMB   uint32 `json:"memory_limit_mb"`
+		MaxTasks        uint32 `json:"max_tasks"`
+	}
+	if err := json.Unmarshal(params, &p); err != nil || !userSliceUsernameRegex.MatchString(p.Username) {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: "invalid resource verification request"}
+	}
+	effective := limits.EffectiveLimits{
+		CPUQuotaPercent: p.CPUQuotaPercent,
+		MemoryLimitMB:   p.MemoryLimitMB,
+		MaxTasks:        p.MaxTasks,
+	}
+	if err := effective.Validate(); err != nil {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: err.Error()}
+	}
+	verified := verifyTenantPHPCgroup(userCgroupPath(p.Username), p.Username, effective)
+	return map[string]bool{"verified": verified}, nil
+}
+
+func verifyTenantPHPCgroup(cgroupDir, username string, effective limits.EffectiveLimits) bool {
+	fpmProcs := filepath.Join(cgroupDir, "jabali-fpm@"+username+".service", "cgroup.procs")
+	procs, err := os.ReadFile(fpmProcs)
+	return err == nil && strings.TrimSpace(string(procs)) != "" && verifyCgroupDirectory(cgroupDir, effective, true) == ""
+}
+
 func init() {
 	Default.Register("user.limits.apply", userLimitsApplyHandler)
+	Default.Register("user.limits.verify", userLimitsVerifyHandler)
 }

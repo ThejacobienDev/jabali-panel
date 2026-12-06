@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -239,11 +240,129 @@ func billingCfg(users *abUsers) AutomationConfig {
 	}
 }
 
+type billingCreateAgent struct {
+	response json.RawMessage
+	err      error
+}
+
+func (a *billingCreateAgent) Call(_ context.Context, method string, _ any) (json.RawMessage, error) {
+	if method == "user.create" {
+		return a.response, a.err
+	}
+	return json.RawMessage(`{}`), nil
+}
+
+// A successful create now requires both Kratos and the agent. The identity
+// server is synthetic and scoped to this test; it is never a live service.
+func billingCreateCfg(t *testing.T, users *abUsers) AutomationConfig {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/admin/identities" {
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"id":"synthetic-identity"}`))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	t.Cleanup(srv.Close)
+	cfg := billingCfg(users)
+	cfg.KratosClient = kratosclient.NewClient(srv.URL, srv.URL)
+	cfg.Agent = &billingCreateAgent{response: json.RawMessage(`{"uid":1001}`)}
+	return cfg
+}
+
+func TestAutomationUserCreate_MissingDependenciesBeforeResourceWrite(t *testing.T) {
+	var typedNil *awAgent
+	for _, tc := range []struct {
+		name   string
+		kratos *kratosclient.Client
+		agent  *awAgent
+	}{
+		{"both absent", nil, nil},
+		{"kratos absent", nil, &awAgent{}},
+		{"agent absent", kratosclient.NewClient("http://127.0.0.1:1", "http://127.0.0.1:1"), nil},
+		{"typed nil agent", kratosclient.NewClient("http://127.0.0.1:1", "http://127.0.0.1:1"), typedNil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			users := newAbUsers()
+			dom := newDCDomains()
+			cfg := billingCfg(users)
+			cfg.KratosClient = tc.kratos
+			// Assigning a nil pointer into an interface creates a typed nil.
+			if tc.name == "typed nil agent" {
+				cfg.Agent = typedNil
+			} else if tc.agent != nil {
+				cfg.Agent = tc.agent
+			}
+			cfg.DomainCreate = DomainHandlerConfig{Users: users, Domains: dom}
+			body := `{"email":"a@example.com","password":"longenough1","username":"buyer","domain":"new.example.com"}`
+			tok := billingTok("write:users", "write:domains")
+			r := abRouterWithBody(cfg, tok, body)
+			w := abReq(r, http.MethodPost, "/users", body, tok)
+			if w.Code != http.StatusServiceUnavailable || len(users.created) != 0 || len(dom.created) != 0 {
+				t.Fatalf("expected 503 before any create: status=%d users=%d domains=%d", w.Code, len(users.created), len(dom.created))
+			}
+			if tc.agent != nil && len(tc.agent.calls) != 0 {
+				t.Fatal("agent called before dependency refusal")
+			}
+		})
+	}
+}
+
+type failBillingUIDUpdate struct{ *abUsers }
+
+func (u *failBillingUIDUpdate) Update(context.Context, *models.User) error {
+	return errors.New("synthetic DB failure")
+}
+
+func TestAutomationUserCreate_PartialUIDNeverReturnsSuccessOrCreatesDomain(t *testing.T) {
+	for _, tc := range []struct {
+		name, response         string
+		failUpdate, agentError bool
+	}{
+		{"malformed", `not-json`, false, false}, {"missing", `{}`, false, false},
+		{"zero", `{"uid":0}`, false, false}, {"negative", `{"uid":-1}`, false, false},
+		{"overflow", `{"uid":4294967296}`, false, false},
+		{"reserved", `{"uid":4294967295}`, false, false},
+		{"database failure", `{"uid":1001}`, true, false},
+		{"agent failure", `{}`, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			users := newAbUsers()
+			cfg := billingCreateCfg(t, users)
+			var agentErr error
+			if tc.agentError {
+				agentErr = errors.New("synthetic failure")
+			}
+			cfg.Agent = &billingCreateAgent{response: json.RawMessage(tc.response), err: agentErr}
+			if tc.failUpdate {
+				cfg.Users = &failBillingUIDUpdate{users}
+			}
+			dom := newDCDomains()
+			cfg.DomainCreate = DomainHandlerConfig{Users: cfg.Users, Domains: dom}
+			body := `{"email":"a@example.com","password":"longenough1","username":"buyer","domain":"new.example.com"}`
+			tok := billingTok("write:users", "write:domains")
+			r := abRouterWithBody(cfg, tok, body)
+			w := abReq(r, http.MethodPost, "/users", body, tok)
+			resp := decodeBody(t, w)
+			if w.Code != http.StatusConflict || resp["status"] != "partial" || resp["user_id"] == "" || resp["ok"] == true {
+				t.Fatalf("expected 409 partial with user ID, got %d: %v", w.Code, resp)
+			}
+			if len(users.created) != 1 || len(users.deleted) != 0 || len(dom.created) != 0 {
+				t.Fatalf("must retain one user and not create domain: created=%d deleted=%d domains=%d", len(users.created), len(users.deleted), len(dom.created))
+			}
+			if _, ok := users.rows[users.created[0].ID]; !ok {
+				t.Fatal("created user row was not retained")
+			}
+		})
+	}
+}
+
 // --- create ---
 
 func TestAutomationUserCreate_HappyPath(t *testing.T) {
 	users := newAbUsers()
-	cfg := billingCfg(users)
+	cfg := billingCreateCfg(t, users)
 	body := `{"email":"a@example.com","password":"longenough1"}`
 	r := abRouterWithBody(cfg, billingTok(), body)
 	w := abReq(r, http.MethodPost, "/users", body, billingTok())
@@ -261,7 +380,7 @@ func TestAutomationUserCreate_HappyPath(t *testing.T) {
 
 func TestAutomationUserCreate_ShortPassword422(t *testing.T) {
 	body := `{"email":"a@example.com","password":"short"}`
-	r := abRouterWithBody(billingCfg(newAbUsers()), billingTok(), body)
+	r := abRouterWithBody(billingCreateCfg(t, newAbUsers()), billingTok(), body)
 	w := abReq(r, http.MethodPost, "/users", body, billingTok())
 	if w.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("want 422, got %d", w.Code)
@@ -272,7 +391,7 @@ func TestAutomationUserCreate_ShortPassword422(t *testing.T) {
 func TestAutomationUserCreate_PasswordOverBcryptLimit422(t *testing.T) {
 	users := newAbUsers()
 	body := `{"email":"a@example.com","password":"` + strings.Repeat("p", 73) + `"}`
-	r := abRouterWithBody(billingCfg(users), billingTok(), body)
+	r := abRouterWithBody(billingCreateCfg(t, users), billingTok(), body)
 	w := abReq(r, http.MethodPost, "/users", body, billingTok())
 	if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "at most 72 bytes") {
 		t.Fatalf("want 422 naming the 72-byte limit, got %d: %s", w.Code, w.Body.String())
@@ -286,7 +405,7 @@ func TestAutomationUserCreate_IsAdminFieldIgnored(t *testing.T) {
 	// A hostile/buggy caller sending is_admin must never mint an admin.
 	users := newAbUsers()
 	body := `{"email":"a@example.com","password":"longenough1","is_admin":true}`
-	r := abRouterWithBody(billingCfg(users), billingTok(), body)
+	r := abRouterWithBody(billingCreateCfg(t, users), billingTok(), body)
 	w := abReq(r, http.MethodPost, "/users", body, billingTok())
 	if w.Code != http.StatusCreated {
 		t.Fatalf("want 201, got %d", w.Code)
@@ -296,18 +415,14 @@ func TestAutomationUserCreate_IsAdminFieldIgnored(t *testing.T) {
 	}
 }
 
-func TestAutomationUserCreate_IdempotentExactRetry(t *testing.T) {
+func TestAutomationUserCreate_ExistingExactMatchIsConflict(t *testing.T) {
 	un := "existing"
 	users := newAbUsers(&models.User{ID: "u9", Email: "a@example.com", Username: &un})
 	body := `{"email":"a@example.com","password":"longenough1","username":"existing"}`
-	r := abRouterWithBody(billingCfg(users), billingTok(), body)
+	r := abRouterWithBody(billingCreateCfg(t, users), billingTok(), body)
 	w := abReq(r, http.MethodPost, "/users", body, billingTok())
-	if w.Code != http.StatusOK {
-		t.Fatalf("exact retry: want 200 exists, got %d: %s", w.Code, w.Body.String())
-	}
-	resp := decodeBody(t, w)
-	if resp["status"] != "exists" || resp["user_id"] != "u9" {
-		t.Fatalf("bad exists envelope: %v", resp)
+	if w.Code != http.StatusConflict || len(users.created) != 0 {
+		t.Fatalf("create-only: want 409 without creation, got %d: %s", w.Code, w.Body.String())
 	}
 }
 
@@ -318,7 +433,7 @@ func TestAutomationUserCreate_SameEmailNewUsernameCreatesSecondAccount(t *testin
 	un := "otheruser"
 	users := newAbUsers(&models.User{ID: "u9", Email: "a@example.com", Username: &un})
 	body := `{"email":"a@example.com","password":"longenough1","username":"newuser"}`
-	r := abRouterWithBody(billingCfg(users), billingTok(), body)
+	r := abRouterWithBody(billingCreateCfg(t, users), billingTok(), body)
 	w := abReq(r, http.MethodPost, "/users", body, billingTok())
 	if w.Code != http.StatusCreated {
 		t.Fatalf("second account for same email: want 201, got %d: %s", w.Code, w.Body.String())
@@ -331,7 +446,7 @@ func TestAutomationUserCreate_UsernameCollisionDifferentEmail409(t *testing.T) {
 	un := "sameuser"
 	users := newAbUsers(&models.User{ID: "u9", Email: "owner@example.com", Username: &un})
 	body := `{"email":"attacker@example.com","password":"longenough1","username":"sameuser"}`
-	r := abRouterWithBody(billingCfg(users), billingTok(), body)
+	r := abRouterWithBody(billingCreateCfg(t, users), billingTok(), body)
 	w := abReq(r, http.MethodPost, "/users", body, billingTok())
 	if w.Code != http.StatusConflict {
 		t.Fatalf("username collision with different email: want 409, got %d: %s", w.Code, w.Body.String())
@@ -346,7 +461,7 @@ func TestAutomationUserCreate_EmptyEmailUsernameCollision409(t *testing.T) {
 	un := "victim"
 	users := newAbUsers(&models.User{ID: "vuln", Email: "victim@example.com", Username: &un})
 	body := `{"username":"victim","password":"longenough1"}`
-	r := abRouterWithBody(billingCfg(users), billingTok(), body)
+	r := abRouterWithBody(billingCreateCfg(t, users), billingTok(), body)
 	w := abReq(r, http.MethodPost, "/users", body, billingTok())
 	if w.Code != http.StatusConflict {
 		t.Fatalf("empty-email username collision: want 409, got %d: %s", w.Code, w.Body.String())
@@ -357,26 +472,21 @@ func TestAutomationUserCreate_EmptyEmailUsernameCollision409(t *testing.T) {
 	}
 }
 
-func TestAutomationUserCreate_ExistsRetryWithDerivedUsername(t *testing.T) {
-	// Retry that supplies only the email must still resolve "exists" via
-	// the SAME username derivation userops.Create uses.
+func TestAutomationUserCreate_DerivedUsernameCollisionIsConflict(t *testing.T) {
+	// Deriving the same username does not prove ownership of the account.
 	derived := "derivedbob"
 	users := newAbUsers(&models.User{ID: "u7", Email: "derivedbob@example.com", Username: &derived})
 	body := `{"email":"derivedbob@example.com","password":"longenough1"}`
-	r := abRouterWithBody(billingCfg(users), billingTok(), body)
+	r := abRouterWithBody(billingCreateCfg(t, users), billingTok(), body)
 	w := abReq(r, http.MethodPost, "/users", body, billingTok())
-	if w.Code != http.StatusOK {
-		t.Fatalf("email-only exact retry: want 200 exists, got %d: %s", w.Code, w.Body.String())
-	}
-	resp := decodeBody(t, w)
-	if resp["status"] != "exists" || resp["user_id"] != "u7" {
-		t.Fatalf("bad exists envelope: %v", resp)
+	if w.Code != http.StatusConflict || len(users.created) != 0 {
+		t.Fatalf("derived-name collision: want 409 without creation, got %d: %s", w.Code, w.Body.String())
 	}
 }
 
 func TestAutomationUserCreate_ScopeDenied(t *testing.T) {
 	body := `{"email":"a@example.com","password":"longenough1"}`
-	r := abRouterWithBody(billingCfg(newAbUsers()), billingTok("read:*"), body)
+	r := abRouterWithBody(billingCreateCfg(t, newAbUsers()), billingTok("read:*"), body)
 	w := abReq(r, http.MethodPost, "/users", body, billingTok("read:*"))
 	if w.Code != http.StatusForbidden {
 		t.Fatalf("want 403 for read-only token, got %d", w.Code)
@@ -428,6 +538,7 @@ func TestAutomationUserPackage_AssignsAndValidates(t *testing.T) {
 	pkgs := &abPackages{rows: map[string]*models.HostingPackage{"p1": {ID: "p1", Name: "Basic"}}}
 	cfg := billingCfg(users)
 	cfg.Packages = pkgs
+	cfg.LimitsReconciler = packageReconcileFunc(func(context.Context, string, string) error { return nil })
 
 	body := `{"package_id":"p1"}`
 	r := abRouterWithBody(cfg, billingTok(), body)

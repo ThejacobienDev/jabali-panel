@@ -25,6 +25,8 @@ if ($secPurpose !== ''
     http_response_code(204);
     exit;
 }
+header('Cache-Control: no-store, private');
+header('Referrer-Policy: no-referrer');
 
 // 2. Atomic lock claim. Second concurrent open fails LOCK_NB and exits
 //    without side effects. unlink alone is insufficient because PHP
@@ -37,7 +39,8 @@ if ($lock === false || !flock($lock, LOCK_EX | LOCK_NB)) {
 
 // 3. Inline TTL check (defence in depth — systemd reaper sweeps every 30s
 //    so worst-case stranded-file lifetime is 60+30 = 90s).
-if (filemtime(__FILE__) + __JABALI_TTL_SECONDS__ < time()) {
+$created = @filemtime(__FILE__);
+if ($created === false || $created + __JABALI_TTL_SECONDS__ <= time()) {
     http_response_code(410);
     exit;
 }
@@ -55,6 +58,11 @@ require_once __JABALI_WP_LOAD_PATH__;
 $admin_username = __JABALI_ADMIN_USERNAME__;
 $user = get_user_by('login', $admin_username);
 if (!$user || !user_can($user, 'manage_options')) {
+    if (__JABALI_STRICT_ADMIN__) {
+        error_log('jabali-sso: assigned administrator unavailable for install __JABALI_INSTALL_ID__');
+        http_response_code(409);
+        exit;
+    }
     // Migrated / scan-discovered installs may not carry the real
     // admin_username on the panel row. Fall back to the first user
     // with administrator role on this site (WP_User_Query honours
@@ -77,22 +85,22 @@ if (!$user || !user_can($user, 'manage_options')) {
     error_log('jabali-sso: admin_username mismatch, fell back to first administrator (' . $user->user_login . ') for install __JABALI_INSTALL_ID__');
 }
 
-// 6. Sign the operator in. Don't set "remember me" — one-shot session.
+// 6. Consume the file while its exclusive lock is held. A filesystem
+// failure must leave the visitor unauthenticated.
+if (!@unlink(__FILE__)) {
+    error_log('jabali-sso: consume failed for install __JABALI_INSTALL_ID__');
+    http_response_code(409);
+    exit;
+}
+
+// 7. Sign the operator in without creating a "remember me" cookie.
 wp_set_current_user($user->ID);
 wp_set_auth_cookie($user->ID, false, is_ssl());
 
-// 7. Audit on the WP side. Don't log the admin uid —
+// 8. Audit on the WP side. Don't log the admin uid —
 //    wp-content/debug.log can be world-readable when WP_DEBUG_LOG is on.
 error_log('jabali-sso: admin login completed for install __JABALI_INSTALL_ID__');
 
-// 8. Don't leak the filename via Referer to wp-admin's third-party assets.
-header('Referrer-Policy: no-referrer');
-
-// 9. Unlink LAST — after auth cookie is set. Transient failure between
-//    here and the redirect leaves the file on disk for a retry; reaper
-//    sweeps stranded files within 90s either way.
-@unlink(__FILE__);
-
-// 10. Redirect to /wp-admin and exit.
+// 9. Redirect to /wp-admin and exit.
 wp_safe_redirect(admin_url());
 exit;

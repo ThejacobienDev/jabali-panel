@@ -85,14 +85,14 @@ func stubRunCmd(t *testing.T) *[][]string {
 
 func TestBuildLimitsDropinContent(t *testing.T) {
 	tests := []struct {
-		name    string
-		in      limits.EffectiveLimits
-		want    string
+		name      string
+		in        limits.EffectiveLimits
+		want      string
 		wantEmpty bool
 	}{
 		{
-			name: "all zero → empty",
-			in:   limits.EffectiveLimits{},
+			name:      "all zero → empty",
+			in:        limits.EffectiveLimits{},
 			wantEmpty: true,
 		},
 		{
@@ -376,5 +376,42 @@ func TestUserLimitsApply_DiskOnlyChange_ReAppliesQuota(t *testing.T) {
 	}
 	if !found {
 		t.Error("setquota was not called on a disk-only quota change (GH #1660 regression)")
+	}
+}
+
+func TestVerifyTenantPHPCgroupRequiresWorkerAndMatchingControllers(t *testing.T) {
+	root := t.TempDir()
+	name := "fixture"
+	service := filepath.Join(root, "jabali-fpm@fixture.service")
+	if err := os.Mkdir(service, 0700); err != nil {
+		t.Fatal(err)
+	}
+	write := func(path, value string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(root, path), []byte(value), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	effective := limits.EffectiveLimits{CPUQuotaPercent: 50, MemoryLimitMB: 512, MaxTasks: 100}
+	write("cpu.max", "25000 50000")
+	write("memory.max", "536870912")
+	write("memory.high", maxCgroupValue(uint64(limits.MemoryHighMB(512))*1024*1024))
+	write("pids.max", "100")
+	if verifyTenantPHPCgroup(root, name, effective) {
+		t.Fatal("unpopulated PHP slice was verified")
+	}
+	write("jabali-fpm@fixture.service/cgroup.procs", "123\n")
+	if !verifyTenantPHPCgroup(root, name, effective) {
+		t.Fatal("limits in the populated PHP slice were not verified")
+	}
+	write("cpu.max", "max 50000")
+	if verifyTenantPHPCgroup(root, name, effective) {
+		t.Fatal("unlimited CPU was accepted for a finite package")
+	}
+	write("memory.max", "max")
+	write("memory.high", "max")
+	write("pids.max", "max")
+	if !verifyTenantPHPCgroup(root, name, limits.EffectiveLimits{}) {
+		t.Fatal("explicitly unlimited resource policy did not verify")
 	}
 }

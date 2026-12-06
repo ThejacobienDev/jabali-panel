@@ -38,10 +38,10 @@ import (
 // backup routes. RestoreStaging is the local path the agent restores
 // stages into; download materializes from there.
 type BackupHandlerConfig struct {
-	Agent          agent.AgentInterface
-	Jobs           repository.BackupJobRepository
-	Destinations   repository.BackupDestinationRepository
-	Users          repository.UserRepository
+	Agent        agent.AgentInterface
+	Jobs         repository.BackupJobRepository
+	Destinations repository.BackupDestinationRepository
+	Users        repository.UserRepository
 	// Packages backs create-from-manifest (GH #1408): when a restore-from-
 	// upload targets a user that doesn't exist yet, the account is created via
 	// userops.Create with the admin-chosen package. Optional: nil disables the
@@ -1607,7 +1607,7 @@ func (cfg BackupHandlerConfig) metadataDeps() backupmetadata.Deps {
 		SSLCerts: cfg.SSLCerts, PHPPools: cfg.PHPPools, PHPPoolIni: cfg.PHPPoolIni,
 		Forwarders: cfg.Forwarders, Autoresponders: cfg.Autoresponders, MailboxShares: cfg.MailboxShares,
 		TrustedSenders: cfg.TrustedSenders,
-		DNSSECKeys: cfg.DNSSECKeys, DNSZones: cfg.DNSZones, DNSRecords: cfg.DNSRecords, SSHKeys: cfg.SSHKeys, CronJobs: cfg.CronJobs, FtpAccounts: cfg.FtpAccounts,
+		DNSSECKeys:     cfg.DNSSECKeys, DNSZones: cfg.DNSZones, DNSRecords: cfg.DNSRecords, SSHKeys: cfg.SSHKeys, CronJobs: cfg.CronJobs, FtpAccounts: cfg.FtpAccounts,
 		LimitOverrides: cfg.LimitOverrides, EgressPolicies: cfg.EgressPolicies, EgressRequests: cfg.EgressRequests,
 		WebDomainAliases: cfg.WebDomainAliases,
 		Log:              cfg.Log,
@@ -1695,7 +1695,7 @@ func (cfg MeBackupsHandlerConfig) metadataDeps() backupmetadata.Deps {
 		SSLCerts: cfg.SSLCerts, PHPPools: cfg.PHPPools, PHPPoolIni: cfg.PHPPoolIni,
 		Forwarders: cfg.Forwarders, Autoresponders: cfg.Autoresponders, MailboxShares: cfg.MailboxShares,
 		TrustedSenders: cfg.TrustedSenders,
-		DNSSECKeys: cfg.DNSSECKeys, DNSZones: cfg.DNSZones, DNSRecords: cfg.DNSRecords, SSHKeys: cfg.SSHKeys, CronJobs: cfg.CronJobs, FtpAccounts: cfg.FtpAccounts,
+		DNSSECKeys:     cfg.DNSSECKeys, DNSZones: cfg.DNSZones, DNSRecords: cfg.DNSRecords, SSHKeys: cfg.SSHKeys, CronJobs: cfg.CronJobs, FtpAccounts: cfg.FtpAccounts,
 		LimitOverrides: cfg.LimitOverrides, EgressPolicies: cfg.EgressPolicies, EgressRequests: cfg.EgressRequests,
 		WebDomainAliases: cfg.WebDomainAliases,
 		Log:              cfg.Log,
@@ -1731,6 +1731,7 @@ func RegisterMeBackupRoutes(rg *gin.RouterGroup, cfg MeBackupsHandlerConfig) {
 	g.POST("/restore-upload/apply", h.restoreUploadApply)
 	g.GET("/restore-upload/status", h.restoreUploadStatus)
 	g.DELETE("/:id", h.delete)
+	g.DELETE("/:id/verified", h.deleteVerified)
 	// GH #2245: the owner can cancel a queued or running backup of their
 	// account, as an admin can.
 	g.POST("/:id/cancel", h.cancel)
@@ -1810,10 +1811,17 @@ func (h *meBackupHandler) destinations(c *gin.Context) {
 			}
 		}
 	}
-	c.JSON(http.StatusOK, gin.H{
+	result := gin.H{
 		"data":        out,
 		"allow_local": allowKind(models.BackupDestinationKindLocal),
-	})
+	}
+	if !user.IsAdmin && pkg != nil {
+		if retained, err := h.cfg.Jobs.CountRetainedForUser(c.Request.Context(), claims.UserID); err == nil {
+			result["max_backups"] = pkg.MaxBackups
+			result["retained_backups"] = retained
+		}
+	}
+	c.JSON(http.StatusOK, result)
 }
 
 type meBackupHandler struct{ cfg MeBackupsHandlerConfig }
@@ -2878,8 +2886,12 @@ func (h *meBackupHandler) list(c *gin.Context) {
 		return
 	}
 	page := offset/maxInt(limit, 1) + 1
+	contract := ""
+	if h.verifiedDeleteAvailable(c.Request.Context()) {
+		contract = verifiedBackupDeleteContract
+	}
 	c.JSON(http.StatusOK, gin.H{
-		"data": rows, "total": total, "page": page, "page_size": limit,
+		"data": rows, "total": total, "page": page, "page_size": limit, "delete_contract": contract,
 	})
 }
 
@@ -3246,7 +3258,7 @@ func (h *meBackupHandler) manifest(c *gin.Context) {
 		return
 	}
 	job, err := h.cfg.Jobs.Get(c.Request.Context(), c.Param("id"))
-	if err != nil || job.UserID != claims.UserID {
+	if err != nil || job == nil || job.UserID != claims.UserID {
 		c.JSON(http.StatusNotFound, gin.H{"status": "error", "error": "not_found"})
 		return
 	}
@@ -3274,7 +3286,22 @@ func (h *meBackupHandler) manifest(c *gin.Context) {
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
 	defer cancel()
+	var wpProof *internalbackup.WordPressProofTarget
+	if ids, requested := c.Request.URL.Query()["wordpress_install_id"]; requested {
+		c.Header("Cache-Control", "no-store")
+		wpProof = h.wordPressManifestTarget(c, ctx, job, claims.UserID, ids)
+		if wpProof == nil {
+			return
+		}
+		if job.DestinationID != nil && *job.DestinationID != "" && dest == nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "wordpress_backup_proof_unavailable"})
+			return
+		}
+	}
 	params := map[string]any{"manifest_snapshot_id": job.SnapshotID}
+	if wpProof != nil {
+		params["wordpress_proof"] = wpProof
+	}
 	for k, v := range destWireParams(dest) {
 		params[k] = v
 	}
@@ -3288,6 +3315,16 @@ func (h *meBackupHandler) manifest(c *gin.Context) {
 			raw, callErr = h.cfg.Agent.Call(ctx, "backup.manifest_read", params)
 			return callErr
 		})
+	if wpProof != nil {
+		var proof internalbackup.WordPressProof
+		if err != nil || json.Unmarshal(raw, &proof) != nil || proof.InstallID != wpProof.InstallID ||
+			proof.DatabaseID != wpProof.DatabaseID || proof.HomeWarningCount < 0 || proof.DatabaseWarningCount < 0 {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "wordpress_backup_proof_unavailable"})
+			return
+		}
+		c.JSON(http.StatusOK, proof)
+		return
+	}
 	if err != nil {
 		// Agent errors carry restic/host internals — log, never echo
 		// (JAB-114; the old response leaked err.Error() to the tenant).

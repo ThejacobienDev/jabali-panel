@@ -195,6 +195,12 @@ func (h *wordPressHandler) create(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
+	// Legacy create endpoint must not provision a database or queue work while
+	// the agent's destructive installer is blocked.
+	if wordpressInstallationBlocked() {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "wordpress_install_unavailable"})
+		return
+	}
 
 	var req createWordPressRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -663,6 +669,10 @@ func (h *wordPressHandler) delete(c *gin.Context) {
 	}
 
 	// Mark as deleting
+	if install.AppType == "wordpress" && install.Subdirectory == "wordpress" {
+		c.JSON(http.StatusConflict, gin.H{"error": "wordpress_staged_manual_recovery"})
+		return
+	}
 	if err := h.cfg.ApplicationInstalls.UpdateStatus(ctx, installID, "deleting", nil, nil); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
 		return
@@ -1164,6 +1174,24 @@ func createInstallAndKickAgent(parentCtx context.Context, args installKickArgs, 
 	// wordpress.create_sso_file, not threaded through wordpress.install.)
 
 	agentResp, err := cfg.Agent.Call(ctx, "app.install", payload)
+	if args.Subdirectory == "wordpress" {
+		// The agent's transport can lose a reply after the atomic publish. Keep
+		// uncertain state explicit and use a fresh deadline to write the receipt.
+		var receipt struct {
+			Version string `json:"version"`
+		}
+		status := "requires_review"
+		var version *string
+		if err == nil && json.Unmarshal(agentResp, &receipt) == nil && receipt.Version != "" {
+			status, version = "ready", &receipt.Version
+		}
+		sts, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		if uerr := cfg.ApplicationInstalls.UpdateStatus(sts, args.InstallID, status, nil, version); uerr != nil {
+			slog.ErrorContext(sts, "wordpress staged receipt requires reconciliation", "install_id", args.InstallID)
+		}
+		return
+	}
 	if err != nil {
 		errMsg := truncateError(fmt.Sprintf("agent install failed: %v", err), 1024)
 		cfg.ApplicationInstalls.UpdateStatus(ctx, args.InstallID, "failed", &errMsg, nil)

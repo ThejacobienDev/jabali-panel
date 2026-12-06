@@ -3,11 +3,13 @@ package reconciler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"time"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/limits"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
 
@@ -60,7 +62,7 @@ func (r *Reconciler) WithQuotaMount(mount string) *Reconciler {
 // Silently no-ops if dependencies aren't wired yet (pre-M18 deployments
 // or tests that don't care about this codepath).
 func (r *Reconciler) ReconcileUserLimits(ctx context.Context) {
-	if r.packages == nil || r.limitOverrides == nil || r.users == nil {
+	if r.packages == nil || r.limitOverrides == nil || r.users == nil || r.agent == nil {
 		return
 	}
 
@@ -72,70 +74,133 @@ func (r *Reconciler) ReconcileUserLimits(ctx context.Context) {
 		return
 	}
 
-	// Read the global disk-quota toggle once per pass (server_settings.
-	// disk_quota_enabled, migration 000071). The shared PlanFor gates it into
-	// the wire mount: Apply blanks the mount when disabled (setquota
-	// short-circuits, cgroup limits still apply); Clear always carries the raw
-	// mount so a stale quota can still be removed.
-	quotaEnabled := true
-	if r.serverSettings != nil {
-		if s, sErr := r.settingsGet(ctx); sErr == nil && s != nil {
-			quotaEnabled = s.DiskQuotaEnabled
-		}
-	}
-
-	// Batch-load overrides in one query to avoid N+1 lookups.
-	ovAll, err := r.limitOverrides.ListAll(ctx)
-	if err != nil {
-		r.log.Warn("reconcile user-limits: list overrides failed", "err", err)
-		ovAll = nil
-	}
-	overridesByUser := make(map[string]*limits.OverrideLimits, len(ovAll))
-	for i := range ovAll {
-		o := ovAll[i]
-		overridesByUser[o.UserID] = &limits.OverrideLimits{
-			DiskQuotaMB:     o.DiskQuotaMB,
-			CPUQuotaPercent: o.CPUQuotaPercent,
-			MemoryLimitMB:   o.MemoryLimitMB,
-			IOReadMbps:      o.IOReadMbps,
-			IOWriteMbps:     o.IOWriteMbps,
-			MaxTasks:        o.MaxTasks,
-		}
-	}
-
 	for i := range users {
+		if ctx.Err() != nil {
+			return
+		}
 		u := &users[i]
 		if u.Username == nil || *u.Username == "" || u.IsAdmin {
 			continue // no Linux account yet — skip, will pick up next pass
 		}
 
-		var pkgL *limits.PackageLimits
-		if u.PackageID != nil && *u.PackageID != "" {
-			pkg, err := r.packages.FindByID(ctx, *u.PackageID)
-			if err == nil {
-				pkgL = &limits.PackageLimits{
-					DiskQuotaMB:     pkg.DiskQuotaMB,
-					CPUQuotaPercent: pkg.CPUQuotaPercent,
-					MemoryLimitMB:   pkg.MemoryLimitMB,
-					IOReadMbps:      pkg.IOReadMbps,
-					IOWriteMbps:     pkg.IOWriteMbps,
-					MaxTasks:        pkg.MaxTasks,
-				}
-			}
+		if err := r.applyCurrentUserLimits(ctx, u.ID, ""); err != nil {
+			r.log.Warn("reconcile user-limits: dispatch failed", "username", *u.Username, "err", err)
 		}
-		// Compute + dispatch the shared Apply/Clear plan (JAB-309). No package
-		// AND no override → Clear (the user must be unlimited); skipping would
-		// leave stale POSIX quotas + cgroup drop-ins from a previously-assigned
-		// package, so the user keeps hitting the old quota wall. Both agent
-		// handlers are idempotent.
-		plan := limits.PlanFor(pkgL, overridesByUser[u.ID], quotaEnabled, r.quotaMount)
-		ctxCall, cancel := context.WithTimeout(ctx, 10*time.Second)
-		if err := plan.Execute(ctxCall, r.agent, *u.Username); err != nil {
-			r.log.Warn("reconcile user-limits: dispatch failed",
-				"username", *u.Username, "plan", plan.Describe(*u.Username), "err", err)
-		}
-		cancel()
 	}
+}
+
+// ReconcileUserLimitsFor applies the current plan for one billing account and
+// returns the agent outcome so the API can report a partial failure accurately.
+func (r *Reconciler) ReconcileUserLimitsFor(ctx context.Context, userID, packageID string) error {
+	if r.packages == nil || r.limitOverrides == nil || r.users == nil || r.agent == nil {
+		return errors.New("user limits reconciler is unavailable")
+	}
+	return r.applyCurrentUserLimits(ctx, userID, packageID)
+}
+
+// VerifyUserCgroupFor checks the live slice against the latest stored plan.
+func (r *Reconciler) VerifyUserCgroupFor(ctx context.Context, userID string) (string, bool, error) {
+	if r.packages == nil || r.limitOverrides == nil || r.users == nil || r.agent == nil {
+		return "", false, errors.New("user limits verifier is unavailable")
+	}
+	var packageID string
+	var verified bool
+	err := r.withCurrentUserLimits(ctx, userID, "", func(ctx context.Context, plan limits.LimitsPlan, u *models.User) error {
+		if u.PackageID == nil || *u.PackageID == "" {
+			return nil
+		}
+		packageID = *u.PackageID
+		var err error
+		verified, err = plan.VerifyCgroup(ctx, r.agent, *u.Username)
+		return err
+	})
+	return packageID, verified, err
+}
+
+func (r *Reconciler) userDiskQuotaEnabled(ctx context.Context) bool {
+	if r.serverSettings != nil {
+		if settings, err := r.settingsGet(ctx); err == nil && settings != nil {
+			return settings.DiskQuotaEnabled
+		}
+	}
+	return true
+}
+
+func userLimitOverride(override *models.UserLimitOverride) *limits.OverrideLimits {
+	if override == nil {
+		return nil
+	}
+	return &limits.OverrideLimits{
+		DiskQuotaMB:     override.DiskQuotaMB,
+		CPUQuotaPercent: override.CPUQuotaPercent,
+		MemoryLimitMB:   override.MemoryLimitMB,
+		IOReadMbps:      override.IOReadMbps,
+		IOWriteMbps:     override.IOWriteMbps,
+		MaxTasks:        override.MaxTasks,
+	}
+}
+
+func (r *Reconciler) applyCurrentUserLimits(ctx context.Context, userID, expectedPackageID string) error {
+	return r.withCurrentUserLimits(ctx, userID, expectedPackageID, func(ctx context.Context, plan limits.LimitsPlan, u *models.User) error {
+		username := *u.Username
+		execute := plan.Execute
+		if expectedPackageID != "" {
+			execute = plan.ExecuteVerified
+		}
+		if err := execute(ctx, r.agent, username); err != nil {
+			return fmt.Errorf("%s: %w", plan.Describe(username), err)
+		}
+		return nil
+	})
+}
+
+func (r *Reconciler) withCurrentUserLimits(ctx context.Context, userID, expectedPackageID string, action func(context.Context, limits.LimitsPlan, *models.User) error) error {
+	// Serialize the fresh package read and dispatch so a periodic snapshot
+	// cannot apply an outdated package after an on-demand request succeeds.
+	r.userLimitsOnce.Do(func() { r.userLimitsGate = make(chan struct{}, 1) })
+	select {
+	case r.userLimitsGate <- struct{}{}:
+		defer func() { <-r.userLimitsGate }()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	u, err := r.users.FindByID(ctx, userID)
+	if err != nil {
+		return fmt.Errorf("load limit owner: %w", err)
+	}
+	if u.Username == nil || *u.Username == "" || u.IsAdmin {
+		if expectedPackageID != "" {
+			return errors.New("hosting account has no provisioned operating-system user")
+		}
+		return nil
+	}
+	if expectedPackageID != "" && (u.PackageID == nil || *u.PackageID != expectedPackageID) {
+		return errors.New("hosting package changed before applying resource limits")
+	}
+	var packageLimits *limits.PackageLimits
+	if u.PackageID != nil && *u.PackageID != "" {
+		pkg, err := r.packages.FindByID(ctx, *u.PackageID)
+		if err != nil {
+			return fmt.Errorf("load hosting package: %w", err)
+		}
+		packageLimits = &limits.PackageLimits{
+			DiskQuotaMB:     pkg.DiskQuotaMB,
+			CPUQuotaPercent: pkg.CPUQuotaPercent,
+			MemoryLimitMB:   pkg.MemoryLimitMB,
+			IOReadMbps:      pkg.IOReadMbps,
+			IOWriteMbps:     pkg.IOWriteMbps,
+			MaxTasks:        pkg.MaxTasks,
+		}
+	}
+
+	override, err := r.limitOverrides.FindByUserID(ctx, userID)
+	if err != nil && !errors.Is(err, repository.ErrNotFound) {
+		return fmt.Errorf("load user limit override: %w", err)
+	}
+	plan := limits.PlanFor(packageLimits, userLimitOverride(override), r.userDiskQuotaEnabled(ctx), r.quotaMount)
+	ctxCall, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	return action(ctxCall, plan, u)
 }
 
 // ReconcileNginxRateLimits renders the shared zone-declaration fragment

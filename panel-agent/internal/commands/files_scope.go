@@ -28,6 +28,12 @@ import (
 // admin-auth AND default-off server-setting gate still run upstream, and the
 // deny/mutable lists are still enforced here regardless.
 func fileScopeFor(ctx context.Context, userID, username string, adminRoot bool) (*filesafe.Scope, error) {
+	if scope, ok := ctx.Value(serviceFilesScopeKey{}).(*filesafe.Scope); ok {
+		if adminRoot || scope.UserID != userID || scope.Username != username {
+			return nil, &agentwire.AgentError{Code: agentwire.CodePermissionDenied, Message: "service web root scope mismatch"}
+		}
+		return scope, nil
+	}
 	if adminRoot {
 		if !PeerAdminCapable(ctx) {
 			return nil, &agentwire.AgentError{Code: agentwire.CodePermissionDenied, Message: "admin_root requires an authorized peer"}

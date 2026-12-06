@@ -109,6 +109,11 @@ func TestResolveUserScope(t *testing.T) {
 		{"GET", "/api/v1/mail/autoresponders", "read:mail", true},            // JAB-370 owner-scoped bulk
 		{"GET", "/api/v1/domains/:id/mail-certificate", "read:mail", true},   // not domains
 		{"GET", "/api/v1/domains/:id/php-settings", "read:php", true},
+		{"GET", "/api/v1/php/versions", "read:php", true},
+		{"POST", "/api/v1/domains/:id/php-pool", "write:php", true},
+		{"POST", "/api/v1/php/versions", "", false},
+		{"DELETE", "/api/v1/domains/:id/php-pool", "", false},
+		{"POST", "/api/v1/admin/php/versions/:version/install", "", false},
 		{"PATCH", "/api/v1/domains/:id/php", "write:php", true},
 		{"DELETE", "/api/v1/domains/:id/ssl", "write:ssl", true},
 		{"GET", "/api/v1/files", "read:files", true},

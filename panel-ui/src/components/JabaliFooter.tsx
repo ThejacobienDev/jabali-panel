@@ -10,6 +10,7 @@ import { GithubOutlined } from "@icons";
 import { Grid, Layout, Space, theme, Typography } from "antd";
 
 import { useThemeMode } from "../theme/ThemeModeContext";
+import { logoURL, useBranding } from "../hooks/useBranding";
 import pkg from "../../package.json";
 
 // Canonical source-code URL. Pointing at the Gitea mirror for now; swap
@@ -20,6 +21,7 @@ const WEBSITE_URL = "https://jabali-panel.com/";
 export function JabaliFooter() {
   const { t } = useTranslation();
   const { mode } = useThemeMode();
+  const { hasLogoLight, hasLogoDark } = useBranding();
   const { token } = theme.useToken();
   const screens = Grid.useBreakpoint();
   // Inline row layout only on desktop (lg+). Phone + tablet stack
@@ -29,8 +31,8 @@ export function JabaliFooter() {
   // Tagline + AGPL link stay visible from sm upward (tablet still has
   // room); only true phone xs hides them.
   const showExtras = screens.sm !== false;
-  const logoSrc =
-    mode === "dark" ? "/images/jabali_logo_dark.svg" : "/images/jabali_logo.svg";
+  const variant = mode === "dark" ? "dark" : "light";
+  const logoSrc = logoURL(variant, variant === "dark" ? hasLogoDark : hasLogoLight);
   // Match the Layout body color (gray-50 light / colorBgLayout dark) so
   // the footer blends seamlessly with the sidebar and content gutter.
   // Inline "transparent" wasn't enough — AntD's Footer ships a token-

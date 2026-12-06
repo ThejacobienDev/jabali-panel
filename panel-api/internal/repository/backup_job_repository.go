@@ -206,6 +206,35 @@ func (r *backupJobRepo) ListForUser(ctx context.Context, userID string, limit, o
 	return r.list(ctx, "user_id = ?", []any{userID}, limit, offset)
 }
 
+// A full snapshot in one of the private YPanel operation repositories is
+// outside the tenant's quota only when the native administrator schedule
+// explicitly selected both the account and the destination.
+const excludeOperatorDemoArchives = `NOT EXISTS (
+	SELECT 1
+	FROM backup_schedules operator_schedule
+	JOIN backup_schedule_destinations target
+		ON target.schedule_id = operator_schedule.id
+		AND target.destination_id = backup_jobs.destination_id
+	JOIN backup_schedule_users account
+		ON account.schedule_id = operator_schedule.id
+		AND account.user_id = backup_jobs.user_id
+	JOIN backup_destinations archive ON archive.id = target.destination_id
+	WHERE operator_schedule.id = backup_jobs.schedule_id
+	AND operator_schedule.user_id IS NULL
+	AND operator_schedule.enabled = 0
+	AND operator_schedule.kind = 'account_backup'
+	AND operator_schedule.content = 'full'
+	AND backup_jobs.content = 'full'
+	AND archive.kind = 'local'
+	AND (
+		(BINARY archive.name = BINARY 'ypanel-demo-v1-baseline'
+			AND BINARY archive.url = BINARY '/var/lib/ypanel/demo/native-baseline')
+		OR (BINARY archive.name = BINARY LOWER(archive.name)
+			AND archive.name REGEXP '^ypanel-demo-v1-safety-[a-f0-9]{32}$'
+			AND BINARY archive.url = BINARY CONCAT('/var/lib/ypanel/demo/', archive.name))
+	)
+)`
+
 func (r *backupJobRepo) OldestAccountBackupForUser(ctx context.Context, userID string) (*models.BackupJob, error) {
 	var out models.BackupJob
 	err := r.db.WithContext(ctx).
@@ -213,6 +242,7 @@ func (r *backupJobRepo) OldestAccountBackupForUser(ctx context.Context, userID s
 		// would free no cap headroom and loop the prune path.
 		Where("user_id = ? AND kind = ? AND status IN ?", userID, models.BackupJobKindAccountBackup,
 			[]string{models.BackupJobStatusSucceeded, models.BackupJobStatusPartial}).
+		Where(excludeOperatorDemoArchives).
 		Order("created_at ASC").
 		First(&out).Error
 	if err != nil {
@@ -524,6 +554,7 @@ func (r *backupJobRepo) CountRetainedForUser(ctx context.Context, userID string)
 			models.BackupJobKindAccountBackup,
 			[]string{models.BackupJobStatusQueued, models.BackupJobStatusRunning,
 				models.BackupJobStatusSucceeded, models.BackupJobStatusPartial}).
+		Where(excludeOperatorDemoArchives).
 		Count(&n).Error
 	if err != nil {
 		return 0, translate(err)

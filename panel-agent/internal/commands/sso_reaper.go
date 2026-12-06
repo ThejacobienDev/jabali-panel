@@ -82,7 +82,7 @@ func ReapSSOFiles(ctx context.Context, req reapSSOFilesReq) (reapSSOFilesResp, e
 			full := filepath.Join(dir, name)
 			info, err := e.Info()
 			if err != nil {
-				slog.WarnContext(ctx, "sso reaper: stat failed, skipping", "file", full, "err", err)
+				slog.WarnContext(ctx, "sso reaper: stat failed, skipping", "directory", dir)
 				continue
 			}
 			if info.ModTime().After(cutoff) {
@@ -91,7 +91,7 @@ func ReapSSOFiles(ctx context.Context, req reapSSOFilesReq) (reapSSOFilesResp, e
 			staleHigh++
 			if err := os.Remove(full); err != nil {
 				if !os.IsNotExist(err) {
-					slog.WarnContext(ctx, "sso reaper: remove failed, skipping", "file", full, "err", err)
+					slog.WarnContext(ctx, "sso reaper: remove failed, skipping", "directory", dir)
 				}
 				continue
 			}

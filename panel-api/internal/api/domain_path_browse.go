@@ -36,6 +36,9 @@ func RegisterDomainPathBrowseRoutes(g *gin.RouterGroup, cfg DomainPathBrowseConf
 	}
 	h := &domainPathBrowseHandler{cfg: cfg}
 	g.GET("/domains/:id/browse", h.browse)
+	for _, action := range []string{"list", "preview", "save", "mkdir", "upload", "rename", "download", "inspect", "move", "delete"} {
+		g.POST("/domains/:id/files/"+action, h.serviceFiles(action))
+	}
 }
 
 type domainPathBrowseHandler struct {
@@ -48,8 +51,8 @@ type domainBrowseEntry struct {
 }
 
 type domainBrowseResult struct {
-	DocRoot string              `json:"doc_root"`
-	Path string `json:"path"` // canonical relative path (no trailing /)
+	DocRoot string `json:"doc_root"`
+	Path    string `json:"path"` // canonical relative path (no trailing /)
 	// NOTE: the server-side absolute path is deliberately NOT returned. It
 	// leaks /home/<linux-user>/..., i.e. the tenant's Linux username, which
 	// is useful pre-recon for SSH/password attacks against that account.

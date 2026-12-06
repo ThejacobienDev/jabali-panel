@@ -24,7 +24,7 @@ const ScopeDDNS = "ddns"
 // userScopeAreas is the full vocabulary. read:<area> / write:<area> for each,
 // plus ddns, are the scopes a token may carry.
 var userScopeAreas = []string{
-	"dns", "mail", "files", "databases", "apps",
+	"dns", "mail", "files", "site-files", "databases", "apps",
 	"domains", "cron", "ssl", "php", "ssh", "logs",
 	"notifications", "backups",
 }
@@ -149,6 +149,7 @@ var userScopePrefixes = []areaRule{
 	{"/api/v1/domains/:id/ssl", "ssl"},
 
 	{"/api/v1/files", "files"},
+	{"/api/v1/domains/:id/files", "site-files"},
 	{"/api/v1/domains/:id/directory-privacy", "files"},
 	{"/api/v1/domains/:id/browse", "files"},
 
@@ -190,6 +191,18 @@ var userScopePrefixes = []areaRule{
 // resolveUserScope returns the scope a restricted token must hold for a route,
 // or ok=false when the route is unmapped (caller fail-closes).
 func resolveUserScope(method, fullPath string) (string, bool) {
+	// The installed-version list and a single domain's version binding.
+	// Leave pool unbind and all admin PHP actions unavailable to scoped tokens.
+	switch {
+	case method == http.MethodGet && fullPath == "/api/v1/php/versions":
+		return "read:php", true
+	case method == http.MethodPost && fullPath == "/api/v1/domains/:id/php-pool":
+		return "write:php", true
+	}
+	// The service reads carry the relative path in their body.
+	if method == http.MethodPost && (fullPath == "/api/v1/domains/:id/files/list" || fullPath == "/api/v1/domains/:id/files/preview" || fullPath == "/api/v1/domains/:id/files/download" || fullPath == "/api/v1/domains/:id/files/inspect") {
+		return "read:site-files", true
+	}
 	area, ok := userScopeExact[fullPath]
 	if !ok {
 		best := ""

@@ -3,6 +3,7 @@ package commands
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -20,6 +21,7 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/frontcontroller"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/phpenv"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/skelpath"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/yaseirdomains"
 )
 
 // domainCreateParams is the input shape for domain.create.
@@ -243,7 +245,47 @@ const vhostTemplate = `{{define "ownershipgate"}}{{ if .OwnershipGate }}    # GH
 {{ end }}{{end}}{{define "panelhostguard"}}{{ if .PanelHostGuard }}    # A request naming the panel never reaches a domain, not even on the
     # domain's own address (panelHostGuard).
     if ($http_host ~* "{{.PanelHostGuard}}") { return 421; }
-{{ end }}{{end}}{{define "servebody"}}{{ if .IsEnabled }}
+{{ end }}{{end}}{{define "wordpress-privacy"}}
+        access_log off;
+        error_log /dev/null crit;
+        add_header Cache-Control "no-store" always;
+        add_header Referrer-Policy "no-referrer" always;
+        add_header Strict-Transport-Security "max-age=31536000" always;
+        add_header X-Frame-Options "SAMEORIGIN" always;
+        add_header X-Content-Type-Options "nosniff" always;
+{{end}}{{define "managed-wordpress"}}
+    # One-use WordPress login URLs must not enter the web server's log.
+    location ^~ /wordpress/jabali-sso- {
+{{ template "wordpress-privacy" . }}        error_page 404 = @yaseir_sso_missing;
+{{ if .ManagedWordPress }}
+        if ($host != "{{.Domain}}") { return 404; }
+        if ($request_method != GET) { return 404; }
+        if ($request_uri !~ "^/wordpress/jabali-sso-[A-Za-z0-9_-]{43}\.php$") { return 404; }
+        try_files $uri =404;
+
+        fastcgi_pass unix:{{.FPMSocket}};
+        fastcgi_param SCRIPT_FILENAME $realpath_root$fastcgi_script_name;
+        include fastcgi_params;
+        fastcgi_cache off;
+        fastcgi_hide_header Cache-Control;
+        fastcgi_hide_header Referrer-Policy;
+        fastcgi_param PHP_VALUE "{{.SSOPHPValueParam}}";
+{{ if .PHPAdminValueParam }}        fastcgi_param PHP_ADMIN_VALUE "{{.PHPAdminValueParam}}";
+{{ end }}{{ if .EnvParams }}{{.EnvParams}}
+{{ end }}{{ else }}        return 404;
+{{ end }}    }
+    location @yaseir_sso_missing {
+{{ template "wordpress-privacy" . }}        return 404;
+    }
+{{end}}{{define "managed-wordpress-http"}}
+    location ^~ /wordpress/jabali-sso- {
+{{ template "wordpress-privacy" . }}        error_page 404 = @yaseir_sso_missing;
+        return 404;
+    }
+    location @yaseir_sso_missing {
+{{ template "wordpress-privacy" . }}        return 404;
+    }
+{{end}}{{define "servebody"}}{{ if .IsEnabled }}
     root {{.DocRoot}};
     # JAB-183: refuse to follow a symlink whose owner differs from the owner of
     # the thing it points at. Docroots are 2750 <user>:www-data and homes are
@@ -275,7 +317,9 @@ const vhostTemplate = `{{define "ownershipgate"}}{{ if .OwnershipGate }}    # GH
 
 {{ if not .RootOverridden }}
     location / {
-{{ if .HasPHP }}
+{{ if .ManagedWordPress }}
+        try_files $uri $uri/ {{.ManagedFrontController}};
+{{ else if .HasPHP }}
         try_files $uri $uri/ {{.TryFilesFallback}};
 {{ else }}
         try_files $uri $uri/ =404;
@@ -431,7 +475,7 @@ const vhostTemplate = `{{define "ownershipgate"}}{{ if .OwnershipGate }}    # GH
         # full synchronous PHP regen. Pairs with use_stale ... updating above.
         fastcgi_cache_background_update on;
         fastcgi_cache_revalidate on;
-        access_log /var/log/nginx/jcache-{{.Domain}}.log jcache buffer=8k flush=5s;
+        access_log /var/log/nginx/jcache-{{.Domain}}.log jcache buffer=8k flush=5s{{.ManagedLogCondition}};
         add_header X-Jabali-Cache $upstream_cache_status always;
         # JAB-70: re-declare security headers (a location's add_header suppresses
         # server-scope ones).
@@ -539,7 +583,7 @@ const vhostTemplate = `{{define "ownershipgate"}}{{ if .OwnershipGate }}    # GH
         # full synchronous PHP regen. Pairs with use_stale ... updating above.
         fastcgi_cache_background_update on;
         fastcgi_cache_revalidate on;
-        access_log /var/log/nginx/jcache-{{.Domain}}.log jcache buffer=8k flush=5s;
+        access_log /var/log/nginx/jcache-{{.Domain}}.log jcache buffer=8k flush=5s{{.ManagedLogCondition}};
         add_header X-Jabali-Cache $upstream_cache_status always;
         # JAB-70: re-declare security headers (a location's add_header suppresses
         # server-scope ones).
@@ -577,7 +621,7 @@ const vhostTemplate = `{{define "ownershipgate"}}{{ if .OwnershipGate }}    # GH
 {{ end }}    }
 {{ end }}{{ end }}
 
-    access_log /var/log/nginx/{{.Domain}}-access.log;
+    access_log /var/log/nginx/{{.Domain}}-access.log{{.ManagedAccessLog}};
     error_log /var/log/nginx/{{.Domain}}-error.log;
 
     # Per-install rewrites (e.g. Drupal/Joomla subdir pretty-URL routing).
@@ -595,10 +639,22 @@ const vhostTemplate = `{{define "ownershipgate"}}{{ if .OwnershipGate }}    # GH
     # logs under the normal filename so ops can still see hits.
     root /var/www/jabali-disabled;
     index index.html;
-    access_log /var/log/nginx/{{.Domain}}-access.log;
+    access_log /var/log/nginx/{{.Domain}}-access.log{{.ManagedAccessLog}};
     error_log /var/log/nginx/{{.Domain}}-error.log;
     location / { try_files /index.html =503; }
-{{ end }}{{end}}server {
+{{ end }}{{end}}{{ if .ManagedSite }}# Apply privacy even if a server-level redirect/ownership check returns early.
+map $request_uri {{.ManagedLogVariable}} {
+    default 1;
+    ~^/wordpress/jabali-sso- 0;
+}
+
+{{ if .ManagedWordPress }}map $uri {{.ManagedFrontController}} {
+    default "{{.TryFilesFallback}}";
+    ~^/wordpress/ "/wordpress/index.php?$query_string";
+}
+
+{{ end }}
+{{ end }}server {
 {{ if .ListenIPv4 }}    listen {{.ListenIPv4}}:80;
 {{ else }}    listen 80;
 {{ end }}{{ if .ListenIPv6 }}    listen [{{.ListenIPv6}}]:80;
@@ -627,6 +683,13 @@ const vhostTemplate = `{{define "ownershipgate"}}{{ if .OwnershipGate }}    # GH
         # the challenge token without a 401.
         auth_basic off;
     }
+{{ if .ManagedSite }}    location = {{.ACMEProbePath}} {
+        if ($host != "{{.Domain}}") { return 404; }
+        add_header {{.ACMEProbeHeader}} "{{.Domain}}" always;
+        access_log off;
+        return 204;
+    }
+{{ end }}
 {{ end }}
 {{ if .RedirectHTTPS }}
     # Redirect HTTP to HTTPS once a TRUSTED cert is serving. Gated on
@@ -641,6 +704,8 @@ const vhostTemplate = `{{define "ownershipgate"}}{{ if .OwnershipGate }}    # GH
     location / {
         return 301 https://$host$request_uri;
     }
+{{ if .ManagedSite }}    access_log /var/log/nginx/{{.Domain}}-access.log{{.ManagedAccessLog}};
+{{ end }}
 {{ else }}
     # JAB-271: no force-redirect on :80 -> serve the real docroot over plain
     # HTTP (what the CF-Flexible / grey-cloud / pre-redirect visitor hits),
@@ -649,6 +714,7 @@ const vhostTemplate = `{{define "ownershipgate"}}{{ if .OwnershipGate }}    # GH
     # /usr/share/nginx/html ("Welcome to nginx").
 {{ template "servebody" . }}
 {{ end }}
+{{ if .ManagedSite }}{{ template "managed-wordpress-http" . }}{{ end }}
 }
 {{ if .ServeHTTPS }}
 
@@ -675,6 +741,7 @@ server {
     add_header X-Frame-Options "SAMEORIGIN" always;
     add_header X-Content-Type-Options "nosniff" always;
 {{ template "servebody" . }}
+{{ if .ManagedSite }}{{ template "managed-wordpress" . }}{{ end }}
 }
 {{ end }}
 {{- if .PreviewHost }}
@@ -698,6 +765,9 @@ server {
     location / {
         return 301 https://$host$request_uri;
     }
+{{ if .ManagedSite }}    access_log /var/log/nginx/{{.Domain}}-preview-access.log{{.ManagedAccessLog}};
+{{ end }}
+{{ if .ManagedSite }}{{ template "managed-wordpress-http" . }}{{ end }}
 }
 
 server {
@@ -713,8 +783,9 @@ server {
 {{ end }}
     add_header X-Robots-Tag "noindex, nofollow" always;
     client_max_body_size 64m;
-    access_log /var/log/nginx/{{.Domain}}-preview-access.log;
+    access_log /var/log/nginx/{{.Domain}}-preview-access.log{{.ManagedAccessLog}};
     error_log /var/log/nginx/{{.Domain}}-preview-error.log;
+{{ if .ManagedSite }}{{ template "managed-wordpress-http" . }}{{ end }}
 
     location / {
         proxy_pass {{.PreviewUpstream}};
@@ -799,7 +870,10 @@ type vhostData struct {
 	PHPMaxExecutionTime  int
 	PHPMaxInputTime      int
 	PHPValueParam        string // fastcgi_param PHP_VALUE directive content
+	SSOPHPValueParam     string // normal tenant PHP settings with one-use route log and display disabled
 	PHPAdminValueParam   string // GH #1701 Slice 3: fastcgi_param PHP_ADMIN_VALUE content
+	ManagedSite          bool
+	ManagedWordPress     bool
 	EnvParams            string // GH #1332 item 14: fastcgi_param env-var lines
 	// RateLimitDirectives is the fully-rendered per-vhost rate/conn
 	// limit block (may span 0–2 lines). Computed by the caller via
@@ -867,6 +941,38 @@ type vhostData struct {
 func (d vhostData) TryFilesFallback() string {
 	fallback, _ := sanitizePHPFallback(d.PHPFallback)
 	return fallback
+}
+
+func (d vhostData) ManagedLogVariable() string {
+	return d.managedVariable("log")
+}
+
+func (vhostData) ACMEProbePath() string   { return yaseirdomains.ACMEProbePath }
+func (vhostData) ACMEProbeHeader() string { return yaseirdomains.ACMEProbeHeader }
+
+func (d vhostData) ManagedFrontController() string {
+	return d.managedVariable("index")
+}
+
+func (d vhostData) managedVariable(kind string) string {
+	// NGINX must fit each variable key in its fixed-size hash bucket, including on
+	// sites whose DNS labels have all 63 characters.
+	sum := sha256.Sum256([]byte(d.Domain))
+	return fmt.Sprintf("$yp_%s_%x", kind, sum[:12])
+}
+
+func (d vhostData) ManagedLogCondition() string {
+	if !d.ManagedSite {
+		return ""
+	}
+	return " if=" + d.ManagedLogVariable()
+}
+
+func (d vhostData) ManagedAccessLog() string {
+	if !d.ManagedSite {
+		return ""
+	}
+	return " combined" + d.ManagedLogCondition()
 }
 
 // sanitizePHPFallback re-validates the panel-supplied front controller
@@ -1324,6 +1430,9 @@ func writeVhost(ctx context.Context, username, domain, docRoot, phpVersion, redi
 	}
 
 	h2 := nginxHTTP2()
+	managedSite := yaseirdomains.ManagedSite(domain)
+	rootOverridden := directivesOverrideRoot(customDirectives, ruleDirectives)
+	phpValue := withPHPFlagPins(buildPHPValueParam(hasPHP, phpMemLimit, phpUploadMax, phpPostMax, phpMaxInputVars, phpMaxExecTime, phpMaxInputTime, phpDisplayErrors, phpErrorReporting, phpTimezone), phpFlags)
 	vhostData := vhostData{
 		Domain:                     domain,
 		ExtraServerNames:           aliasServerNames,
@@ -1358,23 +1467,29 @@ func writeVhost(ctx context.Context, username, domain, docRoot, phpVersion, redi
 		PHPMaxInputVars:            phpMaxInputVars,
 		PHPMaxExecutionTime:        phpMaxExecTime,
 		PHPMaxInputTime:            phpMaxInputTime,
-		PHPValueParam:              withPHPErrorLog(withPHPFlagPins(buildPHPValueParam(hasPHP, phpMemLimit, phpUploadMax, phpPostMax, phpMaxInputVars, phpMaxExecTime, phpMaxInputTime, phpDisplayErrors, phpErrorReporting, phpTimezone), phpFlags), phpErrorLogPath(username, domain)),
+		PHPValueParam:              withPHPErrorLog(phpValue, phpErrorLogPath(username, domain)),
+		SSOPHPValueParam:           withPHPErrorLog(phpValue+"\ndisplay_errors=Off\nlog_errors=Off", "/dev/null"),
 		PHPAdminValueParam:         buildPHPAdminValueParam(hasPHP, phpFlags.Admin),
-		EnvParams:                  buildEnvParams(hasPHP, envVars),
-		ListenIPv4:                 listenIPv4,
-		ListenIPv6:                 listenIPv6,
-		InterceptErrors:            interceptErrors,
-		EnablePathInfo:             pathInfo,
-		CacheEnabled:               cacheEnabled,
-		CachePath:                  cachePath,
-		CacheGate:                  cacheGate,
-		CacheExtraBypass:           cacheExtraBypass,
-		CacheQAllowRegex:           cacheQAllowRegex,
-		CacheQAllowNames:           cacheQAllowNames,
-		CacheKeyZone:               "jabali_fcgi",
-		CacheTTL:                   fmt.Sprintf("%ds", cacheTTLSeconds),
-		CacheTTLSeconds:            cacheTTLSeconds,
-		CacheClientMaxAge:          300,
+		ManagedSite:                managedSite,
+		// Preserve an explicit Directory Privacy rule for /wordpress/. Its
+		// sibling location's auth does not carry over to the magic login URI.
+		ManagedWordPress: managedSite && isEnabled && hasPHP && redirectHTTPS && ownershipGate == "" && !rootOverridden &&
+			!strings.Contains(dirPrivacyDirectives, "location ^~ /wordpress/ {"),
+		EnvParams:         buildEnvParams(hasPHP, envVars),
+		ListenIPv4:        listenIPv4,
+		ListenIPv6:        listenIPv6,
+		InterceptErrors:   interceptErrors,
+		EnablePathInfo:    pathInfo,
+		CacheEnabled:      cacheEnabled,
+		CachePath:         cachePath,
+		CacheGate:         cacheGate,
+		CacheExtraBypass:  cacheExtraBypass,
+		CacheQAllowRegex:  cacheQAllowRegex,
+		CacheQAllowNames:  cacheQAllowNames,
+		CacheKeyZone:      "jabali_fcgi",
+		CacheTTL:          fmt.Sprintf("%ds", cacheTTLSeconds),
+		CacheTTLSeconds:   cacheTTLSeconds,
+		CacheClientMaxAge: 300,
 		// RootOverridden tracks whether ANY user-controlled directive
 		// block declares `location /`. Both raw `customDirectives`
 		// (admin Raw Directives tab) and `ruleDirectives` (compiled
@@ -1386,7 +1501,7 @@ func writeVhost(ctx context.Context, username, domain, docRoot, phpVersion, redi
 		// tenant domain falls through to a sibling vhost (the first
 		// specific-IP listener, usually a mail vhost). Caught
 		// 2026-06-04 on vpsjournal.com/yacht.vpsjournal.com.
-		RootOverridden: directivesOverrideRoot(customDirectives, ruleDirectives),
+		RootOverridden: rootOverridden,
 		PHPFallback:    phpFallback,
 	}
 	if _, err := sanitizePHPFallback(phpFallback); err != nil {

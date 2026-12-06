@@ -51,7 +51,7 @@ func TestRenderWordPressSSOTemplate_HappyPath(t *testing.T) {
 	if !strings.Contains(out, "'/var/www/html/wp-load.php'") {
 		t.Errorf("output missing single-quoted wp-load.php path")
 	}
-	if !strings.Contains(out, "60 < time()") {
+	if !strings.Contains(out, "$created + 60 <= time()") {
 		t.Errorf("output missing TTL_SECONDS substitution: %s", excerpt(out, "filemtime"))
 	}
 	if regexp.MustCompile(`__JABALI_[A-Z_]+__`).MatchString(out) {

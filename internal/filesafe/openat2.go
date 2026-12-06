@@ -96,12 +96,54 @@ func openBase(base string) (*os.File, error) {
 	return os.NewFile(uintptr(fd), base), nil
 }
 
+// NewPinnedScope narrows an operation to one directory resolved without any
+// symlink in its ancestry. The caller keeps the returned directory open.
+func NewPinnedScope(userID, username, root string, uid int) (*Scope, func() error, error) {
+	scope, err := NewScope(userID, username, []string{root})
+	if err != nil {
+		return nil, nil, err
+	}
+	how := &unix.OpenHow{
+		Flags:   unix.O_RDONLY | unix.O_DIRECTORY | unix.O_CLOEXEC,
+		Resolve: unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_MAGICLINKS,
+	}
+	fd, err := unix.Openat2(unix.AT_FDCWD, scope.OwnedDocroots[0], how)
+	if err != nil {
+		return nil, nil, err
+	}
+	var stat unix.Stat_t
+	if err := unix.Fstat(fd, &stat); err != nil || uid < 1 || int(stat.Uid) != uid {
+		_ = unix.Close(fd)
+		return nil, nil, fmt.Errorf("service web root ownership mismatch")
+	}
+	scope.pinnedBase = os.NewFile(uintptr(fd), scope.OwnedDocroots[0])
+	return scope, scope.pinnedBase.Close, nil
+}
+
+func (s *Scope) openBase(base string) (*os.File, error) {
+	if s.pinnedBase == nil {
+		return openBase(base)
+	}
+	if base != s.pinnedBase.Name() {
+		return nil, fmt.Errorf("scoped web root mismatch")
+	}
+	fd, err := unix.FcntlInt(s.pinnedBase.Fd(), unix.F_DUPFD_CLOEXEC, 0)
+	if err != nil {
+		return nil, err
+	}
+	return os.NewFile(uintptr(fd), base), nil
+}
+
 // openAt2 resolves rel beneath baseFd under resolveFlags and returns an *os.File.
-func openAt2(baseFd *os.File, rel string, flags int, mode uint32) (*os.File, error) {
+func (s *Scope) openAt2(baseFd *os.File, rel string, flags int, mode uint32) (*os.File, error) {
+	resolve := uint64(resolveFlags)
+	if s.pinnedBase != nil {
+		resolve |= unix.RESOLVE_NO_SYMLINKS
+	}
 	how := &unix.OpenHow{
 		Flags:   uint64(flags) | unix.O_CLOEXEC,
 		Mode:    uint64(mode),
-		Resolve: resolveFlags,
+		Resolve: resolve,
 	}
 	fd, err := unix.Openat2(int(baseFd.Fd()), rel, how)
 	if err != nil {
@@ -121,12 +163,12 @@ func (s *Scope) OpenInScope(pathStr string, flags int, perm os.FileMode) (*os.Fi
 	if rel == "." {
 		return nil, &ValidationError{Code: ErrCodeNotInScope, Detail: "refusing to open docroot itself as a file"}
 	}
-	bf, err := openBase(base)
+	bf, err := s.openBase(base)
 	if err != nil {
 		return nil, err
 	}
 	defer bf.Close()
-	return openAt2(bf, rel, flags, uint32(perm.Perm()))
+	return s.openAt2(bf, rel, flags, uint32(perm.Perm()))
 }
 
 // OpenDirInScope opens a directory (O_DIRECTORY|O_RDONLY) escape-proof. Unlike
@@ -138,7 +180,7 @@ func (s *Scope) OpenDirInScope(pathStr string) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	bf, err := openBase(base)
+	bf, err := s.openBase(base)
 	if err != nil {
 		return nil, err
 	}
@@ -146,7 +188,7 @@ func (s *Scope) OpenDirInScope(pathStr string) (*os.File, error) {
 		return bf, nil // base IS the requested dir; hand it back
 	}
 	defer bf.Close()
-	return openAt2(bf, rel, unix.O_RDONLY|unix.O_DIRECTORY, 0)
+	return s.openAt2(bf, rel, unix.O_RDONLY|unix.O_DIRECTORY, 0)
 }
 
 // OpenParentInScope opens the parent directory of pathStr (escape-proof) and
@@ -167,7 +209,7 @@ func (s *Scope) OpenParentInScope(pathStr string) (parent *os.File, leaf string,
 	if leaf == "" || leaf == "." || leaf == ".." || strings.ContainsAny(leaf, "/") {
 		return nil, "", &ValidationError{Code: ErrCodeTraversal, Detail: fmt.Sprintf("invalid leaf %q", leaf)}
 	}
-	bf, err := openBase(base)
+	bf, err := s.openBase(base)
 	if err != nil {
 		return nil, "", err
 	}
@@ -182,7 +224,7 @@ func (s *Scope) OpenParentInScope(pathStr string) (parent *os.File, leaf string,
 		}
 		return os.NewFile(uintptr(dupFd), base), leaf, nil
 	}
-	parent, err = openAt2(bf, relDir, unix.O_RDONLY|unix.O_DIRECTORY, 0)
+	parent, err = s.openAt2(bf, relDir, unix.O_RDONLY|unix.O_DIRECTORY, 0)
 	if err != nil {
 		return nil, "", err
 	}
@@ -246,7 +288,7 @@ func (s *Scope) StatInScope(pathStr string) (*LeafInfo, error) {
 		return nil, err
 	}
 	if rel == "." {
-		bf, err := openBase(base)
+		bf, err := s.openBase(base)
 		if err != nil {
 			return nil, err
 		}
@@ -335,6 +377,39 @@ func (s *Scope) CreateExclInScope(pathStr string, perm os.FileMode) (*os.File, e
 		return nil, err
 	}
 	return os.NewFile(uintptr(fd), pathStr), nil
+}
+
+// PublishFileInScope writes a complete unnamed inode within the destination
+// directory and then gives it a name. Linkat refuses to replace existing data.
+func (s *Scope) PublishFileInScope(pathStr string, data []byte, perm os.FileMode, uid, gid int) error {
+	parent, leaf, err := s.OpenParentInScope(pathStr)
+	if err != nil {
+		return err
+	}
+	defer parent.Close()
+	dirfd := int(parent.Fd())
+	fd, err := unix.Openat(dirfd, ".", unix.O_TMPFILE|unix.O_WRONLY|unix.O_CLOEXEC, uint32(perm.Perm()))
+	if err != nil {
+		return err
+	}
+	file := os.NewFile(uintptr(fd), "staged-upload")
+	defer file.Close()
+	if _, err := file.Write(data); err != nil {
+		return err
+	}
+	if err := file.Chown(uid, gid); err != nil {
+		return err
+	}
+	if err := file.Chmod(perm); err != nil {
+		return err
+	}
+	if err := file.Sync(); err != nil {
+		return err
+	}
+	if err := unix.Linkat(fd, "", dirfd, leaf, unix.AT_EMPTY_PATH); err != nil {
+		return err
+	}
+	return unix.Fsync(dirfd)
 }
 
 // RenameInScope renames oldPath→newPath, both resolved escape-proof, via
@@ -842,7 +917,7 @@ func (s *Scope) mkdirParents(pathStr string, perm os.FileMode) error {
 	if rel == "." {
 		return nil
 	}
-	bf, err := openBase(base)
+	bf, err := s.openBase(base)
 	if err != nil {
 		return err
 	}

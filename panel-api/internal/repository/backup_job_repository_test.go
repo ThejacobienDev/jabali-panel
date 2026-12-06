@@ -146,7 +146,7 @@ func TestBackupJob_CountRetainedForUser_FiltersKindAndStatus(t *testing.T) {
 	defer raw.Close()
 	repo := NewBackupJobRepository(db)
 
-	mock.ExpectQuery(`SELECT count\(\*\) FROM .backup_jobs. WHERE user_id = \? AND kind = \? AND status IN \(\?,\?,\?,\?\)`).
+	mock.ExpectQuery(`SELECT count\(\*\) FROM .backup_jobs. WHERE \(user_id = \? AND kind = \? AND status IN \(\?,\?,\?,\?\)\) AND NOT EXISTS \( SELECT 1 FROM backup_schedules operator_schedule`).
 		WithArgs("userA", models.BackupJobKindAccountBackup,
 			models.BackupJobStatusQueued, models.BackupJobStatusRunning,
 			models.BackupJobStatusSucceeded, models.BackupJobStatusPartial).
@@ -165,7 +165,7 @@ func TestBackupJob_OldestAccountBackup_RetainedOnly(t *testing.T) {
 	defer raw.Close()
 	repo := NewBackupJobRepository(db)
 
-	mock.ExpectQuery(`SELECT \* FROM .backup_jobs. WHERE user_id = \? AND kind = \? AND status IN \(\?,\?\)`).
+	mock.ExpectQuery(`SELECT \* FROM .backup_jobs. WHERE \(user_id = \? AND kind = \? AND status IN \(\?,\?\)\) AND NOT EXISTS \( SELECT 1 FROM backup_schedules operator_schedule`).
 		WithArgs("userA", models.BackupJobKindAccountBackup,
 			models.BackupJobStatusSucceeded, models.BackupJobStatusPartial, 1).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "user_id"}).AddRow("j1", "userA"))
@@ -242,8 +242,8 @@ func TestBackupJob_ListRuns_UserAndDestination(t *testing.T) {
 
 	mock.ExpectQuery(regexp.QuoteMeta("SELECT COUNT(DISTINCT run_id) FROM backup_jobs WHERE run_id IS NOT NULL")).
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(3))
-	mock.ExpectQuery(`(?s)CASE WHEN COUNT\(DISTINCT user_id\) = 1 THEN MAX\(user_id\) END\s+AS user_id.*` +
-		`CASE WHEN COUNT\(DISTINCT COALESCE\(destination_id, ''\)\) = 1 THEN MAX\(destination_id\) END\s+AS destination_id.*` +
+	mock.ExpectQuery(`(?s)CASE WHEN COUNT\(DISTINCT user_id\) = 1 THEN MAX\(user_id\) END\s+AS user_id.*`+
+		`CASE WHEN COUNT\(DISTINCT COALESCE\(destination_id, ''\)\) = 1 THEN MAX\(destination_id\) END\s+AS destination_id.*`+
 		`COUNT\(DISTINCT COALESCE\(destination_id, ''\)\)\s+AS destinations.*GROUP BY run_id`).
 		WithArgs(50, 0).
 		WillReturnRows(sqlmock.NewRows([]string{"run_id", "kind", "user_id", "destination_id", "destinations"}).

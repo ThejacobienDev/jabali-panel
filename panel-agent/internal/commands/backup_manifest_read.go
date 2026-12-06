@@ -24,11 +24,12 @@ import (
 )
 
 type backupManifestReadParams struct {
-	ManifestSnapshotID string            `json:"manifest_snapshot_id"`
-	RepoURL            string            `json:"repo_url,omitempty"`
-	CredentialsRef     string            `json:"credentials_ref,omitempty"`
-	PasswordFile       string            `json:"password_file,omitempty"`
-	SFTP               *backupSFTPInputs `json:"sftp,omitempty"`
+	WordPressProof     *backup.WordPressProofTarget `json:"wordpress_proof,omitempty"`
+	ManifestSnapshotID string                       `json:"manifest_snapshot_id"`
+	RepoURL            string                       `json:"repo_url,omitempty"`
+	CredentialsRef     string                       `json:"credentials_ref,omitempty"`
+	PasswordFile       string                       `json:"password_file,omitempty"`
+	SFTP               *backupSFTPInputs            `json:"sftp,omitempty"`
 }
 
 type backupManifestStageDTO struct {
@@ -71,6 +72,10 @@ func backupManifestReadHandler(ctx context.Context, raw json.RawMessage) (any, e
 	m, err := backup.AccountManifestFromBytes(manifestBytes)
 	if err != nil {
 		return nil, bkInternal("parse manifest", err)
+	}
+
+	if p.WordPressProof != nil {
+		return wordPressBackupManifestProof(ctx, c, m, *p.WordPressProof)
 	}
 
 	out := backupManifestReadResult{

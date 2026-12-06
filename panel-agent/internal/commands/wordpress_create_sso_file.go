@@ -68,6 +68,11 @@ func RenderWordPressSSOTemplate(nonce, wpLoadPath, installID, adminUsername stri
 	out = strings.ReplaceAll(out, "__JABALI_ADMIN_USERNAME__", phpStringLiteral(adminUsername))
 	out = strings.ReplaceAll(out, "__JABALI_INSTALL_ID__", installID)
 	out = strings.ReplaceAll(out, "__JABALI_NONCE__", nonce)
+	strict := "false"
+	if filepath.Base(filepath.Dir(wpLoadPath)) == wordpressNewSlot {
+		strict = "true"
+	}
+	out = strings.ReplaceAll(out, "__JABALI_STRICT_ADMIN__", strict)
 
 	if leftoverMarker.MatchString(out) {
 		return "", fmt.Errorf("unsubstituted placeholder remains in rendered template")
@@ -117,6 +122,12 @@ func CreateWordPressSSOFile(ctx context.Context, req createSSOFileReq) (createSS
 // the docroot pointing at a parent of the WP root.
 func resolveWPLoadPath(installPath string) (string, error) {
 	candidate := filepath.Join(installPath, "wp-load.php")
+	if filepath.Base(installPath) == wordpressNewSlot {
+		if status, err := os.Lstat(candidate); err == nil && status.Mode().IsRegular() {
+			return candidate, nil
+		}
+		return "", fmt.Errorf("staged WordPress loader unavailable")
+	}
 	if _, err := os.Stat(candidate); err == nil {
 		return candidate, nil
 	}
@@ -141,6 +152,9 @@ func createWordPressSSOFileHandler(ctx context.Context, payload json.RawMessage)
 	}
 	resp, err := CreateWordPressSSOFile(ctx, req)
 	if err != nil {
+		if filepath.Base(req.InstallPath) == wordpressNewSlot {
+			return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: "WordPress sign-in ticket unavailable"}
+		}
 		return nil, &agentwire.AgentError{
 			Code:    agentwire.CodeInternal,
 			Message: err.Error(),

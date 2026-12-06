@@ -50,22 +50,22 @@ const (
 var DefaultAdminDeniedPrefixes = []string{
 	"/etc/shadow",
 	"/etc/gshadow",
-	"/etc/ssh",         // host keys + sshd_config (SSH-lockout footgun)
-	"/root/.ssh",       // root authorized_keys
-	"/etc/sudoers",     // and /etc/sudoers.d via prefix boundary below
+	"/etc/ssh",     // host keys + sshd_config (SSH-lockout footgun)
+	"/root/.ssh",   // root authorized_keys
+	"/etc/sudoers", // and /etc/sudoers.d via prefix boundary below
 	"/etc/sudoers.d",
 	"/etc/jabali",      // panel/agent config + secrets + the 0755-perms lockout
 	"/etc/letsencrypt", // live/archive/keys/accounts — cert private keys
 	"/usr/local/bin/jabali-agent",
 	"/usr/local/bin/jabali-panel",
 	"/usr/local/bin/jabali",
-	"/run/jabali",   // agent + panel unix sockets
+	"/run/jabali", // agent + panel unix sockets
 	"/run/jabali-kratos",
 	"/var/lib/jabali-uploads", // agent↔panel handoff staging
 	// JAB-358: control-plane secret + state stores outside /etc/jabali that the
 	// original deny-list missed. Blocked for read too — these hold the panel DB
 	// password, session/JWT keys, mail creds, and restic repo state.
-	"/etc/jabali-panel",  // bulwark session/JWT keys, restic repo password, panel env
+	"/etc/jabali-panel", // bulwark session/JWT keys, restic repo password, panel env
 	"/var/lib/jabali-panel",
 	"/run/jabali-panel", // panel api + sso sockets
 	"/run/jabali-bulwark",
@@ -127,6 +127,7 @@ type Scope struct {
 	// the write allow-list, so a docroot miss means "read-only under the admin
 	// File Manager" (ErrCodeReadOnly) rather than a plain not-in-scope.
 	writeNarrowed bool
+	pinnedBase    *os.File
 	// resolveCache caches EvalSymlinks results to detect symlink loops
 	resolveCache map[string]string
 }

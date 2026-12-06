@@ -66,7 +66,8 @@ func wpUserAndDomain() (*mockWordPressInstallRepo, *mockDomainRepo, *mockUserRep
 	return &mockWordPressInstallRepo{},
 		&mockDomainRepo{
 			domains: map[string]*models.Domain{
-				"domain1": {ID: "domain1", UserID: "user1", Name: "example.com", DocRoot: "/home/alice/domains/example.com/public_html"},
+				"domain1": {ID: "domain1", UserID: "user1", Name: "example.com", DocRoot: "/home/alice/domains/example.com/public_html",
+					IsEnabled: true, OwnershipState: models.OwnershipState{OwnershipStatus: models.OwnershipVerified}},
 			},
 		},
 		&mockUserRepo{
@@ -118,7 +119,7 @@ func TestApplications_CreateWordPress_HappyPath(t *testing.T) {
 	body := map[string]any{
 		"app_type":     "wordpress",
 		"domain_id":    "domain1",
-		"subdirectory": "blog",
+		"subdirectory": "wordpress",
 		"params": map[string]any{
 			"admin_email":    "admin@example.com",
 			"admin_password": "s3cret-pw",
@@ -334,8 +335,9 @@ func TestApplications_Create_MissingRequiredParam_400(t *testing.T) {
 	r, _, _ := applicationsRouter(t, "user1", false, wpRepo, domainRepo, userRepo, nil)
 
 	body := map[string]any{
-		"app_type":  "wordpress",
-		"domain_id": "domain1",
+		"app_type":     "wordpress",
+		"domain_id":    "domain1",
+		"subdirectory": "wordpress",
 		"params": map[string]any{
 			// site_title missing — required by descriptor.
 			// admin_username is no longer in the schema — it's auto-
@@ -364,8 +366,9 @@ func TestApplications_Create_BadEmailParam_400(t *testing.T) {
 	r, _, _ := applicationsRouter(t, "user1", false, wpRepo, domainRepo, userRepo, nil)
 
 	body := map[string]any{
-		"app_type":  "wordpress",
-		"domain_id": "domain1",
+		"app_type":     "wordpress",
+		"domain_id":    "domain1",
+		"subdirectory": "wordpress",
 		"params": map[string]any{
 			"admin_email":    "not-an-email",
 			"admin_password": "p",
@@ -391,8 +394,9 @@ func TestApplications_Create_UnknownParam_400(t *testing.T) {
 	r, _, _ := applicationsRouter(t, "user1", false, wpRepo, domainRepo, userRepo, nil)
 
 	body := map[string]any{
-		"app_type":  "wordpress",
-		"domain_id": "domain1",
+		"app_type":     "wordpress",
+		"domain_id":    "domain1",
+		"subdirectory": "wordpress",
 		"params": map[string]any{
 			"admin_email":    "admin@example.com",
 			"admin_password": "p",
@@ -414,14 +418,14 @@ func TestApplications_Create_UnknownParam_400(t *testing.T) {
 func TestApplications_Create_DuplicateAppTypeAtSameSlot_409(t *testing.T) {
 	wpRepo, domainRepo, userRepo := wpUserAndDomain()
 	wpRepo.installs = map[string]*models.WordPressInstall{
-		"inst1": {ID: "inst1", UserID: "user1", DomainID: "domain1", Subdirectory: "blog", AppType: "wordpress"},
+		"inst1": {ID: "inst1", UserID: "user1", DomainID: "domain1", Subdirectory: "wordpress", AppType: "wordpress"},
 	}
 	r, _, _ := applicationsRouter(t, "user1", false, wpRepo, domainRepo, userRepo, nil)
 
 	body := map[string]any{
 		"app_type":     "wordpress",
 		"domain_id":    "domain1",
-		"subdirectory": "blog",
+		"subdirectory": "wordpress",
 		"params": map[string]any{
 			"admin_email":    "admin@example.com",
 			"admin_password": "p",
@@ -498,8 +502,9 @@ func TestApplications_Create_DomainNotOwned_404(t *testing.T) {
 	r, _, _ := applicationsRouter(t, "user1", false, wpRepo, domainRepo, userRepo, nil)
 
 	body := map[string]any{
-		"app_type":  "wordpress",
-		"domain_id": "domainX",
+		"app_type":     "wordpress",
+		"domain_id":    "domainX",
+		"subdirectory": "wordpress",
 		"params": map[string]any{
 			"admin_email":    "admin@example.com",
 			"admin_password": "p",
@@ -522,7 +527,7 @@ func TestApplications_Create_BadSubdirectory_400(t *testing.T) {
 	r, _, _ := applicationsRouter(t, "user1", false, wpRepo, domainRepo, userRepo, nil)
 
 	body := map[string]any{
-		"app_type":     "wordpress",
+		"app_type":     "mediawiki",
 		"domain_id":    "domain1",
 		"subdirectory": "../escape",
 		"params": map[string]any{
@@ -685,7 +690,7 @@ func TestApplications_DBPasswordSeparateFromAdmin(t *testing.T) {
 	body := map[string]any{
 		"app_type":     "wordpress",
 		"domain_id":    "domain1",
-		"subdirectory": "blog",
+		"subdirectory": "wordpress",
 		"params": map[string]any{
 			"admin_email":    "admin@example.com",
 			"admin_password": "s3cret-pw",
@@ -723,7 +728,7 @@ func TestApplications_AdminUsername(t *testing.T) {
 	mk := func(params map[string]any) string {
 		wpRepo, domainRepo, userRepo := wpUserAndDomain()
 		r, _, _ := applicationsRouter(t, "user1", false, wpRepo, domainRepo, userRepo, nil)
-		body := map[string]any{"app_type": "wordpress", "domain_id": "domain1", "subdirectory": "blog", "params": params}
+		body := map[string]any{"app_type": "wordpress", "domain_id": "domain1", "subdirectory": "wordpress", "params": params}
 		bodyBytes, _ := json.Marshal(body)
 		req := httptest.NewRequest("POST", "/api/v1/applications", bytes.NewReader(bodyBytes))
 		req.Header.Set("Content-Type", "application/json")

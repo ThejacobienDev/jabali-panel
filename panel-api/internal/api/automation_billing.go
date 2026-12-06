@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/oklog/ulid/v2"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/domainops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/middleware"
@@ -133,6 +134,11 @@ func registerAutomationBilling(g *gin.RouterGroup, cfg AutomationConfig, wl *wri
 		}
 	}
 
+	if cfg.Users != nil && cfg.LimitsReconciler != nil {
+		g.GET("/users/:id/resource-limits", middleware.RequireScope("read:users"), userResourceLimitsHandler(cfg))
+		caps = append(caps, capability{"users.resource_limits", "GET", "/automation/users/:id/resource-limits", "read:users", false})
+	}
+
 	// Billing reads. Not write actions, but advertised so the modules can
 	// feature-detect without probing (forward-compatible: entries are
 	// {action,...} objects; consumers key on `action`).
@@ -187,6 +193,13 @@ func userCreateHandler(cfg AutomationConfig) gin.HandlerFunc {
 			autoErr(c, http.StatusUnprocessableEntity, "unsupported", "email or username required")
 			return
 		}
+		// External provisioning must never claim success without its identity
+		// and OS-account dependencies. Check before any domain or user write.
+		deps := billingUserOpsDeps(cfg)
+		if !userops.HasProvisionDependencies(deps) {
+			autoErr(c, http.StatusServiceUnavailable, "unsupported", "provisioning dependencies unavailable")
+			return
+		}
 
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
 		defer cancel()
@@ -208,46 +221,36 @@ func userCreateHandler(cfg AutomationConfig) gin.HandlerFunc {
 				return
 			}
 			domName = htmlTagRe.ReplaceAllString(domName, "")
-			// Fail-fast conflict: taken by anyone other than the user this
-			// (possibly retried) create resolves to. The same-owner retry case
-			// falls through and is handled idempotently after the account
-			// resolves (createAutomationDomain).
-			if existing, ferr := cfg.DomainCreate.Domains.FindByName(ctx, domName); ferr == nil && existing != nil {
-				owner := findExactUserMatch(ctx, cfg.Users, req.Email, req.Username)
-				if owner == nil || existing.UserID != owner.ID {
-					autoErr(c, http.StatusConflict, "conflict", "domain already exists")
-					return
-				}
+			// This endpoint is create-only. A name is not proof that a
+			// prior owner belongs to this billing service, even on a retry.
+			if cfg.DomainCreate.Domains == nil {
+				autoErr(c, http.StatusServiceUnavailable, "unsupported", "domain support is not available")
+				return
+			}
+			existing, ferr := cfg.DomainCreate.Domains.FindByName(ctx, domName)
+			if ferr != nil && !isNotFound(ferr) {
+				autoErr(c, http.StatusBadGateway, "internal", "domain lookup failed")
+				return
+			}
+			if existing != nil && ferr == nil {
+				autoErr(c, http.StatusConflict, "conflict", "domain already exists")
+				return
 			}
 		}
 
 		// is_admin is NOT exposed: automation can never mint an admin.
-		res, err := userops.Create(ctx, billingUserOpsDeps(cfg), userops.CreateInput{
-			Email:     req.Email,
-			Password:  req.Password,
-			Username:  req.Username,
-			PackageID: req.PackageID,
+		res, err := userops.Create(ctx, deps, userops.CreateInput{
+			Email:                        req.Email,
+			Password:                     req.Password,
+			Username:                     req.Username,
+			PackageID:                    req.PackageID,
+			RejectExistingIdentity:       true,
+			RequireProvisionDependencies: true,
 		})
 		if err != nil {
-			// Idempotent-by-target-state retry (ADR-0164): if BOTH identifiers
-			// resolve to the same existing user, hand back its id instead of
-			// failing the retry. Partial matches stay conflicts.
-			if userIsErrTaken(err) {
-				if existing := findExactUserMatch(ctx, cfg.Users, req.Email, req.Username); existing != nil {
-					auditWrite(c, cfg.Audits, tok, action, "user", existing.ID, models.AuditResultOK)
-					resp := gin.H{"ok": true, "status": "exists", "user_id": existing.ID, "message": "user already exists"}
-					// JAB-233: idempotent domain on retry — create if the user
-					// doesn't own it yet, no-op (return its id) if they do.
-					if domName != "" {
-						if did, warn := createAutomationDomain(c, cfg, tok, existing.ID, domName); did != "" {
-							resp["domain_id"] = did
-						} else if warn != "" {
-							resp["domain_warning"] = warn
-						}
-					}
-					c.JSON(http.StatusOK, resp)
-					return
-				}
+			// Unique username conflicts are resolved by the DB insert, not
+			// by a preflight lookup that could race another request.
+			if userIsErrTaken(err) || errors.Is(err, userops.ErrIdentityTaken) {
 				auditWrite(c, cfg.Audits, tok, action, "user", req.Email, models.AuditResultError)
 				autoErr(c, http.StatusConflict, "conflict", "email or username already taken")
 				return
@@ -257,25 +260,71 @@ func userCreateHandler(cfg AutomationConfig) gin.HandlerFunc {
 			return
 		}
 
+		// User/identity/OS resources can already exist. Never create the
+		// domain or report success after an incomplete OS provisioning.
+		// 409 avoids retrying an ambiguous side effect as a transient 5xx.
+		if res.ProvisionWarning != "" {
+			auditWrite(c, cfg.Audits, tok, action, "user", res.User.ID, models.AuditResultError)
+			c.JSON(http.StatusConflict, gin.H{"error": "partial_provisioning", "status": "partial", "user_id": res.User.ID, "message": "reconciliation required"})
+			return
+		}
 		auditWrite(c, cfg.Audits, tok, action, "user", res.User.ID, models.AuditResultOK)
 		notifyWrite(cfg, "automation.user.created", "info", "Automation created a user",
 			"User "+res.User.Email+" was created via the automation API.", "/jabali-admin/users")
-		msg := "user created"
-		if res.ProvisionWarning != "" {
-			msg = res.ProvisionWarning
-		}
-		resp := gin.H{"ok": true, "status": "created", "user_id": res.User.ID, "message": msg}
+		resp := gin.H{"ok": true, "status": "created", "user_id": res.User.ID, "message": "user created"}
 		// JAB-233: create the primary domain. A failure here does NOT roll back
 		// the account (ProvisionWarning precedent) — surface domain_warning on
-		// the 201 and let the operator retry the domain.
+		// the 201 and require operator reconciliation; do not retry create.
 		if domName != "" {
 			if did, warn := createAutomationDomain(c, cfg, tok, res.User.ID, domName); did != "" {
 				resp["domain_id"] = did
+				if pkg := res.User.PackageID; pkg != nil && *pkg != "" {
+					resp["package_id"] = *pkg
+					resp["resource_limits_verified"] = applyInitialHostingLimits(ctx, cfg, res.User.ID, *pkg)
+				}
 			} else if warn != "" {
 				resp["domain_warning"] = warn
 			}
 		}
 		c.JSON(http.StatusCreated, resp)
+	}
+}
+
+// Keep the creation receipt even when the agent is unavailable. The
+// caller can store the owner ID and wait for the live cgroup read to succeed.
+func applyInitialHostingLimits(ctx context.Context, cfg AutomationConfig, userID, packageID string) bool {
+	if cfg.LimitsReconciler == nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if err := cfg.LimitsReconciler.ReconcileUserLimitsFor(ctx, userID, packageID); err != nil {
+		if cfg.Log != nil {
+			cfg.Log.Warn("automation: initial resource limits pending", "user_id", userID, "err", err)
+		}
+		return false
+	}
+	observedPackage, verified, err := cfg.LimitsReconciler.VerifyUserCgroupFor(ctx, userID)
+	return err == nil && verified && observedPackage == packageID
+}
+
+func userResourceLimitsHandler(cfg AutomationConfig) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id := c.Param("id")
+		parsed, err := ulid.ParseStrict(id)
+		if err != nil || parsed.String() != id {
+			autoErr(c, http.StatusNotFound, "not_found", "user not found")
+			return
+		}
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 4*time.Second)
+		defer cancel()
+		u, err := cfg.Users.FindByID(ctx, id)
+		if err != nil || u == nil || u.IsAdmin {
+			autoErr(c, http.StatusNotFound, "not_found", "user not found")
+			return
+		}
+		packageID, verified, err := cfg.LimitsReconciler.VerifyUserCgroupFor(ctx, u.ID)
+		c.JSON(http.StatusOK, gin.H{"user_id": u.ID, "package_id": packageID, "resource_limits_verified": err == nil && verified})
 	}
 }
 
@@ -325,46 +374,6 @@ func createAutomationDomain(c *gin.Context, cfg AutomationConfig, tok *models.Au
 
 func userIsErrTaken(err error) bool {
 	return errorsIsAny(err, userops.ErrEmailTaken, userops.ErrUsernameTaken)
-}
-
-// findExactUserMatch returns the existing user an identical create retry
-// refers to — or nil, which the caller turns into a 409 conflict.
-//
-// "Identical" must be proven POSITIVELY on BOTH identifiers, so a retry can
-// never bind the caller to someone else's account (a create that collides
-// on username must not hand back an unrelated user's id — that would let a
-// billing panel manage the wrong tenant). Rules:
-//   - No email supplied → we cannot confirm identity beyond a unique
-//     username, and the original create may have carried an email, so we
-//     refuse to call it a match (→ 409). Username is the only unique key
-//     (email is NOT unique post-M54), but username-alone is insufficient
-//     for an "exists" claim.
-//   - Email supplied → resolve by username (given, else derived the same
-//     way userops.Create derives it) AND require the stored email to agree.
-func findExactUserMatch(ctx context.Context, users repository.UserRepository, email string, username *string) *models.User {
-	if email == "" {
-		return nil
-	}
-	effective := ""
-	if username != nil && *username != "" {
-		effective = *username
-	} else {
-		effective = userops.UserFromEmail(email)
-	}
-	if effective == "" {
-		return nil
-	}
-	u, err := users.FindByUsername(ctx, effective)
-	if err != nil || u == nil {
-		return nil
-	}
-	// EqualFold is case-insensitive but not accent-folding; the DB collation
-	// (utf8mb4_unicode_ci) is stricter, so a mismatch here is fail-closed
-	// (spurious 409, never adoption).
-	if !strings.EqualFold(u.Email, email) {
-		return nil
-	}
-	return u
 }
 
 func mapUserOpsErr(c *gin.Context, err error) {
@@ -470,9 +479,24 @@ func userPackageHandler(cfg AutomationConfig) gin.HandlerFunc {
 			autoErr(c, http.StatusConflict, "conflict", "admin users have no hosting package")
 			return
 		}
-		if err := userops.SetPackage(ctx, billingUserOpsDeps(cfg), u, &req.PackageID, cfg.LimitsReconciler); err != nil {
+		if cfg.LimitsReconciler == nil || u.Username == nil || *u.Username == "" {
+			auditWrite(c, cfg.Audits, tok, action, "user", id, models.AuditResultError)
+			autoErr(c, http.StatusServiceUnavailable, "resource_limits_unavailable", "hosting resource reconciliation is unavailable for this account")
+			return
+		}
+		if err := userops.SetPackage(ctx, billingUserOpsDeps(cfg), u, &req.PackageID, nil); err != nil {
 			auditWrite(c, cfg.Audits, tok, action, "user", id, models.AuditResultError)
 			mapUserOpsErr(c, err)
+			return
+		}
+		// A retry for the same package must also reconcile. A previous request
+		// could have committed the database change before the agent failed.
+		if err := cfg.LimitsReconciler.ReconcileUserLimitsFor(ctx, id, req.PackageID); err != nil {
+			if cfg.Log != nil {
+				cfg.Log.Warn("automation: package resource limits pending", "user_id", id, "package_id", req.PackageID, "err", err)
+			}
+			auditWrite(c, cfg.Audits, tok, action, "user", id, models.AuditResultError)
+			autoErr(c, http.StatusServiceUnavailable, "resource_limits_pending", "hosting package saved; resource limits require reconciliation")
 			return
 		}
 		auditWrite(c, cfg.Audits, tok, action, "user", id, models.AuditResultOK)

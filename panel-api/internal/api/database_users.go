@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -146,7 +147,29 @@ type grantResponse struct {
 }
 
 type rotateDatabaseUserPasswordRequest struct {
-	NewPassword string `json:"new_password" binding:"required"`
+	// Legacy callers supplied this placeholder; the handler has always generated
+	// the actual password. generated-v1 removes that misleading requirement.
+	NewPassword      string `json:"new_password"`
+	Mode             string `json:"mode"`
+	ExpectedUsername string `json:"expected_username"`
+	ExpectedEngine   string `json:"expected_engine"`
+}
+
+func (r *rotateDatabaseUserPasswordRequest) UnmarshalJSON(data []byte) error {
+	type request rotateDatabaseUserPasswordRequest
+	var decoded request
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	if decoded.Mode == "generated-v1" {
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(data, &fields) != nil || len(fields) != 3 || fields["mode"] == nil ||
+			fields["expected_username"] == nil || fields["expected_engine"] == nil {
+			return errors.New("invalid generated rotation request")
+		}
+	}
+	*r = rotateDatabaseUserPasswordRequest(decoded)
+	return nil
 }
 
 type rotateDatabaseUserPasswordResponse struct {
@@ -339,12 +362,16 @@ func (h *databaseUserHandler) list(c *gin.Context) {
 		}
 	}
 
-	c.JSON(http.StatusOK, gin.H{
+	envelope := gin.H{
 		"data":      out,
 		"total":     total,
 		"page":      page,
 		"page_size": pageSize,
-	})
+	}
+	if h.cfg.Agent != nil {
+		envelope["password_rotation_contract"] = "generated-v1"
+	}
+	c.JSON(http.StatusOK, envelope)
 }
 
 func (h *databaseUserHandler) create(c *gin.Context) {
@@ -865,8 +892,32 @@ func DBUserRotateAgentCommand(engine, username, newPassword string) (verb string
 	return "db_user.rotate_password", map[string]any{"db_user_name": username, "new_password": newPassword}
 }
 
+// generatedRotationBinding fences the native account, its current owner, and
+// the one panel row naming it. It never treats row presence as password proof.
+func (h *databaseUserHandler) generatedRotationBinding(ctx context.Context, expected models.DatabaseUser) (*models.DatabaseUser, bool) {
+	if h.cfg.Users == nil {
+		return nil, false
+	}
+	owner, err := h.cfg.Users.FindByID(ctx, expected.UserID)
+	if err != nil || owner == nil || owner.ID != expected.UserID || owner.Suspended || owner.Username == nil ||
+		*owner.Username == "" || !strings.HasPrefix(expected.Username, *owner.Username+"_") {
+		return nil, false
+	}
+	sole, err := dbops.SoleAccountRow(ctx, h.cfg.DatabaseUsers, expected.Engine, expected.Username)
+	if err != nil || !sole {
+		return nil, false
+	}
+	current, err := h.cfg.DatabaseUsers.FindByID(ctx, expected.ID)
+	if err != nil || current == nil || current.ID != expected.ID || current.UserID != expected.UserID ||
+		current.Username != expected.Username || current.Engine != expected.Engine {
+		return nil, false
+	}
+	return current, true
+}
+
 func (h *databaseUserHandler) rotatePassword(c *gin.Context) {
 	ctx := c.Request.Context()
+	c.Header("Cache-Control", "no-store")
 
 	claims := ginctx.Claims(c)
 	if claims == nil {
@@ -877,6 +928,12 @@ func (h *databaseUserHandler) rotatePassword(c *gin.Context) {
 	var req rotateDatabaseUserPasswordRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "detail": err.Error()})
+		return
+	}
+	generated := req.Mode == "generated-v1"
+	if generated && (req.NewPassword != "" || req.ExpectedUsername == "" || req.ExpectedEngine != "mariadb") ||
+		!generated && (req.Mode != "" || req.NewPassword == "" || req.ExpectedUsername != "" || req.ExpectedEngine != "") {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request"})
 		return
 	}
 
@@ -896,6 +953,13 @@ func (h *databaseUserHandler) rotatePassword(c *gin.Context) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
 		return
 	}
+	// v1 is deliberately MariaDB-only: its ALTER command acknowledges ok:true.
+	// PostgreSQL's legacy upsert path has a different contract.
+	if generated && (du.Engine != "mariadb" || du.Username != req.ExpectedUsername || du.Engine != req.ExpectedEngine) {
+		c.JSON(http.StatusConflict, gin.H{"error": "resource_changed"})
+		return
+	}
+	snapshot := *du
 
 	// A row that does not alone name its account must not set the
 	// account's password: the account may be another tenant's.
@@ -924,20 +988,49 @@ func (h *databaseUserHandler) rotatePassword(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
 		return
 	}
+	if generated {
+		if _, ok := h.generatedRotationBinding(ctx, snapshot); !ok {
+			c.JSON(http.StatusConflict, gin.H{"error": "resource_changed"})
+			return
+		}
+	}
 
 	agentCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 
-	rotateVerb, rotateParams := DBUserRotateAgentCommand(du.Engine, du.Username, plainPassword)
-	_, err = h.cfg.Agent.Call(agentCtx, rotateVerb, rotateParams)
+	rotateVerb, rotateParams := DBUserRotateAgentCommand(snapshot.Engine, snapshot.Username, plainPassword)
+	ack, err := h.cfg.Agent.Call(agentCtx, rotateVerb, rotateParams)
 	if err != nil {
 		respondAgentErr(c, "agent_failed", err)
 		return
 	}
+	if generated {
+		var applied struct {
+			OK bool `json:"ok"`
+		}
+		if json.Unmarshal(ack, &applied) != nil || !applied.OK {
+			c.JSON(http.StatusBadGateway, gin.H{"error": "rotation_unconfirmed"})
+			return
+		}
+		if _, ok := h.generatedRotationBinding(ctx, snapshot); !ok {
+			c.JSON(http.StatusConflict, gin.H{"error": "rotation_unconfirmed"})
+			return
+		}
+	}
 
 	// Update password hash in database
-	if err := h.cfg.DatabaseUsers.UpdatePasswordHash(ctx, du.ID, string(hash)); err != nil {
+	if err := h.cfg.DatabaseUsers.UpdatePasswordHash(ctx, snapshot.ID, string(hash)); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
+		return
+	}
+	if generated {
+		current, ok := h.generatedRotationBinding(ctx, snapshot)
+		if !ok || bcrypt.CompareHashAndPassword([]byte(current.PasswordHash), []byte(plainPassword)) != nil {
+			c.JSON(http.StatusConflict, gin.H{"error": "rotation_unconfirmed"})
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"contract": "generated-v1", "applied": true, "id": snapshot.ID,
+			"user_id": snapshot.UserID, "username": snapshot.Username, "engine": snapshot.Engine, "password": plainPassword})
 		return
 	}
 

@@ -49,7 +49,7 @@ func TestAutomationUserCreate_Domain_OwnershipFollowsTheAssertScope(t *testing.T
 		t.Run(tc.name, func(t *testing.T) {
 			users := newAbUsers()
 			dom := newDCDomains()
-			cfg := billingCfgDom(users, dom)
+			cfg := billingCfgDom(t, users, dom)
 			cfg.DomainCreate.DomainOwnership = ownershipStub{require: true}
 			body := `{"email":"a@example.com","password":"longenough1","username":"buyer","domain":"shop.example.com"}`
 			tok := billingTok(tc.scopes...)

@@ -94,8 +94,8 @@ type Deps struct {
 	// mailbox may no longer use (mailcreds.Sweeper) when the panel changes a
 	// password, disables a mailbox or suspends its owner.
 	MailCredentials userops.MailCredentialSweeper
-	BWDaily               repository.BWDailyRepository
-	DomainIPACLs          repository.DomainIPACLRepository
+	BWDaily         repository.BWDailyRepository
+	DomainIPACLs    repository.DomainIPACLRepository
 	// GH #2328 — paths of a domain that skip the bot-detection challenge.
 	BotChallengeExclusions repository.BotChallengeExclusionRepository
 	// GH #1625 — additional hostnames served from a web domain's vhost.
@@ -534,7 +534,7 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 				// the DomainHandlerConfig below), so account-create with a
 				// `domain` runs createDomainOp with identical semantics.
 				DomainCreate: api.DomainHandlerConfig{
-					Domains:         deps.Domains,
+					Domains: deps.Domains,
 					// GH #1816: automation creates are pending unless the token
 					// holds assert:domain_ownership.
 					DomainOwnership: repository.NewDomainOwnershipRepository(deps.DB),
@@ -549,11 +549,11 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 					DNSRecords:      deps.DNSRecords,
 					// GH #1627: resolve a tenant-selected custom DNS template on
 					// the JAB-233 automation create path (same as GUI create).
-					DNSTemplates:    deps.DNSTemplates,
-					WebTemplates:    deps.WebTemplates, // GH #1624 Phase 3 (admin-only apply at create)
-					ManagedIPs:      deps.ManagedIPs,
-					ServerSettings:  deps.ServerSettings,
-					BWDaily:         deps.BWDaily,
+					DNSTemplates:   deps.DNSTemplates,
+					WebTemplates:   deps.WebTemplates, // GH #1624 Phase 3 (admin-only apply at create)
+					ManagedIPs:     deps.ManagedIPs,
+					ServerSettings: deps.ServerSettings,
+					BWDaily:        deps.BWDaily,
 					// GH #1625: arms the cross-tenant hijack guard on the
 					// JAB-233 automation create path (same as the GUI create).
 					WebDomainAliases: deps.WebDomainAliases,
@@ -812,7 +812,7 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 		}
 		if deps.Domains != nil {
 			api.RegisterDomainRoutes(v1, api.DomainHandlerConfig{
-				Domains:         deps.Domains,
+				Domains: deps.Domains,
 				// GH #1816 / ADR-0170: the proof-required switch and the
 				// ownership state writes.
 				DomainOwnership: repository.NewDomainOwnershipRepository(deps.DB),
@@ -1183,13 +1183,13 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 		}
 		if deps.Domains != nil && deps.SSLCerts != nil {
 			api.RegisterSSLRoutes(v1, api.SSLHandlerConfig{
-				Domains:        deps.Domains,
-				SSLCerts:       deps.SSLCerts,
-				SharedCerts:    deps.SharedCerts,
-				DNSZones:       deps.DNSZones,
-				Agent:          deps.Agent,
-				PanelCerts:     deps.PanelCerts,
-				MailCerts:      deps.MailCerts,
+				Domains:          deps.Domains,
+				SSLCerts:         deps.SSLCerts,
+				SharedCerts:      deps.SharedCerts,
+				DNSZones:         deps.DNSZones,
+				Agent:            deps.Agent,
+				PanelCerts:       deps.PanelCerts,
+				MailCerts:        deps.MailCerts,
 				ServerSettings:   deps.ServerSettings,
 				WebDomainAliases: deps.WebDomainAliases,
 				Reconciler:       deps.Reconciler,
@@ -1706,9 +1706,9 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 			api.RegisterDockerAppRoutes(v1, api.DockerAppHandlerConfig{
 				Repo:            deps.DockerApps,
 				DomainOwnership: repository.NewDomainOwnershipRepository(deps.DB), // GH #1816
-				Catalog:        deps.DockerCatalog,
-				ServerSettings: deps.ServerSettings,
-				Domains:        deps.Domains,
+				Catalog:         deps.DockerCatalog,
+				ServerSettings:  deps.ServerSettings,
+				Domains:         deps.Domains,
 				// GH #1625: hijack guard on the docker-app domain auto-create path.
 				WebDomainAliases: deps.WebDomainAliases,
 				Agent:            deps.Agent,
@@ -1986,7 +1986,7 @@ func cacheHMACSecret() string {
 // automationLimitsReconciler adapts the concrete
 // reconciler to the narrow userops interfaces WITHOUT boxing a typed nil
 // into the interface (the != nil guard would pass, then SIGSEGV — HANDOFF §9).
-func automationLimitsReconciler(r *reconciler.Reconciler) userops.LimitsReconciler {
+func automationLimitsReconciler(r *reconciler.Reconciler) api.AutomationLimitsReconciler {
 	if r == nil {
 		return nil
 	}

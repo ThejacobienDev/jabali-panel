@@ -44,7 +44,8 @@ const (
 	// capPGRoleCreateOnly: db.postgres.create_role honours create_only and
 	// password_verifier, and backup.restore_from_tar reports
 	// archive_postgres_databases (GH #1993).
-	capPGRoleCreateOnly = "pg_role_create_only"
+	capPGRoleCreateOnly     = "pg_role_create_only"
+	capBackupForgetVerified = "backup_forget_verified_v1"
 )
 
 func agentVersionHandler(_ context.Context, _ json.RawMessage) (any, error) {
@@ -54,7 +55,7 @@ func agentVersionHandler(_ context.Context, _ json.RawMessage) (any, error) {
 		GoVersion:     runtime.Version(),
 		UptimeSeconds: int64(now.Sub(StartTime).Seconds()),
 		StartedAt:     StartTime.UTC().Format(time.RFC3339),
-		Capabilities:  []string{capRestoreUploadConfinement, capDBUserCreateOnly, capRestoreKeepExisting, capPGRoleCreateOnly},
+		Capabilities:  []string{capRestoreUploadConfinement, capDBUserCreateOnly, capRestoreKeepExisting, capPGRoleCreateOnly, capBackupForgetVerified},
 	}, nil
 }
 

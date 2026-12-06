@@ -1,15 +1,19 @@
 package api
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 
 	"github.com/gin-gonic/gin"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
 	ginctx "git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/middleware"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/phppoolops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
@@ -46,9 +50,8 @@ type DomainPHPPoolHandlerConfig struct {
 // pool_id variant, the pool must also belong to the same user that owns
 // the domain — this prevents a user from pointing their domain at another
 // user's pool and reading another user's docroot via PHP. The php_version
-// variant looks up the domain owner's (single, per ADR-0023) pool and
-// returns 409 if the requested version does not match; changing a pool's
-// PHP version is an admin operation via /php-pools/:id.
+// variant resolves or creates the domain owner's pool for that version.
+// A scoped token may use only this variant and only installed versions.
 func RegisterDomainPHPPoolRoutes(g *gin.RouterGroup, cfg DomainPHPPoolHandlerConfig) {
 	h := &domainPHPPoolHandler{cfg: cfg}
 	g.POST("/domains/:id/php-pool", h.bind)
@@ -58,8 +61,8 @@ func RegisterDomainPHPPoolRoutes(g *gin.RouterGroup, cfg DomainPHPPoolHandlerCon
 type domainPHPPoolHandler struct{ cfg DomainPHPPoolHandlerConfig }
 
 // bindDomainPHPPoolRequest accepts either PoolID (admin-style, explicit
-// pool selection) or PHPVersion (user-style, resolved to the owner's
-// single pool). Exactly one must be non-empty.
+// pool selection) or PHPVersion (resolved to the owner's pool for that
+// version). Exactly one must be non-empty.
 type bindDomainPHPPoolRequest struct {
 	PoolID     string `json:"pool_id"`
 	PHPVersion string `json:"php_version"`
@@ -101,11 +104,23 @@ func (h *domainPHPPoolHandler) bind(c *gin.Context) {
 		return
 	}
 
+	// The scoped token integration may select only an installed version.
+	// Keep the explicit pool ID behavior of the authenticated panel unchanged.
+	if tok, _ := middleware.UserAPIToken(c).(*models.UserAPIToken); tok != nil && len(tok.Scopes) > 0 {
+		if req.PoolID != "" || !cliPhpVersionRe.MatchString(req.PHPVersion) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_php_version"})
+			return
+		}
+		status, code := h.checkInstalledVersion(ctx, req.PHPVersion)
+		if code != "" {
+			c.JSON(status, gin.H{"error": code})
+			return
+		}
+	}
+
 	// Resolve request → pool. Two paths:
 	//   - pool_id: explicit selection; pool must belong to the domain owner.
-	//   - php_version: look up the domain owner's single pool; require its
-	//     version to match. Changing a pool's PHP version is admin-only
-	//     (via PUT /php-pools/:id) per ADR-0023.
+	//   - php_version: find or create the domain owner's pool for this version.
 	var pool *models.PHPPool
 	if req.PoolID != "" {
 		pool, err = h.cfg.PHPPools.FindByID(ctx, req.PoolID)
@@ -203,6 +218,25 @@ func (h *domainPHPPoolHandler) bind(c *gin.Context) {
 		"domain_id":   dom.ID,
 		"php_pool_id": poolID,
 	})
+}
+
+func (h *domainPHPPoolHandler) checkInstalledVersion(ctx context.Context, version string) (int, string) {
+	if h.cfg.Agent == nil {
+		return http.StatusServiceUnavailable, "php_versions_unavailable"
+	}
+	ctx, cancel := context.WithTimeout(ctx, phpVersionCallTimeout)
+	defer cancel()
+	raw, err := h.cfg.Agent.Call(ctx, "php.version.list", nil)
+	var result struct {
+		Versions []string `json:"versions"`
+	}
+	if err != nil || json.Unmarshal(raw, &result) != nil || result.Versions == nil {
+		return http.StatusServiceUnavailable, "php_versions_unavailable"
+	}
+	if !slices.Contains(result.Versions, version) {
+		return http.StatusBadRequest, "unsupported_php_version"
+	}
+	return http.StatusOK, ""
 }
 
 func (h *domainPHPPoolHandler) unbind(c *gin.Context) {

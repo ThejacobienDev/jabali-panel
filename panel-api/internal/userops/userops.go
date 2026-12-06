@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"reflect"
 	"regexp"
 	"strings"
 	"time"
@@ -128,6 +129,13 @@ type CreateInput struct {
 	IsAdmin       bool
 	PackageID     *string
 	SkipProvision bool
+	// RejectExistingIdentity makes external provisioning create-only: a
+	// Kratos identity which predates this request must never be adopted or
+	// have its password changed, even when it has no linked panel user.
+	RejectExistingIdentity bool
+	// Required only by external provisioning; interactive/migration callers
+	// retain their existing dependency policy.
+	RequireProvisionDependencies bool
 }
 
 // CreateResult is the success envelope. ProvisionWarning is set
@@ -147,11 +155,27 @@ var (
 	ErrInvalidPackage  = errors.New("userops: invalid package id")
 	ErrUsernameTaken   = errors.New("userops: username already exists")
 	ErrEmailTaken      = errors.New("userops: email already exists")
+	ErrIdentityTaken   = errors.New("userops: identity already exists")
 	ErrKratosFailed    = errors.New("userops: kratos identity create failed")
 	ErrInternal        = errors.New("userops: internal error")
 )
 
 var usernameRe = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
+
+// HasProvisionDependencies rejects a typed-nil agent too. Presence does not
+// establish liveness: failures during use remain partial/unknown outcomes.
+func HasProvisionDependencies(d Deps) bool {
+	if d.KratosClient == nil || d.Agent == nil {
+		return false
+	}
+	v := reflect.ValueOf(d.Agent)
+	switch v.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
+		return !v.IsNil()
+	default:
+		return true
+	}
+}
 
 // Create produces a new panel user + (when wired) a Kratos identity
 // + (when SkipProvision=false and not admin) an OS account.
@@ -172,6 +196,9 @@ var usernameRe = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
 // already rolled back). ErrInternal for unexpected failures.
 func Create(ctx context.Context, d Deps, in CreateInput) (*CreateResult, error) {
 	if d.Users == nil || d.BcryptCost == 0 {
+		return nil, ErrDeps
+	}
+	if in.RequireProvisionDependencies && !HasProvisionDependencies(d) {
 		return nil, ErrDeps
 	}
 	// M54/GH#176: username is the login identifier; email is optional contact.
@@ -241,6 +268,21 @@ func Create(ctx context.Context, d Deps, in CreateInput) (*CreateResult, error) 
 			traits.Username = *u.Username
 		}
 		identityID, kErr := d.KratosClient.CreateIdentityWithPassword(ctx, traits, u.PasswordHash)
+		if in.RejectExistingIdentity && errors.Is(kErr, kratosclient.ErrIdentityExisted) {
+			// The insert above belongs to this request; the identity does not.
+			// A cancelled HTTP request must not silently prevent cleanup.
+			cleanupCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			delErr := d.Users.Delete(cleanupCtx, u.ID)
+			cancel()
+			if delErr != nil {
+				if d.Log != nil {
+					d.Log.Error("identity conflict AND panel rollback failed — orphan row",
+						"user_id", u.ID, "rollback_err", delErr)
+				}
+				return nil, fmt.Errorf("%w: identity conflict rollback failed", ErrInternal)
+			}
+			return nil, ErrIdentityTaken
+		}
 		// ErrIdentityExisted = 409 conflict but we resolved the
 		// existing identity id by email lookup. Reuse it instead of
 		// rolling back the panel row — keeps migration reruns +
@@ -317,19 +359,36 @@ func Create(ctx context.Context, d Deps, in CreateInput) (*CreateResult, error) 
 			var pr struct {
 				UID int `json:"uid"`
 			}
-			if jErr := json.Unmarshal(raw, &pr); jErr == nil && pr.UID > 0 {
+			jErr := json.Unmarshal(raw, &pr)
+			validUID := jErr == nil && pr.UID > 0
+			// Linux reserves the all-ones UID; never truncate an oversized
+			// value in the strict automation flow.
+			if in.RequireProvisionDependencies && validUID && uint64(pr.UID) >= uint64(^uint32(0)) {
+				validUID = false
+			}
+			if validUID {
 				uid := uint32(pr.UID)
 				u.LinuxUID = &uid
-				if uErr := d.Users.Update(ctx, u); uErr != nil && d.Log != nil {
-					d.Log.Warn("persist linux_uid failed", "user_id", u.ID, "uid", pr.UID, "err", uErr)
+				if uErr := d.Users.Update(ctx, u); uErr != nil {
+					if in.RequireProvisionDependencies {
+						// The row and/or OS account may already exist. Do not roll
+						// them back or claim that the UID was persisted.
+						u.LinuxUID = nil
+						res.ProvisionWarning = "OS UID could not be persisted; reconciliation required"
+					}
+					if d.Log != nil {
+						d.Log.Warn("persist linux_uid failed", "user_id", u.ID, "uid", pr.UID, "err", uErr)
+					}
 				}
+			} else if in.RequireProvisionDependencies {
+				res.ProvisionWarning = "OS account UID missing or invalid; reconciliation required"
 			}
 			// M33: re-evaluate maldet inotify watches now that a new
 			// tenant home exists. Fire-and-forget; LMD inotify_minutes=45
 			// covers missed reloads automatically. Use a fresh ctx
 			// because the request ctx may already be cancelled by the
 			// time the caller returns.
-			if d.Agent != nil {
+			if d.Agent != nil && (!in.RequireProvisionDependencies || res.ProvisionWarning == "") {
 				go func(a AgentCaller) {
 					bgCtx, bgCancel := context.WithTimeout(context.Background(), 10*time.Second)
 					defer bgCancel()

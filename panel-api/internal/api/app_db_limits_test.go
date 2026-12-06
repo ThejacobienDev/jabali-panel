@@ -110,7 +110,8 @@ func newAppLimitsFixture(t *testing.T, maxDatabases, maxDatabaseUsers uint32, pk
 		agent:   &commandLog{},
 	}
 	domains := &mockDomainRepo{domains: map[string]*models.Domain{
-		"domain1": {ID: "domain1", UserID: "user1", Name: "example.com", DocRoot: "/home/alice/domains/example.com/public_html"},
+		"domain1": {ID: "domain1", UserID: "user1", Name: "example.com", DocRoot: "/home/alice/domains/example.com/public_html",
+			IsEnabled: true, OwnershipState: models.OwnershipState{OwnershipStatus: models.OwnershipVerified}},
 		"domain2": {ID: "domain2", UserID: "user1", Name: "dest.com", DocRoot: "/home/alice/domains/dest.com/public_html"},
 	}}
 	users := &mockUserRepo{users: map[string]*models.User{
@@ -140,16 +141,20 @@ func newAppLimitsFixture(t *testing.T, maxDatabases, maxDatabaseUsers uint32, pk
 }
 
 func (f *appLimitsFixture) install(t *testing.T) *httptest.ResponseRecorder {
+	return f.installApplication(t, "drupal", "blog")
+}
+
+func (f *appLimitsFixture) installApplication(t *testing.T, app, subdirectory string) *httptest.ResponseRecorder {
 	t.Helper()
+	params := map[string]any{"admin_email": "admin@example.com", "site_title": "Hello"}
+	if app == "wordpress" {
+		params["locale"] = "en_US"
+	}
 	body, _ := json.Marshal(map[string]any{
-		"app_type":     "wordpress",
+		"app_type":     app,
 		"domain_id":    "domain1",
-		"subdirectory": "blog",
-		"params": map[string]any{
-			"admin_email": "admin@example.com",
-			"site_title":  "Hello",
-			"locale":      "en_US",
-		},
+		"subdirectory": subdirectory,
+		"params":       params,
 	})
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/applications", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
@@ -213,11 +218,25 @@ func TestAppInstall_UnderTheLimitsInstalls(t *testing.T) {
 // A package that sets no limits installs; its rows skip the capped insert.
 func TestAppInstall_PackageWithoutLimitsInstalls(t *testing.T) {
 	f := newAppLimitsFixture(t, 0, 0, nil)
-	if w := f.install(t); w.Code != http.StatusAccepted {
+	if w := f.installApplication(t, "wordpress", "wordpress"); w.Code != http.StatusAccepted {
 		t.Fatalf("want 202, got %d: %s", w.Code, w.Body.String())
 	}
 	if f.dbUsers.count() != 2 {
 		t.Fatalf("want the install's database user row, have %d rows", f.dbUsers.count())
+	}
+}
+
+func TestAppInstall_WordPressBlogRejectedBeforeAnyWrites(t *testing.T) {
+	f := newAppLimitsFixture(t, 0, 0, nil)
+	w := f.installApplication(t, "wordpress", "blog")
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("want 503, got %d: %s", w.Code, w.Body.String())
+	}
+	if calls := f.agent.sent(); len(calls) != 0 {
+		t.Fatalf("rejected path called the agent: %v", calls)
+	}
+	if len(f.dbs.databases) != 1 || f.dbUsers.count() != 1 || len(f.wp.installs) != 0 {
+		t.Fatal("the rejected path changed stored resources")
 	}
 }
 

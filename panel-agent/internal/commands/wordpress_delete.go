@@ -73,6 +73,9 @@ func wordpressDeleteHandler(ctx context.Context, params json.RawMessage) (any, e
 	// per-domain xmlrpc snippet and index.html restore are docroot-only
 	// (a sibling root install on the same domain may still rely on them).
 	if sub := strings.Trim(req.Subdirectory, "/"); sub != "" {
+		if sub == wordpressNewSlot {
+			return nil, &agentwire.AgentError{Code: agentwire.CodeFailedPrecondition, Message: "The staged WordPress directory requires manual recovery"}
+		}
 		// Defense-in-depth: the subdir is validated at create, but never
 		// trust it. appInstallPath keeps it inside the docroot and refuses
 		// one that names the docroot itself.

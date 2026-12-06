@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -67,8 +68,8 @@ func (r *dcDomains) Create(_ context.Context, d *models.Domain) error {
 	return nil
 }
 
-func billingCfgDom(users *abUsers, dom repository.DomainRepository) AutomationConfig {
-	cfg := billingCfg(users)
+func billingCfgDom(t *testing.T, users *abUsers, dom repository.DomainRepository) AutomationConfig {
+	cfg := billingCreateCfg(t, users)
 	cfg.DomainCreate = DomainHandlerConfig{Users: users, Domains: dom}
 	return cfg
 }
@@ -77,7 +78,7 @@ func billingCfgDom(users *abUsers, dom repository.DomainRepository) AutomationCo
 // account is created.
 func TestAutomationUserCreate_Domain_ScopeGate403(t *testing.T) {
 	users := newAbUsers()
-	cfg := billingCfgDom(users, newDCDomains())
+	cfg := billingCfgDom(t, users, newDCDomains())
 	body := `{"email":"a@example.com","password":"longenough1","username":"buyer","domain":"shop.example.com"}`
 	tok := billingTok("write:users") // note: no write:domains
 	r := abRouterWithBody(cfg, tok, body)
@@ -96,7 +97,7 @@ func TestAutomationUserCreate_Domain_ScopeGate403(t *testing.T) {
 // invalid domain fails fast (400) before the account exists.
 func TestAutomationUserCreate_Domain_Invalid400(t *testing.T) {
 	users := newAbUsers()
-	cfg := billingCfgDom(users, newDCDomains())
+	cfg := billingCfgDom(t, users, newDCDomains())
 	body := `{"email":"a@example.com","password":"longenough1","username":"buyer","domain":"not a domain!!"}`
 	tok := billingTok("write:users", "write:domains")
 	r := abRouterWithBody(cfg, tok, body)
@@ -114,7 +115,7 @@ func TestAutomationUserCreate_Domain_TakenByOther409(t *testing.T) {
 	users := newAbUsers()
 	dom := newDCDomains()
 	dom.byName["taken.example.com"] = &models.Domain{ID: "d-other", UserID: "someone-else", Name: "taken.example.com"}
-	cfg := billingCfgDom(users, dom)
+	cfg := billingCfgDom(t, users, dom)
 	body := `{"email":"a@example.com","password":"longenough1","username":"buyer","domain":"taken.example.com"}`
 	tok := billingTok("write:users", "write:domains")
 	r := abRouterWithBody(cfg, tok, body)
@@ -127,11 +128,62 @@ func TestAutomationUserCreate_Domain_TakenByOther409(t *testing.T) {
 	}
 }
 
+// An exact account collision must never create or adopt a new domain on the
+// pre-existing account, even if both username and email match the request.
+func TestAutomationUserCreate_ExistingAccountCannotGainDomain(t *testing.T) {
+	name := "buyer"
+	users := newAbUsers(&models.User{ID: "existing", Email: "a@example.com", Username: &name})
+	dom := newDCDomains()
+	cfg := billingCfgDom(t, users, dom)
+	body := `{"email":"a@example.com","password":"longenough1","username":"buyer","domain":"new.example.com"}`
+	tok := billingTok("write:users", "write:domains")
+	r := abRouterWithBody(cfg, tok, body)
+	w := abReq(r, http.MethodPost, "/users", body, tok)
+	if w.Code != http.StatusConflict || len(dom.created) != 0 || len(users.created) != 0 {
+		t.Fatalf("expected conflict and no account/domain creation; status=%d domains=%d users=%d", w.Code, len(dom.created), len(users.created))
+	}
+}
+
+func TestAutomationUserCreate_ExistingDomainAlwaysConflicts(t *testing.T) {
+	name := "buyer"
+	users := newAbUsers(&models.User{ID: "existing", Email: "a@example.com", Username: &name})
+	dom := newDCDomains()
+	dom.byName["taken.example.com"] = &models.Domain{ID: "existing-domain", UserID: "existing", Name: "taken.example.com"}
+	cfg := billingCfgDom(t, users, dom)
+	body := `{"email":"a@example.com","password":"longenough1","username":"buyer","domain":"taken.example.com"}`
+	tok := billingTok("write:users", "write:domains")
+	r := abRouterWithBody(cfg, tok, body)
+	w := abReq(r, http.MethodPost, "/users", body, tok)
+	if w.Code != http.StatusConflict || len(dom.created) != 0 || len(users.created) != 0 {
+		t.Fatalf("expected conflict and no creation; status=%d domains=%d users=%d", w.Code, len(dom.created), len(users.created))
+	}
+}
+
+type failingDomainLookup struct{ repository.DomainRepository }
+
+func (f *failingDomainLookup) FindByName(context.Context, string) (*models.Domain, error) {
+	return nil, errors.New("database unavailable")
+}
+
+func TestAutomationUserCreate_DomainLookupFailureDoesNotCreateUser(t *testing.T) {
+	for _, dom := range []repository.DomainRepository{nil, &failingDomainLookup{}} {
+		users := newAbUsers()
+		cfg := billingCfgDom(t, users, dom)
+		body := `{"email":"a@example.com","password":"longenough1","username":"buyer","domain":"new.example.com"}`
+		tok := billingTok("write:users", "write:domains")
+		r := abRouterWithBody(cfg, tok, body)
+		w := abReq(r, http.MethodPost, "/users", body, tok)
+		if (w.Code != http.StatusServiceUnavailable && w.Code != http.StatusBadGateway) || len(users.created) != 0 {
+			t.Fatalf("domain lookup failure must stop before account creation; status=%d created=%d", w.Code, len(users.created))
+		}
+	}
+}
+
 // happy path: account + primary domain created; envelope carries domain_id.
 func TestAutomationUserCreate_Domain_HappyPath(t *testing.T) {
 	users := newAbUsers()
 	dom := newDCDomains()
-	cfg := billingCfgDom(users, dom)
+	cfg := billingCfgDom(t, users, dom)
 	body := `{"email":"a@example.com","password":"longenough1","username":"buyer","domain":"shop.example.com"}`
 	tok := billingTok("write:users", "write:domains")
 	r := abRouterWithBody(cfg, tok, body)
@@ -163,7 +215,7 @@ func TestAutomationUserCreate_Domain_PostCreateFailureWarns(t *testing.T) {
 	users := newAbUsers()
 	dom := newDCDomains()
 	dom.createErr = repository.ErrConflict // e.g. insert race
-	cfg := billingCfgDom(users, dom)
+	cfg := billingCfgDom(t, users, dom)
 	body := `{"email":"a@example.com","password":"longenough1","username":"buyer","domain":"shop.example.com"}`
 	tok := billingTok("write:users", "write:domains")
 	r := abRouterWithBody(cfg, tok, body)

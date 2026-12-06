@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/dnsverify"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/yaseirdomains"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/config"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/dnscompile"
@@ -42,13 +43,13 @@ import (
 // Reconciler syncs the database state with the filesystem (nginx configs, php-fpm pools).
 // The database is the source of truth; the reconciler makes the filesystem match.
 type Reconciler struct {
-	domains        repository.DomainRepository
-	users          repository.UserRepository
-	dnsZones       repository.DNSZoneRepository
-	dnsRecords     repository.DNSRecordRepository
+	domains    repository.DomainRepository
+	users      repository.UserRepository
+	dnsZones   repository.DNSZoneRepository
+	dnsRecords repository.DNSRecordRepository
 	// dnsTemplates (GH #1627) seeds a custom template's records into a fresh
 	// zone at bootstrap. nil-safe — an unwired panel just skips the seed.
-	dnsTemplates repository.DNSTemplateRepository
+	dnsTemplates   repository.DNSTemplateRepository
 	sslCerts       repository.SSLCertificateRepository
 	serverSettings repository.ServerSettingsRepository
 	// dnsPreflight resolves a hostname against EXTERNAL resolvers before an
@@ -293,6 +294,8 @@ type Reconciler struct {
 	packages       repository.PackageRepository
 	limitOverrides repository.UserLimitOverrideRepository
 	quotaMount     string
+	userLimitsOnce sync.Once
+	userLimitsGate chan struct{}
 	// M24 — managed IPs pool. Optional; when nil, the managed-IP
 	// rebind pass is skipped entirely (lets existing test harnesses
 	// pass without touching the new repo).
@@ -3491,6 +3494,15 @@ func (r *Reconciler) tryACMEOrFallback(ctx context.Context, domain *models.Domai
 		return
 	}
 
+	// Managed onboarding may have created the docroot before NGINX could load
+	// its vhost. Keep the current retry state until this hostname's ACME route
+	// is visible at the configured origin, so no request reaches the CA early.
+	if yaseirdomains.ManagedSite(domain.Name) &&
+		!managedACMEOriginReady(ctx, srv.PublicIPv4, domain.Name) {
+		r.log.Debug("ssl: managed HTTP-01 vhost not ready", "domain", domain.Name)
+		return
+	}
+
 	// Try ACME with 60s timeout
 	issueCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
@@ -3805,6 +3817,12 @@ func (r *Reconciler) RetrySSLDueForACME(ctx context.Context) {
 			continue
 		}
 
+		if yaseirdomains.ManagedSite(domain.Name) {
+			// Use the same per-domain path as provisioning, including the
+			// ownership/policy gates and a fresh read under the issuance lock.
+			r.reconcileSSLForDomain(ctx, domain)
+			continue
+		}
 		r.log.Debug("ssl: retrying acme issuance", "domain", domain.Name, "retry_count", cert.RetryCount)
 		r.tryACMEOrFallback(ctx, domain, &cert)
 	}

@@ -85,7 +85,7 @@ type AutomationConfig struct {
 	BcryptCost   int
 	// Narrow reconciler slices (typed-nil-safe: wire via the app's
 	// nil-guard, never a bare *reconciler.Reconciler that might be nil).
-	LimitsReconciler userops.LimitsReconciler
+	LimitsReconciler AutomationLimitsReconciler
 	// DomainTeardowns persists the JAB-236 tombstones for durable
 	// domain teardown on the billing delete cascade.
 	DomainTeardowns repository.DomainTeardownRepository
@@ -107,6 +107,12 @@ type AutomationConfig struct {
 	// API keys at once (mailcreds.Sweeper). Optional: nil leaves it to the
 	// reconciler's next tick.
 	MailCredentials userops.MailCredentialSweeper
+}
+
+// AutomationLimitsReconciler applies the limits for a single billing account.
+type AutomationLimitsReconciler interface {
+	ReconcileUserLimitsFor(ctx context.Context, userID, packageID string) error
+	VerifyUserCgroupFor(ctx context.Context, userID string) (packageID string, verified bool, err error)
 }
 
 func RegisterAutomation(rg *gin.RouterGroup, cfg AutomationConfig) {
@@ -138,6 +144,7 @@ func RegisterAutomation(rg *gin.RouterGroup, cfg AutomationConfig) {
 	)
 
 	if cfg.Domains != nil {
+		registerYPanelOrderNamespaceRead(g, cfg)
 		g.GET("/domains", middleware.RequireScope("read:domains"), func(c *gin.Context) {
 			ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
 			defer cancel()
