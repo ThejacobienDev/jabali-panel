@@ -222,7 +222,16 @@ func HoldDB(ctx context.Context, d Deps, userID, username string) []string {
 	var warns []string
 	byEngine := map[string][]models.DatabaseUser{}
 	for _, row := range rows {
-		if n, err := d.DBUsers.CountByEngineAndUsername(ctx, row.Engine, row.Username); err == nil && n > 1 {
+		n, err := d.DBUsers.CountByEngineAndUsername(ctx, row.Engine, row.Username)
+		if err != nil {
+			warns = append(warns, fmt.Sprintf("db_lock_skipped(%s): cannot verify account sharing: %v", row.Username, err))
+			continue
+		}
+		if n < 1 {
+			warns = append(warns, fmt.Sprintf("db_lock_skipped(%s): cannot verify account ownership", row.Username))
+			continue
+		}
+		if n > 1 {
 			warns = append(warns, fmt.Sprintf("db_lock_skipped(%s): another account shares it", row.Username))
 			continue
 		}

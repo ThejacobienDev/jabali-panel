@@ -3,8 +3,10 @@ package suspendops
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"reflect"
 	"sort"
+	"strings"
 	"testing"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
@@ -48,9 +50,10 @@ func (a *fakeAgent) Call(_ context.Context, method string, params any) (json.Raw
 }
 
 type fakeDBUsers struct {
-	rows   []models.DatabaseUser
-	shared map[string]bool
-	flags  map[string]bool
+	rows     []models.DatabaseUser
+	shared   map[string]bool
+	flags    map[string]bool
+	countErr map[string]error
 }
 
 func (f *fakeDBUsers) ListByUserID(_ context.Context, userID string, _ repository.ListOptions) ([]models.DatabaseUser, int64, error) {
@@ -65,10 +68,34 @@ func (f *fakeDBUsers) ListByUserID(_ context.Context, userID string, _ repositor
 }
 
 func (f *fakeDBUsers) CountByEngineAndUsername(_ context.Context, _, username string) (int64, error) {
+	if err := f.countErr[username]; err != nil {
+		return 0, err
+	}
 	if f.shared[username] {
 		return 2, nil
 	}
 	return 1, nil
+}
+
+func TestHoldDB_SkipsAccountWhenSharingCannotBeVerified(t *testing.T) {
+	ag := &fakeAgent{moves: map[string]bool{"possibly_shared": true, "safe_db": true}}
+	dbs := &fakeDBUsers{
+		rows: []models.DatabaseUser{
+			{ID: "d1", UserID: "u-bob", Username: "possibly_shared", Engine: "mariadb"},
+			{ID: "d2", UserID: "u-bob", Username: "safe_db", Engine: "mariadb"},
+		},
+		flags: map[string]bool{}, countErr: map[string]error{"possibly_shared": errors.New("repository unavailable")},
+	}
+	warns := HoldDB(context.Background(), Deps{Agent: ag, DBUsers: dbs}, "u-bob", "bob")
+	if len(warns) != 1 || !strings.Contains(warns[0], "cannot verify account sharing") {
+		t.Fatalf("warnings = %v", warns)
+	}
+	if contains(ag.calls, "lock mariadb possibly_shared") || dbs.flags["d1"] {
+		t.Fatalf("unverified account was locked or recorded: calls=%v flags=%v", ag.calls, dbs.flags)
+	}
+	if !contains(ag.calls, "lock mariadb safe_db") || !dbs.flags["d2"] {
+		t.Fatalf("unrelated verified account was not locked: calls=%v flags=%v", ag.calls, dbs.flags)
+	}
 }
 
 func (f *fakeDBUsers) SetSuspendLocked(_ context.Context, id string, v bool) error {
