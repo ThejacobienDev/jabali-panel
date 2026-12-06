@@ -288,7 +288,7 @@ func convergeLiveLimits(ctx context.Context, run func(context.Context, string, .
 	if _, err := os.Stat(cgroupDir); err != nil {
 		return ""
 	}
-	if !force && verifyCgroupDirectory(cgroupDir, want, true) == "" {
+	if !force && cgroupMismatchDetails(cgroupDir, want) == "" {
 		return ""
 	}
 	unit := fmt.Sprintf("jabali-user-%s.slice", username)
@@ -302,10 +302,46 @@ func convergeLiveLimits(ctx context.Context, run func(context.Context, string, .
 	if _, stderr, err := run(ctx, "systemctl", append([]string{"set-property", "--runtime", unit}, ioProps...)...); err != nil {
 		notes = append(notes, fmt.Sprintf("set-property io: %v (%s)", err, strings.TrimSpace(string(stderr))))
 	}
-	if mismatch := verifyCgroupDirectory(cgroupDir, want, true); mismatch != "" {
+	if mismatch := cgroupMismatchDetails(cgroupDir, want); mismatch != "" {
 		notes = append(notes, mismatch)
 	}
 	return strings.Join(notes, "; ")
+}
+
+// cgroupMismatchDetails reports every missing or differing controller so an
+// operator can see all failures in a single convergence pass.
+func cgroupMismatchDetails(dir string, want limits.EffectiveLimits) string {
+	var diffs []string
+	for _, v := range []struct{ name, expected string }{
+		{"memory.max", maxCgroupValue(uint64(want.MemoryLimitMB) * 1024 * 1024)},
+		{"memory.high", maxCgroupValue(uint64(limits.MemoryHighMB(want.MemoryLimitMB)) * 1024 * 1024)},
+		{"pids.max", maxCgroupValue(uint64(want.MaxTasks))},
+	} {
+		data, err := os.ReadFile(filepath.Join(dir, v.name))
+		if err != nil {
+			diffs = append(diffs, "could not read "+v.name)
+			continue
+		}
+		if got := strings.TrimSpace(string(data)); got != v.expected {
+			diffs = append(diffs, fmt.Sprintf("%s=%s want=%s", v.name, got, v.expected))
+		}
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "cpu.max"))
+	if err != nil {
+		diffs = append(diffs, "could not read cpu.max")
+	} else {
+		got := strings.TrimSpace(string(data))
+		fields := strings.Fields(got)
+		periodOK := false
+		if len(fields) == 2 {
+			period, err := strconv.ParseUint(fields[1], 10, 64)
+			periodOK = err == nil && period > 0
+		}
+		if !periodOK || !cpuMaxMatches(got, want.CPUQuotaPercent) {
+			diffs = append(diffs, fmt.Sprintf("cpu.max=%q want=%d%%", got, want.CPUQuotaPercent))
+		}
+	}
+	return strings.Join(diffs, "; ")
 }
 
 // buildLimitsDropinContent renders the [Slice] drop-in body. Returns
