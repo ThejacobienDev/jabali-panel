@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"path/filepath"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/authz"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"github.com/gin-gonic/gin"
@@ -26,7 +27,7 @@ type serviceFilesInput struct {
 
 func (h *domainPathBrowseHandler) serviceFiles(action string) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if claims := ginctx.Claims(c); claims == nil || claims.IsAdmin {
+		if claims := ginctx.Claims(c); claims == nil || authz.CanManageServer(authz.FromClaims(claims)) {
 			c.JSON(http.StatusForbidden, gin.H{"error": "site_files_forbidden"})
 			return
 		}

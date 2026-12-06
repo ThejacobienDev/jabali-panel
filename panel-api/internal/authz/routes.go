@@ -234,6 +234,7 @@ var RouteClasses = map[string]Class{
 	"GET /api/v1/admin/web-templates/:id":                               Server,
 	"GET /api/v1/automation/applications":                               Users,
 	"GET /api/v1/automation/capabilities":                               Server,
+	"GET /api/v1/automation/domain-availability":                        Server, // global namespace availability is server-wide
 	"GET /api/v1/automation/domains":                                    Users,
 	"GET /api/v1/automation/domains/:id/dns/records":                    Users,
 	"GET /api/v1/automation/domains/:id/ssl":                            Users,
@@ -250,6 +251,7 @@ var RouteClasses = map[string]Class{
 	"GET /api/v1/automation/status":                                     Server,
 	"GET /api/v1/automation/usage":                                      Users,
 	"GET /api/v1/automation/users":                                      Users,
+	"GET /api/v1/automation/users/:id/resource-limits":                  Users,
 	"GET /api/v1/automation/users/:id/usage":                            Users,
 	"GET /api/v1/domains/:id/bot-challenge-exclusions":                  Users,
 	"GET /api/v1/domains/:id/waf-mode":                                  Users,
