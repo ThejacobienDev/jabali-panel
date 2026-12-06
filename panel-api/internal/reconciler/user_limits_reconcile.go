@@ -239,10 +239,11 @@ func (r *Reconciler) withCurrentUserLimitsSnapshot(ctx context.Context, userID, 
 		var shares map[string]uint64
 		shares = sharesSnapshot
 		if shares == nil {
-			shares, err = r.ftpAccounts.SumIsolatedQuotaByUser(ctx)
-		}
-		if err != nil {
-			return fmt.Errorf("load isolated account quotas: %w", err)
+			var sharesErr error
+			shares, sharesErr = r.ftpAccounts.SumIsolatedQuotaByUser(ctx)
+			if sharesErr != nil {
+				return fmt.Errorf("load isolated account quotas: %w", sharesErr)
+			}
 		}
 		sharesMB = shares[userID]
 	}
