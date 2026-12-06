@@ -194,12 +194,11 @@ func runNowAs(t *testing.T, ctx context.Context, extra map[string]any) (map[stri
 	}
 	docroot := "/home/" + me.Username + "/runnow.test/public_html"
 	params := map[string]any{
-		"user_id":           "u1",
-		"username":          me.Username,
-		"job_id":            runNowTestJobID,
-		"command":           "php " + docroot + "/import.php",
-		"owned_docroots":    []string{docroot},
-		"account_suspended": false,
+		"user_id":        "u1",
+		"username":       me.Username,
+		"job_id":         runNowTestJobID,
+		"command":        "php " + docroot + "/import.php",
+		"owned_docroots": []string{docroot},
 	}
 	for k, v := range extra {
 		params[k] = v

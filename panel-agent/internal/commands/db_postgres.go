@@ -183,9 +183,7 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '%s') THEN
     CREATE ROLE "%s" WITH LOGIN PASSWORD '%s';
   ELSE
-    -- No LOGIN here: a suspended owner's role is NOLOGIN, and a password
-    -- change must not let it back in (the release gives LOGIN back).
-    ALTER ROLE "%s" WITH PASSWORD '%s';
+    ALTER ROLE "%s" WITH LOGIN PASSWORD '%s';
   END IF;
 END $$;`, p.Role, p.Role, p.Password, p.Role, p.Password)
 	if err := pgRunSQLStdin(ctx, sql); err != nil {
@@ -221,7 +219,7 @@ func pgSetRoleSecret(ctx context.Context, role, secret string, createOnly bool) 
 	if createOnly {
 		b.WriteString("\\if :role_exists\n\\echo " + pgRoleExistsMarker + "\n\\else\nCREATE ROLE :\"role\" WITH LOGIN PASSWORD :'secret';\n\\endif\n")
 	} else {
-		b.WriteString("\\if :role_privileged\n\\echo " + pgRolePrivilegedMarker + "\n\\elif :role_exists\nALTER ROLE :\"role\" WITH PASSWORD :'secret';\n\\else\n\\echo " + pgRoleMissingMarker + "\n\\endif\n")
+		b.WriteString("\\if :role_privileged\n\\echo " + pgRolePrivilegedMarker + "\n\\elif :role_exists\nALTER ROLE :\"role\" WITH LOGIN PASSWORD :'secret';\n\\else\n\\echo " + pgRoleMissingMarker + "\n\\endif\n")
 	}
 	cmd := execCommandContext(ctx, "sudo", "-u", "postgres", "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-f", "-")
 	cmd.Stdin = strings.NewReader(b.String())

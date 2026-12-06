@@ -12,7 +12,6 @@ import (
 
 func TestCronRunNowMissingUsername(t *testing.T) {
 	params := json.RawMessage(`{
-		"account_suspended": false,
 		"user_id": "1",
 		"username": "",
 		"job_id": "job1"
@@ -33,7 +32,6 @@ func TestCronRunNowMissingUsername(t *testing.T) {
 
 func TestCronRunNowMissingJobID(t *testing.T) {
 	params := json.RawMessage(`{
-		"account_suspended": false,
 		"user_id": "1",
 		"username": "testuser",
 		"job_id": ""
@@ -54,7 +52,6 @@ func TestCronRunNowMissingJobID(t *testing.T) {
 
 func TestCronRunNowUnknownUser(t *testing.T) {
 	params := json.RawMessage(`{
-		"account_suspended": false,
 		"user_id": "999",
 		"username": "nonexistentuser12345",
 		"job_id": "01JRVNNMW0000000000000TEST",
@@ -82,7 +79,6 @@ func TestCronRunNowResponseStructure(t *testing.T) {
 	}
 
 	params := json.RawMessage(fmt.Sprintf(`{
-		"account_suspended": false,
 		"user_id": "1",
 		"username": "%s",
 		"job_id": "nonexistent-job"

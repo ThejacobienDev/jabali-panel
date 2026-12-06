@@ -21,12 +21,11 @@ import (
 func rootRunNow(t *testing.T, extra map[string]any) (map[string]any, error) {
 	t.Helper()
 	params := map[string]any{
-		"user_id":           "admin1",
-		"username":          "root",
-		"job_id":            runNowTestJobID,
-		"command":           "python3 /root/report.py",
-		"run_as_root":       true,
-		"account_suspended": false,
+		"user_id":     "admin1",
+		"username":    "root",
+		"job_id":      runNowTestJobID,
+		"command":     "python3 /root/report.py",
+		"run_as_root": true,
 	}
 	for k, v := range extra {
 		params[k] = v

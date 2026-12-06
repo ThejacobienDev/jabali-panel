@@ -32,9 +32,9 @@ type Service struct {
 	tokenTTL time.Duration
 }
 
-// ErrAccountSuspended is returned for a suspended account's sign-in accounts:
-// a suspension keeps them locked, so none is made or unlocked until it is
-// lifted (suspendops releases them).
+// ErrAccountSuspended prevents provisioning or unlocking sign-in accounts
+// while their owner is suspended. Existing database connections and other
+// resources are not automatically locked by the deferred suspension feature.
 var ErrAccountSuspended = errors.New("the account is suspended")
 
 // NewService creates a new SSO service.
@@ -93,6 +93,11 @@ func (s *Service) EnsureShadow(ctx context.Context, userID string) error {
 			Clauses(clause.Locking{Strength: "UPDATE"}).
 			First(&currentUser, "id = ?", userID).Error; err != nil {
 			return fmt.Errorf("select for update: %w", err)
+		}
+		// The pre-transaction read can be stale if suspension committed while
+		// we waited for the row lock. Never create or unlock a suspended owner.
+		if currentUser.Suspended {
+			return ErrAccountSuspended
 		}
 
 		// If shadow account exists, just return nil
@@ -228,4 +233,3 @@ func (s *Service) MintToken(ctx context.Context, userID, databaseID string, dbNa
 
 	return plaintextToken, nil
 }
-

@@ -49,3 +49,39 @@ func TestEnsureShadow_SuspendedOwnerGetsNoSignInAccount(t *testing.T) {
 		})
 	}
 }
+
+// The initial repository read is active, but suspension commits before FOR
+// UPDATE returns. Neither provisioning path may reach the agent in that case.
+func TestEnsureShadow_SuspensionCommittedBeforeRowLock(t *testing.T) {
+	key := generateTestKey(t)
+	users := &mockUsersForSSO{users: map[string]*models.User{
+		"u1": {ID: "u1", Username: ptrString("bob"), Suspended: false},
+	}}
+	for _, tc := range []struct {
+		name   string
+		ensure func(*Service) error
+	}{
+		{"phpmyadmin", func(s *Service) error { return s.EnsureShadow(context.Background(), "u1") }},
+		{"adminer", func(s *Service) error { return NewAdminerService(s, nil).EnsurePgShadow(context.Background(), "u1") }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db, mock, raw := newMembersMockDB(t)
+			defer raw.Close()
+			mock.ExpectBegin()
+			mock.ExpectQuery("SELECT .* FROM `users`").
+				WillReturnRows(sqlmock.NewRows([]string{"id", "username", "suspended"}).AddRow("u1", "bob", true))
+			mock.ExpectRollback()
+			ag := &capturingAgent{}
+			svc := NewService(db, users, &mockTokensForSSO{}, ag, &key, slog.Default())
+			if err := tc.ensure(svc); !errors.Is(err, ErrAccountSuspended) {
+				t.Fatalf("want ErrAccountSuspended, got %v", err)
+			}
+			if ag.calls != 0 {
+				t.Fatalf("agent was called for a suspended owner: %s", ag.lastCommand)
+			}
+			if err := mock.ExpectationsWereMet(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
