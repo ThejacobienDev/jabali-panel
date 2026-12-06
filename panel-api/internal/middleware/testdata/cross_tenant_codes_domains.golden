@@ -84,6 +84,16 @@ POST /api/v1/domains/:id/dns/zone  A=403 forbidden  B=200   admin=200
 POST /api/v1/domains/:id/email  A=403 forbidden  B=409 domain_ownership_pending  admin=409 domain_ownership_pending
 POST /api/v1/domains/:id/email/dkim-rotate  A=403 forbidden  B=409 email_not_enabled  admin=409 email_not_enabled
 POST /api/v1/domains/:id/email/purge  A=403 forbidden  B=400 confirm_mismatch  admin=400 confirm_mismatch
+POST /api/v1/domains/:id/files/delete  A=404 domain_not_found  B=403 site_files_unavailable  admin=403 site_files_forbidden
+POST /api/v1/domains/:id/files/download  A=404 domain_not_found  B=403 site_files_unavailable  admin=403 site_files_forbidden
+POST /api/v1/domains/:id/files/inspect  A=404 domain_not_found  B=403 site_files_unavailable  admin=403 site_files_forbidden
+POST /api/v1/domains/:id/files/list  A=404 domain_not_found  B=403 site_files_unavailable  admin=403 site_files_forbidden
+POST /api/v1/domains/:id/files/mkdir  A=404 domain_not_found  B=403 site_files_unavailable  admin=403 site_files_forbidden
+POST /api/v1/domains/:id/files/move  A=404 domain_not_found  B=403 site_files_unavailable  admin=403 site_files_forbidden
+POST /api/v1/domains/:id/files/preview  A=404 domain_not_found  B=403 site_files_unavailable  admin=403 site_files_forbidden
+POST /api/v1/domains/:id/files/rename  A=404 domain_not_found  B=403 site_files_unavailable  admin=403 site_files_forbidden
+POST /api/v1/domains/:id/files/save  A=404 domain_not_found  B=403 site_files_unavailable  admin=403 site_files_forbidden
+POST /api/v1/domains/:id/files/upload  A=404 domain_not_found  B=403 site_files_unavailable  admin=403 site_files_forbidden
 POST /api/v1/domains/:id/git/deployments  A=403 forbidden  B=500   admin=500 
 POST /api/v1/domains/:id/git/deployments/:runId/cancel  A=403 forbidden  B=500 internal  admin=500 internal
 POST /api/v1/domains/:id/git/releases/:release/activate  A=403 forbidden  B=500 internal  admin=500 internal
