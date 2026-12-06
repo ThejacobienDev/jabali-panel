@@ -529,7 +529,6 @@
     "volumes": "Volumes"
   },
   "domaincreate": {
-    "adds_a_www_cname_pointing_at_the_domain_apex": "Adds a www CNAME pointing at the domain apex. Off by default — leave unchecked for subdomains or domains that don't serve a www host.",
     "doc_root": "Doc Root",
     "google_dkim_value": "Google DKIM value",
     "leave_empty_for_auto_generated_path": "Leave empty for auto-generated path",
@@ -542,7 +541,8 @@
     "select_a_user": "Select a user",
     "tls_certificate": "TLS certificate",
     "user": "User",
-    "where_this_domain_s_email_is_hosted_none_and": "Where this domain's email is hosted. 'None' and the external providers skip Jabali's mail DNS records and mail certificate SANs."
+    "where_this_domain_s_email_is_hosted_none_and": "Where this domain's email is hosted. 'None' and the external providers skip Jabali's mail DNS records and mail certificate SANs.",
+    "www_address_automatic_main_domain": "Automatic adds a www CNAME and puts www.<domain> in the certificate for a main domain (example.com, example.co.il), not for a subdomain (blog.example.com). You can switch it later on the domain."
   },
   "domaindeliverabilitysection": {
     "deliverability_score": "Deliverability score",
@@ -567,7 +567,7 @@
     "panel_hostname_domain_mail_only": "Panel hostname domain (mail-only)"
   },
   "domainemailsection": {
-    "a_fresh_dkim_keypair_is_generated_and_the_dn": "A fresh DKIM keypair is generated and the DNS TXT record changes. Remote receivers may need propagation time before they accept the new signature; the old key is kept as a backup.",
+    "a_fresh_dkim_keypair_is_generated_and_the_dn": "New DKIM keys (Ed25519 and RSA) are generated. The mail server signs with them from the next message, and both DKIM TXT records change. Receivers that cached the old records fail the new signatures until those expire. If this domain's DNS is hosted elsewhere, update both records there.",
     "copy_value": "Copy value",
     "dkim_key_missing": "DKIM key missing",
     "dns_autoconfig_partially_applied": "DNS autoconfig partially applied",
@@ -912,7 +912,9 @@
     "retention_cap_most_snapshots_a_tenant_on_thi": "Retention cap — most snapshots a tenant on this plan may keep. 0 = tenant backups not included.",
     "scheduled_backups": "Scheduled Backups",
     "security_re_enables_php_exec_proc_open_shell": "Security: re-enables PHP exec/proc_open/shell_exec for ALL tenants on this package (GH #401 lockdown is OFF). Only enable for plans whose apps genuinely need shell-outs.",
-    "what_happens_when_a_tenant_reaches_max_backu": "What happens when a tenant reaches Max Backups: Reject (safe — block the new backup) or Auto-prune (delete the tenant's oldest backup to make room). Both notify the tenant and admins."
+    "what_happens_when_a_tenant_reaches_max_backu": "What happens when a tenant reaches Max Backups: Reject (safe — block the new backup) or Auto-prune (delete the tenant's oldest backup to make room). Both notify the tenant and admins.",
+    "php_workers_per_site": "PHP workers per site",
+    "php_workers_per_site_help": "How many PHP workers each site of an account on this package may use. 0 means half the account's PHP workers, at least 2. Each site gets its own share, so one busy site cannot use all of them. Can't exceed the account's worker cap."
   },
   "packagelist": {
     "actions": "Actions",
@@ -948,6 +950,15 @@
     "fpm_workers": "FPM workers",
     "modifying_php_versions_can_cause_server_down": "Modifying PHP versions can cause server downtime",
     "php_version": "PHP Version",
+    "set_default_move_existing": "Also switch the {{accounts}} accounts now on PHP {{from}} to PHP {{version}}. Domains set to their own PHP version are not changed.",
+    "set_default_moved": "PHP {{version}} is now the default. Moved {{accounts}} accounts.",
+    "set_default_ok": "Set default",
+    "set_default_skipped": "{{accounts}} accounts were not moved: {{list}}",
+    "set_default_title": "Set PHP {{version}} as the default?",
+    "skip_reason_no_linux_account": "no Linux account",
+    "skip_reason_suspended": "suspended",
+    "skip_reason_user_not_found": "owner not found",
+    "skip_reason_version_pool_exists": "already has a separate pool on that version",
     "status": "Status",
     "uninstalling_php_versions_may_break_websites": "Uninstalling PHP versions may break websites that depend on them. Ensure you understand the impact before making changes."
   },
@@ -964,7 +975,7 @@
     "php_version": "PHP Version",
     "process_idle_timeout_seconds": "Process Idle Timeout (seconds)",
     "process_mode": "Process Mode",
-    "request_terminate_timeout_seconds_0_no_limit": "Request Terminate Timeout (seconds, 0 = no limit)",
+    "request_terminate_timeout_seconds_0_default": "Request Terminate Timeout (seconds, 0 = default: 330)",
     "select_process_manager_mode": "Select process manager mode",
     "start_servers_dynamic": "Start Servers (dynamic)",
     "value": "Value"
@@ -1022,7 +1033,6 @@
     "apply_country_exemption": "Apply country exemption",
     "apply_overrides": "Apply overrides?",
     "appsec_geoblock_server_wide": "AppSec geoblock (server-wide)",
-    "auto_allowlist_login_ips_server_wide": "Auto-allowlist login IPs (server-wide)",
     "ban_duration": "Ban duration",
     "behaviour_based_intrusion_prevention_tails_s": "Behaviour-based intrusion-prevention. Tails server logs (nginx, sshd, panel, mail), matches them against scenarios (brute-force, scanners, web exploits, credential stuffing), and emits IP decisions. Bouncers enforce them at the firewall (UFW), at nginx (AppSec WAF with OWASP CRS rules + optional captcha challenge), and against a crowdsourced blocklist of IPs flagged by the wider community in the last hours.",
     "bouncer_mode_server_wide": "Bouncer mode (server-wide)",
@@ -1058,6 +1068,8 @@
     "machine": "Machine",
     "no_active_decisions": "No active decisions",
     "no_alerts_in_the_last_24h": "No alerts in the last 24h",
+    "login_ip_ban_exemption_trade_off": "A successful login from a stolen key or a compromised admin account keeps that source IP from being banned for the window, so it can keep guessing other accounts without a ban. The WAF still blocks its malicious requests. Lower the window or switch this off if that is not acceptable for your threat model.",
+    "never_ban_login_ips_server_wide": "Never ban login IPs (server-wide)",
     "no_allowlist_entries": "No allowlist entries",
     "no_bouncers_registered_cscli_bouncers_add": "No bouncers registered (cscli bouncers add)",
     "no_decisions_issued": "No decisions issued",
@@ -1086,7 +1098,6 @@
     "source": "Source",
     "started": "Started",
     "this_ip_was_banned_because_the_scenario_abov": "This IP was banned because the scenario above fired on its traffic. Enforcement is applied by the active bouncers: the firewall bouncer drops it at nftables (all ports), and the nginx bouncer returns 403 on HTTP. To lift it, delete the decision (or add the IP to the Allowlist so it is never re-banned).",
-    "this_is_a_broad_crowdsec_exemption_a_success": "This is a broad CrowdSec exemption. A successful login from a stolen key or compromised account shields that source IP from all CrowdSec decisions for the TTL. Lower the TTL or disable this if that window is unacceptable for your threat model.",
     "this_rewrites_etc_crowdsec_bouncers_crowdsec": "This rewrites /etc/crowdsec/bouncers/crowdsec-nginx-bouncer.conf and reloads nginx.",
     "type": "Type",
     "type_a_country_name_or_code_or_pick_from_the": "Type a country name or code, or pick from the list",
@@ -1200,6 +1211,7 @@
     "add": "Add",
     "add_exclusion": "Add exclusion",
     "added": "Exclusion added and applied to the WAF",
+    "added_login_gate_risky": "Exclusion added, but the WordPress login gate does not protect this rule: anyone can send the cookie. Prefer an IP allowlist for the editors.",
     "added_not_live": "Exclusion saved, but not applied: {{reason}}",
     "added_unknown_rule": "Exclusion added, but no rule named {{rules}} is installed on this server. It does nothing until one is.",
     "alerts_to_inspect": "Alerts to inspect",
@@ -1229,6 +1241,8 @@
     "field_path_help": "Requests whose path starts with this. The blocked path itself is the narrowest choice.",
     "field_rule": "Rule",
     "field_rule_help": "The CRS rule id that scored, or the name of a CrowdSec virtual patch as its alert gives it (crowdsecurity/vpatch-…). 901340, 949110 and 980170 are never the one to exclude. For a name, the path is matched without the query string.",
+    "field_wp_login_only": "Only for logged-in WordPress saves",
+    "field_wp_login_only_help": "The rule stays on except for POST requests that carry a cookie named wordpress_logged_in_*, such as an editor saving a page or settings that contain HTML. The WAF checks only the cookie's name, not that the login is real, so anyone can send one: this narrows the exclusion but is not a login check. Fine for XSS rules (941…); avoid it for SQL injection (942…), command execution (932…), PHP (933…) or generic injection (934…) rules. CRS rule ids only.",
     "host_invalid": "Use letters, digits, dots and hyphens only, with no port",
     "host_required": "Host required",
     "inline_help": "These 403s never became a ban, so CrowdSec keeps no rule id and no path for them. Match the IP and time against the site's access log to find the request.",
@@ -1258,7 +1272,10 @@
     "rule_required": "Rule required",
     "search_placeholder": "Search host, path, rule or note…",
     "summary": "{{events}} block(s) in the last {{alerts}} alert(s), {{patterns}} pattern(s)",
-    "timeout_hint": "The server took too long. Inspect fewer alerts and try again."
+    "timeout_hint": "The server took too long. Inspect fewer alerts and try again.",
+    "wp_login_only_risky": "Rule {{rule}} guards against SQL, command, PHP or generic injection. Anyone can send a cookie named wordpress_logged_in_*, so this exclusion turns the rule off for attackers too. Allowlist the editors' IP addresses instead.",
+    "wp_login_only_tag": "WordPress login POST",
+    "wp_login_only_tip": "Applies only to POST requests that carry a cookie named wordpress_logged_in_* (the login itself is not checked)"
   },
   "crowdsectestipcard": {
     "drops_every_active_crowdsec_decision_targeti": "Drops every active CrowdSec decision targeting this IP.",
@@ -1380,6 +1397,8 @@
     "custom_http_directives": "Custom http{} directives",
     "evict_entries_not_accessed_within_this_windo": "Evict entries not accessed within this window",
     "gzip_compression": "Gzip compression",
+    "post_quantum_tls": "Post-quantum TLS (ML-KEM)",
+    "post_quantum_tls_tip": "Hybrid post-quantum key exchange (X25519MLKEM768) for websites and the panel. Browsers that support it use it; other clients and proxies keep the classical exchange. Servers whose OpenSSL does not support it stay classical. Turn this off if a proxy in front of your sites fails to connect.",
     "keepalive_timeout": "Keepalive timeout",
     "largest_request_body_nginx_accepts_before_41": "Largest request body nginx accepts before 413. Raise it for big-upload apps (ownCloud, Nextcloud). e.g. 50m, 2g.",
     "max_upload_size_client_max_body_size": "Max upload size (client_max_body_size)",
@@ -1446,6 +1465,16 @@
   },
   "webmailtogglecard": {
     "webmail": "Webmail"
+  },
+  "exchangecard": {
+    "title": "Exchange (Outlook, ActiveSync)",
+    "help": "What Exchange turns on",
+    "tip": "Turns on Stalwart's Exchange protocols on every mail.<domain>: MAPI over HTTP for classic Outlook for Windows, EWS for Outlook for Mac and Apple Mail, ActiveSync for phones, and Exchange autodiscover so those apps set themselves up. The new Outlook for Windows does not connect. Mailboxes with two-factor sign-in need an app password in these apps.",
+    "description": "Lets Outlook and phones use mail, calendars and contacts the Exchange way, on every mail domain of this server. Off by default; turning it off closes these endpoints again.",
+    "turned_on": "Exchange turned on. The mail domains serve it within a minute.",
+    "turned_off": "Exchange turned off.",
+    "save_failed": "Failed to update the Exchange setting",
+    "load_failed": "Failed to load the Exchange setting"
   },
   "sslmanagerpage": {
     "domain_certificates": "Domain Certificates"
@@ -1993,7 +2022,8 @@
     "install_jabali_as_an_app": "Install Jabali as an app"
   },
   "jabalifooter": {
-    "source_code": "Source code"
+    "source_code": "Source code",
+    "translate": "Translate Jabali into your language"
   },
   "notificationbell": {
     "clear": "Clear",
@@ -2032,6 +2062,8 @@
   "settings": {
     "admin_email": "Admin email",
     "default_nspawn_image": "Default nspawn Image",
+    "default_package": "Default package for migrations",
+    "default_package_extra": "A migration that creates its account without a package picked gives it this package. No package means no resource limits, and features a package must allow (FTP sub-accounts, Docker apps, Git deploy and others) stay off. Creating a user by hand is not affected.",
     "default_record_ttl_seconds": "Default record TTL (seconds)",
     "disk_quotas": "Disk Quotas",
     "disk_size_matters": "Disk size matters",
@@ -2043,6 +2075,7 @@
     "identity": "Identity",
     "kernel_posix_quota_must_be_active_on_the_filesys": "Kernel POSIX quota must be active on the filesystem holding /home",
     "maximum_upload_size_mb": "Maximum Upload Size (MB)",
+    "migrations": "Migrations",
     "off_by_default_opt_in_feature": "Off by default — opt-in feature",
     "potential_lockout_risk": "Potential Lockout Risk",
     "public_ipv4": "Public IPv4",
@@ -2083,5 +2116,18 @@
     "close": "Close",
     "hide_details": "Hide details",
     "show_details": "Show details"
+  },
+  "domainphpdedicatedsection": {
+    "saved": "Dedicated PHP master saved",
+    "save_failed": "Failed to save the dedicated PHP master: {{reason}}",
+    "read_failed": "Could not read the dedicated PHP master setting.",
+    "help": "Gives this site its own PHP-FPM master, inside the account's slice, with its own CPU cap. Its pool changes don't reload the account's other sites. Only an admin can turn it on. Its workers come out of the account's worker total, so at the default only one site per account fits.",
+    "switch": "Dedicated PHP master",
+    "cpu_label": "CPU cap (%)",
+    "cpu_extra": "Empty uses the default: half the account's CPU quota, or 100% when it has none. Maximum {{max}}.",
+    "status": "Workers left for the account's other sites: {{workers}}. The master is {{running}}.",
+    "running": "running",
+    "not_running": "not running",
+    "save": "Save dedicated PHP master"
   }
 }

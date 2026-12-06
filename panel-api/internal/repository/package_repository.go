@@ -3,9 +3,11 @@ package repository
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
@@ -121,6 +123,8 @@ func (r *packageRepo) Update(ctx context.Context, p *models.HostingPackage) erro
 		"composer_enabled",
 		// GH #2277: Git deploy entitlement — same silent-drop scar.
 		"git_deploy_enabled",
+		// GH #2502: webmail branding entitlement — same silent-drop scar.
+		"webmail_branding_enabled",
 		// GH #2165: Redis keys per call — same silent-drop scar.
 		"redis_keys_per_call",
 		// GH #339: FPM performance-policy columns were missing from the Select
@@ -128,6 +132,8 @@ func (r *packageRepo) Update(ctx context.Context, p *models.HostingPackage) erro
 		// persisted (the "allowlist silent drop" scar again).
 		"fpm_max_children_cap", "fpm_worker_mem_mb", "fpm_user_can_edit",
 		"fpm_advanced_mode", "fpm_version_defaults",
+		// GH #2680: admin per-package site cap. Same silent-drop scar otherwise.
+		"fpm_site_max_children",
 		"nspawn_image_version",
 		// GH #454: tenant backup entitlement columns. Added to the model + API
 		// update handler but missed here, so the admin's backup-limit changes
@@ -150,15 +156,42 @@ func (r *packageRepo) Update(ctx context.Context, p *models.HostingPackage) erro
 	return nil
 }
 
+// PackageInUseError: users are still on the package. users.package_id has no
+// foreign key, so Delete checks; a deleted package would leave them on an id
+// that no longer loads, and package-limited creates refuse on that.
+type PackageInUseError struct{ Users int64 }
+
+func (e *PackageInUseError) Error() string {
+	return fmt.Sprintf("%d user(s) are on this package; move them to another package first", e.Users)
+}
+
+func (e *PackageInUseError) Is(target error) bool { return target == ErrConflict }
+
+// Delete removes the package and, in the same transaction, clears the server's
+// default package for migrations when it was this one, so the setting never
+// names a package that is gone. It refuses while any user is on the package.
 func (r *packageRepo) Delete(ctx context.Context, id string) error {
-	res := r.db.WithContext(ctx).Delete(&models.HostingPackage{}, "id = ?", id)
-	if res.Error != nil {
-		return res.Error
-	}
-	if res.RowsAffected == 0 {
-		return ErrNotFound
-	}
-	return nil
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var users int64
+		// FOR UPDATE locks the users' package_id index range until commit, so
+		// no user can be put on the package between this count and the delete.
+		if err := tx.Model(&models.User{}).Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("package_id = ?", id).Count(&users).Error; err != nil {
+			return err
+		}
+		if users > 0 {
+			return &PackageInUseError{Users: users}
+		}
+		res := tx.Delete(&models.HostingPackage{}, "id = ?", id)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return ErrNotFound
+		}
+		return tx.Model(&models.ServerSettings{}).Where("default_package_id = ?", id).
+			Update("default_package_id", nil).Error
+	})
 }
 
 // defaultPackages are the Tier 1/2/3 starter plans seeded on first boot

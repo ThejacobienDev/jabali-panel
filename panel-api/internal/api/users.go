@@ -40,6 +40,7 @@ type userReconciler interface {
 }
 
 type UserHandlerConfig struct {
+	AppSecSync      func(ctx context.Context, name string) error
 	Repo            repository.UserRepository
 	BcryptCost      int
 	Agent           agent.AgentInterface
@@ -92,6 +93,9 @@ type UserHandlerConfig struct {
 	// keys at once (mailcreds.Sweeper). Optional: nil leaves it to the
 	// reconciler's next tick.
 	MailCredentials userops.MailCredentialSweeper
+
+	// CronJobs: a suspension takes the account's cron timers off at once.
+	CronJobs repository.CronJobRepository
 }
 
 // kratosEnabled reports whether the Kratos client is wired up on this handler
@@ -142,7 +146,7 @@ func RegisterUserRoutes(g *gin.RouterGroup, cfg UserHandlerConfig) {
 	g.DELETE("/admin/sessions/:id", middleware.RequireAdmin(), h.revokeSession)
 
 	// Admin-only 2FA reset for locked-out users (Kratos JSON-Patch
-	// removes totp + lookup_secret credentials).
+	// removes totp, lookup_secret and webauthn credentials).
 	g.POST("/admin/users/:id/2fa/reset", middleware.RequireAdmin(), h.reset2FA)
 	g.POST("/admin/users/:id/password/reset", middleware.RequireAdmin(), h.resetPassword)
 
@@ -649,6 +653,7 @@ func (h *userHandler) userOpsDeps() userops.Deps {
 		log = slog.Default()
 	}
 	return userops.Deps{
+		AppSecSync:      h.cfg.AppSecSync,
 		Users:           h.cfg.Repo,
 		Packages:        h.cfg.Packages,
 		Domains:         h.cfg.Domains,

@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"time"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/logger"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/mailaddrowner"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/mailboxops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
@@ -36,6 +38,13 @@ var cliMailAddresses interface {
 	ReleaseTo(ctx context.Context, address, owner string) error
 } = mailaddrowner.Releaser{Registry: stalwartadmin.NewClient()}
 
+// cliMailboxLimits gives a CLI mailbox create the domain owner's package
+// limit on email accounts (mailboxops.Deps.Users and Packages). Tests replace
+// it.
+var cliMailboxLimits = func() (repository.UserRepository, repository.PackageRepository) {
+	return userRepo(), packageRepoFromDB()
+}
+
 // agentNotifier is the minimal surface the CLI needs from the agent
 // client. Small interface so tests can pass a recording stub without
 // pulling in the full *agent.Client. Matches ADR-0013 best-effort
@@ -58,7 +67,8 @@ func ssoKeyForCLI() *ssokey.Key {
 	if sharedCfg == nil || sharedCfg.SSO.KeyPath == "" {
 		return nil
 	}
-	return loadSSOKey(sharedCfg.SSO.KeyPath, sharedLog)
+	// stderr: sharedLog is stdout, which carries the command's --json result.
+	return loadSSOKey(sharedCfg.SSO.KeyPath, logger.New(sharedCfg.Log, os.Stderr))
 }
 
 // resolveDomainSpec accepts either a domain name (preferred CLI UX) or
@@ -116,7 +126,8 @@ func listMailboxesDirect(ctx context.Context, repo repository.MailboxRepository,
 // caller supplied one — the CLI layer owns the reveal-once printing
 // contract.
 func createMailboxDirect(ctx context.Context, repo repository.MailboxRepository, notify agentNotifier, ssoKey *ssokey.Key, dom *models.Domain, localPart, password string, quotaBytes uint64, displayName string, sendOnly bool) (*models.Mailbox, string, error) {
-	return mailboxops.Create(ctx, mailboxops.Deps{Mailboxes: repo, SSOKey: ssoKey, Addresses: cliMailAddresses}, mailboxops.CreateInput{
+	users, pkgs := cliMailboxLimits()
+	mb, generated, err := mailboxops.Create(ctx, mailboxops.Deps{Mailboxes: repo, SSOKey: ssoKey, Addresses: cliMailAddresses, Users: users, Packages: pkgs}, mailboxops.CreateInput{
 		Domain:      dom,
 		LocalPart:   localPart,
 		Password:    password,
@@ -124,6 +135,10 @@ func createMailboxDirect(ctx context.Context, repo repository.MailboxRepository,
 		DisplayName: displayName,
 		SendOnly:    sendOnly,
 	}, mailboxops.NotifyFunc(notify))
+	if errors.Is(err, mailboxops.ErrEmailNotEnabled) {
+		err = fmt.Errorf("%w (the domain's mail is hosted elsewhere; --send-only creates an account that only sends)", err)
+	}
+	return mb, generated, err
 }
 
 // deleteMailboxDirect mirrors DELETE /mailboxes/:mbid: agent call first

@@ -73,7 +73,9 @@ server {
         proxy_pass http://127.0.0.1:8446;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        # Overwrite, never append (mail_client_ip.go): Stalwart logs and
+        # rate-limits the admin's own address.
+        proxy_set_header X-Forwarded-For $jabali_stalwart_xff;
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
@@ -136,6 +138,7 @@ func mailWebadminApplyHandler(ctx context.Context, params json.RawMessage) (any,
 			}
 		}
 		ufwSetWebadminPort(ctx, 0, false) // best-effort: close the port
+		dropWebadminOAuthClient(ctx)      // GH #2542
 		return webadminApplyResponse{Ok: true, Changed: changed}, nil
 	}
 
@@ -185,6 +188,13 @@ func mailWebadminApplyHandler(ctx context.Context, params json.RawMessage) (any,
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal, Message: fmt.Sprintf("render: %v", err)}
 	}
 
+	// The vhost names $jabali_stalwart_xff, so its map goes in first.
+	nginxOpMu.Lock()
+	err = ensureStalwartXFFMap()
+	nginxOpMu.Unlock()
+	if err != nil {
+		return nil, err
+	}
 	changed := false
 	if cur, _ := os.ReadFile(confPath); !bytes.Equal(cur, rendered.Bytes()) {
 		if err := os.WriteFile(confPath, rendered.Bytes(), 0o644); err != nil {
@@ -205,6 +215,10 @@ func mailWebadminApplyHandler(ctx context.Context, params json.RawMessage) (any,
 		if err := nginxTestAndReload(ctx); err != nil {
 			return nil, err
 		}
+	}
+	// GH #2542: without this client the WebAdmin's sign-in is refused.
+	if err := syncWebadminOAuthClient(ctx, p.ServerName, p.Port, true); err != nil {
+		return nil, err
 	}
 	return webadminApplyResponse{Ok: true, Changed: changed}, nil
 }

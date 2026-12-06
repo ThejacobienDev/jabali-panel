@@ -109,6 +109,11 @@ var (
 	// not proven control of the name (GH #1816 / ADR-0170): an unproven name
 	// is never registered with Stalwart.
 	ErrOwnershipPending = errors.New("domainmailops: domain ownership is not proven yet")
+	// ErrMailHostedElsewhere: the domain's mail provider is Microsoft 365,
+	// Google or a DNS template's external mail. Turning Jabali mail on would
+	// publish Jabali's MX over theirs, so the provider is switched on purpose
+	// (the domain's mail settings), never by enabling email.
+	ErrMailHostedElsewhere = errors.New("domainmailops: the domain's mail is hosted elsewhere; switch its mail provider to Jabali first")
 )
 
 // WarningKind classifies a single managed-DNS or SSL-SAN result surfaced by the
@@ -136,6 +141,9 @@ const (
 	WarnSSLLookupFailed
 	// WarnSSLFlipFailed: a transient failure flipping the cert to "renewing".
 	WarnSSLFlipFailed
+	// WarnKeyNotRotated: RotateDKIM left one of the domain's keys or
+	// signatures as it was (GH #2475); Detail is the agent's text.
+	WarnKeyNotRotated
 )
 
 // Warning is one typed managed-DNS or SSL-SAN result from Enable / RotateDKIM /
@@ -144,11 +152,12 @@ const (
 // flow could clear it, while Message() reproduces the exact operator-facing text
 // the module produced before, so the REST `warnings` JSON field and the CLI
 // prints do not change. Record and RecordType are set only for the per-record
-// kinds (WarnConflict, WarnPublishFailed).
+// kinds (WarnConflict, WarnPublishFailed), Detail only for WarnKeyNotRotated.
 type Warning struct {
 	Kind       WarningKind
 	Record     string
 	RecordType string
+	Detail     string
 }
 
 // Message renders the operator-facing text for this warning, byte-for-byte
@@ -171,6 +180,8 @@ func (w Warning) Message() string {
 		return "SSL cert lookup failed; retry ssl reconcile manually"
 	case WarnSSLFlipFailed:
 		return "SSL cert flip-to-renewing failed; mail.<domain> may be missing from cert until manual renewal"
+	case WarnKeyNotRotated:
+		return w.Detail
 	default:
 		return ""
 	}
@@ -186,7 +197,7 @@ func (w Warning) Retryable() bool {
 	case WarnZoneReadFailed, WarnRecordsReadFailed, WarnPublishFailed,
 		WarnSSLLookupFailed, WarnSSLFlipFailed:
 		return true
-	default: // WarnNoZone, WarnConflict
+	default: // WarnNoZone, WarnConflict, WarnKeyNotRotated
 		return false
 	}
 }
@@ -221,6 +232,13 @@ func Enable(ctx context.Context, d Deps, dom *models.Domain) (selector, pubKey s
 	if !dom.Verified() {
 		return "", "", nil, ErrOwnershipPending
 	}
+	// 'none' (no mail anywhere) becomes Jabali with the email flip below; the
+	// row used to end up email-on with provider 'none', which every mail path
+	// reads as hosted elsewhere, so no mailbox could be created on it.
+	switchToJabali := dom.MailProvider == models.MailProviderNone
+	if dom.MailProvider != "" && dom.MailProvider != models.MailProviderJabali && !switchToJabali {
+		return "", "", nil, ErrMailHostedElsewhere
+	}
 	if d.Call == nil {
 		return "", "", nil, ErrAgentUnconfigured
 	}
@@ -237,6 +255,10 @@ func Enable(ctx context.Context, d Deps, dom *models.Domain) (selector, pubKey s
 		Ok            bool   `json:"ok"`
 		DKIMSelector  string `json:"dkim_selector"`
 		DKIMPublicKey string `json:"dkim_public_key"`
+		// GH #2475. Optional: "" (an agent from before #2475, or an RSA
+		// signature whose key file is missing) leaves the stored key, and
+		// the reconciler's DKIM pass fills it in.
+		DKIMRSAPublicKey string `json:"dkim_rsa_public_key"`
 	}
 	if err := json.Unmarshal(raw, &resp); err != nil {
 		return "", "", nil, fmt.Errorf("%w: unmarshal: %v", ErrAgentBadResponse, err)
@@ -247,20 +269,33 @@ func Enable(ctx context.Context, d Deps, dom *models.Domain) (selector, pubKey s
 	}
 
 	selector, pubKey = resp.DKIMSelector, resp.DKIMPublicKey
+	var rsaKey *string
+	if resp.DKIMRSAPublicKey != "" {
+		rsaKey = &resp.DKIMRSAPublicKey
+	}
 	now := time.Now().UTC()
 	if err := d.Domains.UpdateEmailState(ctx, dom.ID, repository.DomainEmailState{
-		Enabled:        true,
-		DkimSelector:   &selector,
-		DkimPublicKey:  &pubKey,
-		EmailEnabledAt: &now,
+		Enabled:          true,
+		DkimSelector:     &selector,
+		DkimPublicKey:    &pubKey,
+		DkimRSAPublicKey: rsaKey,
+		EmailEnabledAt:   &now,
+		SwitchToJabali:   switchToJabali,
 	}); err != nil {
 		return "", "", nil, fmt.Errorf("update email_enabled row: %w", err)
+	}
+	if switchToJabali {
+		dom.MailProvider = models.MailProviderJabali
+		dom.SkipAutoSAN = false
 	}
 
 	// DNS sync is best-effort. Warnings flow back to the caller; a DNS-side
 	// failure does NOT roll back the email_enabled flip (the mailbox system
 	// still works without the convenience records).
-	warnings = SyncManagedDNSOnEnable(ctx, d, dom.ID, selector, pubKey)
+	if rsaKey != nil {
+		dom.DkimRSAPublicKey = rsaKey
+	}
+	warnings = SyncManagedDNSOnEnable(ctx, d, dom.ID, selector, pubKey, derefString(dom.DkimRSAPublicKey))
 
 	// Mutate caller's Domain struct so the response reflects new state.
 	dom.EmailEnabled = true
@@ -318,29 +353,37 @@ func Disable(ctx context.Context, d Deps, dom *models.Domain) error {
 }
 
 // RotateResult carries the agent's DKIM rotation output for the adapter to
-// echo. Selector is the stable "jabali" selector; the old public key + backup
-// path are informational (the operator removes the .old key after DNS
-// propagation).
+// echo. Selector is the stable "jabali" selector; the old public keys and the
+// backup path (the previous Ed25519 private key, kept as a record) are
+// informational. NewDKIMRSAPublicKey is "" when the RSA key was not rotated.
 type RotateResult struct {
-	Selector         string
-	OldDKIMPublicKey string
-	NewDKIMPublicKey string
-	OldKeyBackupPath string
+	Selector            string
+	OldDKIMPublicKey    string
+	NewDKIMPublicKey    string
+	OldKeyBackupPath    string
+	OldDKIMRSAPublicKey string
+	NewDKIMRSAPublicKey string
 }
 
-// RotateDKIM rotates the domain's DKIM keypair (ADR-0043 §"Rotation";
-// operator-driven, not automatic). The agent generates a fresh Ed25519 key,
-// snapshots the old private key, and reloads Stalwart; we persist the new
-// public key under the stable "jabali" selector, then wipe + republish the
-// M6-managed DNS so the new DKIM TXT replaces the old at
-// jabali._domainkey.<domain>. The reconciler re-converges on its next tick too,
-// so the immediate republish is a belt-and-suspenders UI refresh.
+// RotateDKIM rotates the domain's DKIM keys (ADR-0043 §"Rotation";
+// operator-driven, not automatic). The agent gives Stalwart's signatures new
+// Ed25519 and RSA keys (GH #2475) and writes them to the key files; we persist
+// the new public keys under the stable selectors, then wipe + republish the
+// M6-managed DNS so the new TXT records replace the old ones at
+// jabali._domainkey.<domain> and jabalirsa._domainkey.<domain>.
 //
-// Ordering mirrors Enable and is the whole point of the guard sequence: agent
-// first (a failed rotate or an incomplete response leaves the DB row and DNS
-// untouched — the last usable key stays authoritative), then persist, then
-// best-effort DNS. On nil err the passed dom is mutated (selector + public key)
-// so the caller can echo the new state without re-fetching.
+// The Ed25519 key is required. An RSA key the agent did not rotate (Stalwart
+// refused it, or an agent from before GH #2475) keeps signing with its
+// current key, so its stored and published key stay as they are; the agent's
+// warnings come back as WarnKeyNotRotated.
+//
+// Ordering mirrors Enable: agent first (a failed rotate or an incomplete
+// response leaves the DB row and DNS untouched), then persist, then
+// best-effort DNS. Once the agent answers, Stalwart already signs with the new
+// keys: on ErrPersistFailed the returned RotateResult still carries them, for
+// the operator to publish by hand. On nil err the passed dom is mutated
+// (selector + public keys) so the caller can echo the new state without
+// re-fetching.
 //
 // The persist step writes the domain's *existing* email_enabled_at back
 // unchanged: UpdateEmailState always assigns that column from the struct, so a
@@ -366,9 +409,12 @@ func RotateDKIM(ctx context.Context, d Deps, dom *models.Domain) (RotateResult, 
 		return RotateResult{}, nil, fmt.Errorf("%w: %v", ErrAgentFailed, err)
 	}
 	var resp struct {
-		OldDKIMPublicKey string `json:"old_dkim_public_key"`
-		NewDKIMPublicKey string `json:"new_dkim_public_key"`
-		OldKeyBackupPath string `json:"old_key_backup_path"`
+		OldDKIMPublicKey    string   `json:"old_dkim_public_key"`
+		NewDKIMPublicKey    string   `json:"new_dkim_public_key"`
+		OldKeyBackupPath    string   `json:"old_key_backup_path"`
+		OldDKIMRSAPublicKey string   `json:"old_dkim_rsa_public_key"`
+		NewDKIMRSAPublicKey string   `json:"new_dkim_rsa_public_key"`
+		Warnings            []string `json:"warnings"`
 	}
 	if err := json.Unmarshal(raw, &resp); err != nil {
 		return RotateResult{}, nil, fmt.Errorf("%w: unmarshal: %v", ErrAgentBadResponse, err)
@@ -380,30 +426,49 @@ func RotateDKIM(ctx context.Context, d Deps, dom *models.Domain) (RotateResult, 
 
 	selector := dnscompile.EmailRecordsSelector
 	pubKey := resp.NewDKIMPublicKey
-	if err := d.Domains.UpdateEmailState(ctx, dom.ID, repository.DomainEmailState{
+	res := RotateResult{
+		Selector:            selector,
+		OldDKIMPublicKey:    resp.OldDKIMPublicKey,
+		NewDKIMPublicKey:    pubKey,
+		OldKeyBackupPath:    resp.OldKeyBackupPath,
+		OldDKIMRSAPublicKey: resp.OldDKIMRSAPublicKey,
+		NewDKIMRSAPublicKey: resp.NewDKIMRSAPublicKey,
+	}
+	st := repository.DomainEmailState{
 		Enabled:        true,
 		DkimSelector:   &selector,
 		DkimPublicKey:  &pubKey,
 		EmailEnabledAt: dom.EmailEnabledAt, // preserve — see doc comment
-	}); err != nil {
-		return RotateResult{}, nil, fmt.Errorf("%w: %v", ErrPersistFailed, err)
+	}
+	var rsaKey *string
+	if resp.NewDKIMRSAPublicKey != "" {
+		rsaKey = &resp.NewDKIMRSAPublicKey
+		st.DkimRSAPublicKey = rsaKey
+	}
+	if err := d.Domains.UpdateEmailState(ctx, dom.ID, st); err != nil {
+		return res, nil, fmt.Errorf("%w: %v", ErrPersistFailed, err)
 	}
 
-	// Mutate caller's struct so the response reflects the rotated key.
+	// Mutate caller's struct so the response reflects the rotated keys. The
+	// RSA key must be set before the republish below, or it would publish the
+	// old RSA key while Stalwart signs with the new one.
 	dom.DkimSelector = &selector
 	dom.DkimPublicKey = &pubKey
+	if rsaKey != nil {
+		dom.DkimRSAPublicKey = rsaKey
+	}
 
-	// Wipe the old M6-managed records + republish so the new DKIM TXT replaces
-	// the old one immediately (reconciler re-converges on its next tick too).
+	var warnings []Warning
+	for _, w := range resp.Warnings {
+		warnings = append(warnings, Warning{Kind: WarnKeyNotRotated, Detail: w})
+	}
+	// Wipe the old M6-managed records + republish so the new DKIM TXT records
+	// replace the old ones immediately (reconciler re-converges on its next
+	// tick too).
 	DeleteManagedDNSOnDisable(ctx, d, dom.ID)
-	warnings := SyncManagedDNSOnEnable(ctx, d, dom.ID, selector, pubKey)
+	warnings = append(warnings, SyncManagedDNSOnEnable(ctx, d, dom.ID, selector, pubKey, derefString(dom.DkimRSAPublicKey))...)
 
-	return RotateResult{
-		Selector:         selector,
-		OldDKIMPublicKey: resp.OldDKIMPublicKey,
-		NewDKIMPublicKey: pubKey,
-		OldKeyBackupPath: resp.OldKeyBackupPath,
-	}, warnings, nil
+	return res, warnings, nil
 }
 
 // SyncManagedDNSOnEnable publishes the M6 DNS record set (DKIM TXT, autoconfig/
@@ -412,7 +477,10 @@ func RotateDKIM(ctx context.Context, d Deps, dom *models.Domain) (RotateResult, 
 // publish failure — JAB-286 AC3) for the caller to surface; never returns an
 // error. Exported so the REST DKIM-rotate path can republish through the same
 // code.
-func SyncManagedDNSOnEnable(ctx context.Context, d Deps, domainID, selector, pubKey string) []Warning {
+//
+// rsaPubKey is the TXT value of the domain's RSA key (GH #2475); "" omits
+// its record.
+func SyncManagedDNSOnEnable(ctx context.Context, d Deps, domainID, selector, pubKey, rsaPubKey string) []Warning {
 	if d.DNSZones == nil || d.DNSRecords == nil {
 		// DNS repos not wired — panel running without PowerDNS integration.
 		return nil
@@ -435,7 +503,7 @@ func SyncManagedDNSOnEnable(ctx context.Context, d Deps, domainID, selector, pub
 	if d.ServerSettings != nil {
 		srv, _ = d.ServerSettings.Get(ctx)
 	}
-	intended := dnscompile.BuildEmailRecords(zone.ID, zone.Name, selector, pubKey, srv, ids.NewULID, time.Now().UTC())
+	intended := dnscompile.BuildEmailRecords(zone.ID, zone.Name, selector, pubKey, rsaPubKey, srv, ids.NewULID, time.Now().UTC())
 
 	var warnings []Warning
 	for _, rec := range intended {
@@ -545,4 +613,11 @@ func findConflict(records []models.DNSRecord, name, typ string) *models.DNSRecor
 		return r
 	}
 	return nil
+}
+
+func derefString(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
 }

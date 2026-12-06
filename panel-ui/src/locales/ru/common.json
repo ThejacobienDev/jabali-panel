@@ -574,7 +574,7 @@
     "panel_hostname_domain_mail_only": "Домен имени хоста панели (только почта)"
   },
   "domainemailsection": {
-    "a_fresh_dkim_keypair_is_generated_and_the_dn": "Создаётся новая пара ключей DKIM, и TXT-запись DNS меняется. Внешним получателям может понадобиться время на распространение, прежде чем они примут новую подпись; старый ключ сохраняется как резервный.",
+    "a_fresh_dkim_keypair_is_generated_and_the_dn": "Создаются новые ключи DKIM (Ed25519 и RSA). Почтовый сервер подписывает ими со следующего письма, и обе TXT-записи DKIM меняются. Получатели, сохранившие старые записи в кэше, не примут новые подписи, пока эти записи не устареют. Если DNS домена размещён в другом месте, обновите там обе записи.",
     "copy_value": "Копировать значение",
     "dkim_key_missing": "Ключ DKIM отсутствует",
     "dns_autoconfig_partially_applied": "Автонастройка DNS применена частично",
@@ -955,6 +955,15 @@
     "fpm_workers": "Процессы FPM",
     "modifying_php_versions_can_cause_server_down": "Изменение версий PHP может вызвать простой сервера",
     "php_version": "Версия PHP",
+    "set_default_move_existing": "Также переключить {{accounts}} аккаунтов, которые сейчас используют PHP {{from}}, на PHP {{version}}. Домены с собственной версией PHP не изменяются.",
+    "set_default_moved": "PHP {{version}} теперь версия по умолчанию. Переключено аккаунтов: {{accounts}}.",
+    "set_default_ok": "Сделать по умолчанию",
+    "set_default_skipped": "Не переключено аккаунтов: {{accounts}}: {{list}}",
+    "set_default_title": "Сделать PHP {{version}} версией по умолчанию?",
+    "skip_reason_no_linux_account": "нет системного пользователя",
+    "skip_reason_suspended": "приостановлен",
+    "skip_reason_user_not_found": "владелец не найден",
+    "skip_reason_version_pool_exists": "уже есть отдельный пул на этой версии",
     "status": "Статус",
     "uninstalling_php_versions_may_break_websites": "Удаление версий PHP может сломать сайты, которые от них зависят. Перед изменениями убедитесь, что понимаете последствия."
   },
@@ -971,7 +980,7 @@
     "php_version": "Версия PHP",
     "process_idle_timeout_seconds": "Тайм-аут простоя процесса (секунды)",
     "process_mode": "Режим процессов",
-    "request_terminate_timeout_seconds_0_no_limit": "Тайм-аут завершения запроса (секунды, 0 = без ограничения)",
+    "request_terminate_timeout_seconds_0_default": "Тайм-аут завершения запроса (секунды, 0 = по умолчанию: 330)",
     "select_process_manager_mode": "Выберите режим менеджера процессов",
     "start_servers_dynamic": "Процессов при запуске (dynamic)",
     "value": "Значение"
@@ -1391,6 +1400,8 @@
     "custom_http_directives": "Свои директивы http{}",
     "evict_entries_not_accessed_within_this_windo": "Удалять записи, к которым не обращались в течение этого времени",
     "gzip_compression": "Сжатие Gzip",
+    "post_quantum_tls": "Постквантовый TLS (ML-KEM)",
+    "post_quantum_tls_tip": "Гибридный постквантовый обмен ключами (X25519MLKEM768) для сайтов и панели. Браузеры, которые его поддерживают, используют его; остальные клиенты и прокси сохраняют классический обмен. Серверы, чей OpenSSL его не поддерживает, остаются на классическом. Отключите, если прокси перед сайтами не может подключиться.",
     "keepalive_timeout": "Тайм-аут keepalive",
     "largest_request_body_nginx_accepts_before_41": "Максимальный размер тела запроса, который nginx принимает до ответа 413. Увеличьте для приложений с большими загрузками (ownCloud, Nextcloud). Например, 50m, 2g.",
     "max_upload_size_client_max_body_size": "Максимальный размер загрузки (client_max_body_size)",
@@ -1457,6 +1468,16 @@
   },
   "webmailtogglecard": {
     "webmail": "Веб-почта"
+  },
+  "exchangecard": {
+    "title": "Exchange (Outlook, ActiveSync)",
+    "help": "Что включает Exchange",
+    "tip": "Включает протоколы Exchange в Stalwart на каждом mail.<domain>: MAPI over HTTP для классического Outlook для Windows, EWS для Outlook для Mac и Apple Mail, ActiveSync для телефонов и автообнаружение Exchange, чтобы эти приложения настраивались сами. Новый Outlook для Windows не подключается. Ящикам с двухфакторным входом в этих приложениях нужен пароль приложения.",
+    "description": "Позволяет Outlook и телефонам работать с почтой, календарями и контактами по протоколам Exchange на всех почтовых доменах этого сервера. По умолчанию выключено; выключение снова закрывает эти точки доступа.",
+    "turned_on": "Exchange включён. Почтовые домены начнут его обслуживать в течение минуты.",
+    "turned_off": "Exchange выключен.",
+    "save_failed": "Не удалось изменить настройку Exchange",
+    "load_failed": "Не удалось загрузить настройку Exchange"
   },
   "sslmanagerpage": {
     "domain_certificates": "Сертификаты доменов"

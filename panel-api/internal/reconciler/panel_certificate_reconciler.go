@@ -39,6 +39,12 @@ func (r *Reconciler) reconcilePanelCertificate(ctx context.Context) {
 		r.log.Warn("panel-cert reconcile failed to load hostname row", "error", err)
 		return
 	}
+	// A new install turns Let's Encrypt on by itself, and off again if that
+	// first issue fails (ADR-0066 amendment). A pass that changed use_le
+	// here ends; the next one works from it.
+	if hostRow.LEAutoUntil != nil && r.reconcilePanelLEAuto(ctx, hostRow, settings) {
+		return
+	}
 	// Single admin intent: the hostname row's use_le toggle governs
 	// both certs.
 	if !hostRow.UseLE {
@@ -104,8 +110,41 @@ func (r *Reconciler) reconcilePanelCertificate(ctx context.Context) {
 			}
 			continue
 		}
+		if kind == models.PanelCertKindMail {
+			r.followUnissuedMailName(ctx, row, settings)
+		}
 		r.reconcileOnePanelCert(ctx, kind, row, settings.AdminEmail, settings.PublicIPv4)
 	}
+}
+
+// followUnissuedMailName points a mail row that Let's Encrypt never issued at
+// the mail hostname in effect. JAB-389 keeps an ISSUED mail certificate on its
+// name across a panel rename (pinIssuedMailHostname records that name as the
+// applied one). A self-signed or retry-parked row has no certificate to keep:
+// requesting one for the name it was seeded with, the old panel hostname's
+// mail. name whose DNS may be gone, only parks it while mail runs under the
+// new name, and `settings mail-hostname --set` refuses the new name as
+// already in effect. A row being issued right now (pending_acme) or one an
+// attempt gave up on (failed) is left alone.
+func (r *Reconciler) followUnissuedMailName(ctx context.Context, row *models.PanelCertificate, s *models.ServerSettings) {
+	if row.Status != models.PanelCertStatusSelfSigned && row.Status != models.PanelCertStatusPendingACMERetry {
+		return
+	}
+	want := models.EffectiveMailHostname(s.MailHostname, s.Hostname)
+	if want == "" || strings.EqualFold(row.Hostname, want) {
+		return
+	}
+	old := row.Hostname
+	row.Hostname = want
+	// A fresh name gets a first attempt now, not the old name's retry slot.
+	row.Status = models.PanelCertStatusSelfSigned
+	row.NextRetryAt = nil
+	row.LastError = ""
+	if err := r.panelCerts.Upsert(ctx, row); err != nil {
+		r.log.Warn("panel-cert: mail row rename failed", "from", old, "to", want, "error", err)
+		return
+	}
+	r.log.Info("panel-cert: mail row follows the mail hostname in effect", "from", old, "to", want)
 }
 
 // panelServesMail reports whether the panel hostname serves mail: the mail
@@ -254,7 +293,14 @@ func (r *Reconciler) reconcilePanelSelfSignedCert(ctx context.Context, row *mode
 	if v.Action != panelcert.Regenerate || r.agent == nil {
 		return
 	}
-	reason := v.Reason
+	// Logged before the call: the verb restarts jabali-panel to serve the new
+	// cert, which ends this process before the reply. The agent logs the
+	// cert it wrote. Debug while a failing dispatch repeats every pass.
+	if r.panelSelfSignLastErr == "" {
+		r.log.Info("panel self-signed cert regen: dispatching, the panel restarts to serve it", "hostname", hostname, "reason", v.Reason)
+	} else {
+		r.log.Debug("panel self-signed cert regen: dispatching again", "hostname", hostname, "reason", v.Reason)
+	}
 	if _, err := r.agent.Call(ctx, "ssl.panel.selfsign", map[string]any{
 		"hostname": hostname,
 		"ip":       publicIPv4,
@@ -273,7 +319,6 @@ func (r *Reconciler) reconcilePanelSelfSignedCert(ctx context.Context, row *mode
 		return
 	}
 	r.panelSelfSignLastErr = ""
-	r.log.Info("panel self-signed cert regen dispatched", "hostname", hostname, "reason", reason)
 }
 
 // reconcilePanelMailSelfSignedCert does for the panel mail cert what

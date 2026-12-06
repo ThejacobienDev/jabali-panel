@@ -304,6 +304,7 @@ func createDomainDirect(ctx context.Context, in cliDomainInput) (*models.Domain,
 		deps.Agent = sharedAgent
 	}
 	res, err := domainops.Create(ctx, deps, domainops.CreateHooks{
+		AppSecSync: cliAppSecSync,
 		// No Schedule or InlineSSL: the CLI holds no in-process reconciler (the
 		// JAB-355 cross-process limitation). The reconciler picks the new row up
 		// within 60s (default interval) and bootstraps the certificate.
@@ -318,7 +319,8 @@ func createDomainDirect(ctx context.Context, in cliDomainInput) (*models.Domain,
 // cliCreateInput is the create request `jabali domain create` makes. The CLI
 // acts as an admin (see createDomainDirect) and has no flag for an SSL mode, a
 // web template, a preview URL, www, apex IPs or the M365 / Google tokens, so
-// those stay at their defaults.
+// those stay at their defaults (www: on for a main domain, as in the panel;
+// `jabali domain set --www` changes it).
 func cliCreateInput(in cliDomainInput) domainops.CreateInput {
 	return domainops.CreateInput{
 		OwnerID:          in.UserID,
@@ -331,6 +333,7 @@ func cliCreateInput(in cliDomainInput) domainops.CreateInput {
 		ReverseProxyPort: in.ReverseProxyPort,
 		WebDisabled:      in.WebDisabled,
 		DNSDisabled:      in.DNSDisabled,
+		CreateWWW:        domainops.DefaultCreateWWW(in.Name),
 	}
 }
 
@@ -465,7 +468,7 @@ func cliValidUsername(s string) bool { return cliUsernameRe.MatchString(s) }
 // Stricter than RFC 5322 but covers ≥99% of real addresses without a
 // 6KB regex; downstream Kratos applies its own validation if this passes.
 var cliEmailRe = regexp.MustCompile(
-	`^[A-Za-z0-9._%+\-]+@(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,63}$`)
+	`^[A-Za-z0-9._%+\-]+@(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+(?:[a-zA-Z]{2,63}|[xX][nN]--[a-zA-Z0-9-]{1,59})$`)
 
 func cliValidEmail(s string) bool {
 	return len(s) <= 320 && cliEmailRe.MatchString(s)

@@ -9,13 +9,11 @@ package commands
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
@@ -39,6 +37,10 @@ type migrationRsyncRemoteHomeParams struct {
 	// every already-rsynced docroot + Plesk system dirs). Validated:
 	// relative, no traversal. Excludes can only SHRINK what copies.
 	Excludes []string `json:"excludes,omitempty"`
+	// ExpectedHostKey is the job's pinned SHA256 host-key fingerprint. Set,
+	// the copy talks only to that key (loadMigrationSSHTransport); empty,
+	// the per-job known_hosts is used with accept-new as before.
+	ExpectedHostKey string `json:"expected_host_key,omitempty"`
 }
 
 type migrationRsyncRemoteHomeResult struct {
@@ -46,6 +48,14 @@ type migrationRsyncRemoteHomeResult struct {
 	Files       int64    `json:"files"`
 	DestPath    string   `json:"dest_path"`
 	Skipped     []string `json:"skipped,omitempty"`
+
+	// Partial is set when rsync ended with exit 23 (some files could not be
+	// read or transferred) or 24 (source files vanished mid-copy, e.g. a
+	// live Maildir). Everything else was copied and chowned; Errors holds
+	// rsync's own lines naming what was left behind.
+	Partial  bool     `json:"partial,omitempty"`
+	ExitCode int      `json:"exit_code,omitempty"`
+	Errors   []string `json:"errors,omitempty"`
 }
 
 func init() {
@@ -118,6 +128,17 @@ func migrationRsyncRemoteHomeHandler(ctx context.Context, raw json.RawMessage) (
 		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: msg}
 	}
 	p.SrcPath = cleanSrc
+	// A root session must not read the source as root. Root follows a symlink
+	// the account planted in its own tree (a symlinked mail/ or domains/), so
+	// the copy would pull files only root can read on the source into the new
+	// account. The source-side rsync runs as the owner of the account's top
+	// directory instead, which the account cannot replace; it then reads
+	// only what the account itself can read. A non-root login already is
+	// that boundary.
+	rsyncPathOpt, rpErr := sourceRsyncPathOpt(p.SSHUser, srcRoot, p.SrcRoot != "", p.SrcPath)
+	if rpErr != "" {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: rpErr}
+	}
 	// Bind the destination to the destination user's own home and resolve it
 	// symlink-safe (Gitea #465). A bare strings.HasPrefix(dest, "/home/") let a
 	// call pair dest_user=alice with dest_path=/home/bob/... — root would then
@@ -138,23 +159,10 @@ func migrationRsyncRemoteHomeHandler(ctx context.Context, raw json.RawMessage) (
 	p.DestPath = resolvedDest
 	// Secret path must resolve to exactly <secrets-dir>/<job-ulid>.env.
 	//
-	// A bare strings.HasPrefix is not enough: it happily accepts
-	// "/etc/jabali-panel/migration-secrets/../../shadow", and the file is read
-	// below with os.ReadFile as root. Clean the path first, then require the
-	// directory to match exactly and the basename to be a validated job id --
-	// the same shape migration_admin_run.go already enforces, which takes a
-	// job_id and builds the path itself rather than trusting one.
-	//
-	// Not reachable today: every caller builds this from a server-generated
-	// genULID() job id. This is the boundary check CONVENTIONS.md asks for
-	// regardless of who the caller is, on a root-side arbitrary-file read.
-	cleanSecret := filepath.Clean(p.SecretPath)
-	secretBase := strings.TrimSuffix(filepath.Base(cleanSecret), ".env")
-	if filepath.Dir(cleanSecret) != migrationSecretsBaseDir ||
-		!strings.HasSuffix(cleanSecret, ".env") ||
-		!migrationJobIDRe.MatchString(secretBase) {
-		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument,
-			Message: "secret_path must be <job-id>.env directly under " + migrationSecretsBaseDir}
+	// See validateMigrationSecretPath: a root-side read of a caller-named file.
+	cleanSecret, secErr := validateMigrationSecretPath(p.SecretPath)
+	if secErr != nil {
+		return nil, secErr
 	}
 	p.SecretPath = cleanSecret
 
@@ -171,77 +179,16 @@ func migrationRsyncRemoteHomeHandler(ctx context.Context, raw json.RawMessage) (
 		sshUser = "root"
 	}
 
-	// Resolve SSH auth from the secret env-file. Two recognised keys
-	// (same shape cpanel/da/hestia Discoverer loadSecret reads):
-	//   SSH_PASSWORD=<plain>
-	//   SSH_PRIVATE_KEY_B64=<base64-PEM>
-	secretBytes, sErr := os.ReadFile(p.SecretPath)
-	if sErr != nil {
-		return nil, &agentwire.AgentError{Code: agentwire.CodeFailedPrecondition,
-			Message: fmt.Sprintf("read secret %s: %v", p.SecretPath, sErr)}
+	// SSH auth from the secret env-file + host-key-pinned ssh options
+	// (loadMigrationSSHTransport).
+	transport, trErr := loadMigrationSSHTransport(ctx, p.SecretPath, p.Host, p.Port, p.ExpectedHostKey)
+	if trErr != nil {
+		return nil, trErr
 	}
-	var sshPass string
-	var keyTmp string
-	for _, line := range strings.Split(string(secretBytes), "\n") {
-		k, v, ok := strings.Cut(strings.TrimSpace(line), "=")
-		if !ok {
-			continue
-		}
-		switch k {
-		case "SSH_PASSWORD":
-			sshPass = v
-		case "SSH_PRIVATE_KEY_B64":
-			// Stash the decoded key in a 0600 tempfile rsync can ssh -i.
-			b64 := strings.TrimSpace(v)
-			tmp, tmpErr := os.CreateTemp("", "jabali-migrate-key-*")
-			if tmpErr != nil {
-				continue
-			}
-			_ = os.Chmod(tmp.Name(), 0o600)
-			// Decode in-process. Previously this shelled out to
-			// `bash -c "echo $b64 | base64 -d > tmp"`, interpolating the
-			// secret-file value into a shell string — a shell-injection
-			// sink if the value isn't pure base64. Go's decoder removes the
-			// shell entirely.
-			decoded, dErr := base64.StdEncoding.DecodeString(strings.Map(stripBase64Whitespace, b64))
-			if dErr != nil {
-				_ = tmp.Close()
-				_ = os.Remove(tmp.Name())
-				continue
-			}
-			if _, wErr := tmp.Write(decoded); wErr != nil {
-				_ = tmp.Close()
-				_ = os.Remove(tmp.Name())
-				continue
-			}
-			_ = tmp.Close()
-			keyTmp = tmp.Name()
-		}
-	}
-	if sshPass == "" && keyTmp == "" {
-		return nil, &agentwire.AgentError{Code: agentwire.CodeFailedPrecondition,
-			Message: "no SSH_PASSWORD or SSH_PRIVATE_KEY_B64 in secret file"}
-	}
-	if keyTmp != "" {
-		defer os.Remove(keyTmp)
-	}
+	defer transport.Close()
+	sshOpt, sshPass := transport.SSHOpt, transport.SSHPass
 
 	// Build rsync argv. Trailing slash on source = copy contents.
-	// Host-key pinning (Gitea #461): consume the per-job known_hosts the
-	// panel-api discover stage pinned (sibling of the secret file) and use
-	// accept-new, so a key already pinned at discover is verified (a
-	// mid-migration key flip is rejected) and an unpinned host is captured on
-	// first use — never the old blind StrictHostKeyChecking=no + /dev/null.
-	knownHosts := strings.TrimSuffix(p.SecretPath, ".env") + ".known_hosts"
-	sshOpt := "-o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=" + knownHosts
-	port := p.Port
-	if port < 1 || port > 65535 {
-		port = 22
-	}
-	sshOpt += " -p " + strconv.Itoa(port)
-	if keyTmp != "" {
-		sshOpt += " -i " + keyTmp + " -o IdentitiesOnly=yes"
-	}
 	rsyncArgs := []string{
 		"-aH", "--no-h", "--info=stats2",
 		"--exclude=.lock", "--exclude=.cache",
@@ -254,11 +201,7 @@ func migrationRsyncRemoteHomeHandler(ctx context.Context, raw json.RawMessage) (
 		}
 		rsyncArgs = append(rsyncArgs, "--exclude="+e)
 	}
-	rsyncArgs = append(rsyncArgs,
-		"-e", "ssh "+sshOpt,
-		sshUser+"@"+p.Host+":"+strings.TrimRight(p.SrcPath, "/")+"/",
-		strings.TrimRight(p.DestPath, "/")+"/",
-	)
+	rsyncArgs = remoteRsyncTail(rsyncArgs, rsyncPathOpt, sshOpt, sshUser+"@"+p.Host, p.SrcPath, p.DestPath)
 	var cmd *exec.Cmd
 	if sshPass != "" {
 		// sshpass-prefixed invocation. -e reads SSHPASS from env so the
@@ -269,9 +212,15 @@ func migrationRsyncRemoteHomeHandler(ctx context.Context, raw json.RawMessage) (
 		cmd = execCommandContext(subctx, "rsync", rsyncArgs...)
 	}
 	out, runErr := cmd.CombinedOutput()
+	partialCode := 0
 	if runErr != nil {
-		return nil, &agentwire.AgentError{Code: agentwire.CodeInternal,
-			Message: fmt.Sprintf("rsync failed: %v: %s", runErr, truncate(string(out), 4096))}
+		// 23/24 leave everything else copied: still chown it (otherwise the
+		// tree keeps the source's numeric owners) and report it as partial.
+		partialCode = rsyncPartialExit(runErr)
+		if partialCode == 0 {
+			return nil, &agentwire.AgentError{Code: agentwire.CodeInternal,
+				Message: fmt.Sprintf("rsync failed: %v: %s", runErr, truncate(string(out), 4096))}
+		}
 	}
 	bytesCopied, files := parseRsyncStats(string(out))
 
@@ -296,11 +245,17 @@ func migrationRsyncRemoteHomeHandler(ctx context.Context, raw json.RawMessage) (
 	_ = execCommandContext(subctx, "find", p.DestPath, "-type", "d", "-exec", "chmod", "g+rx", "{}", "+").Run()
 	_ = execCommandContext(subctx, "find", p.DestPath, "-type", "f", "-exec", "chmod", "g+r", "{}", "+").Run()
 
-	return migrationRsyncRemoteHomeResult{
+	res := migrationRsyncRemoteHomeResult{
 		BytesCopied: bytesCopied,
 		Files:       files,
 		DestPath:    p.DestPath,
-	}, nil
+	}
+	if partialCode != 0 {
+		res.Partial = true
+		res.ExitCode = partialCode
+		res.Errors = rsyncErrorLines(string(out))
+	}
+	return res, nil
 }
 
 // lookupGroup returns the GID of a unix group, sentinel on miss.

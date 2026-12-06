@@ -14,6 +14,8 @@ import (
 	"github.com/spf13/cobra"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/appseccfg"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/crowdsecctl"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/appsecops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
 
@@ -298,21 +300,41 @@ func writeCRSPluginBefore(cmd *cobra.Command) (changed bool, list []appseccfg.Ex
 		default:
 			list = make([]appseccfg.Exclusion, 0, len(excl))
 			for _, e := range excl {
-				list = append(list, appseccfg.Exclusion{
-					Host: e.Host, URIPrefix: e.URIPrefix, RuleID: e.RuleID, Note: e.Note,
-				})
+				list = append(list, appsecops.ExclusionOf(e))
 			}
 			modes = make([]appseccfg.HostMode, 0, len(hm))
 			for _, m := range hm {
 				modes = append(modes, appseccfg.HostMode{Host: m.Host, Mode: m.Mode, Note: m.Note})
 			}
 			operatorKnown = true
+			// Never a silent cut: the file only carries a comment, and a stored
+			// exclusion that doesn't render leaves the site blocked.
+			if n := appseccfg.RenderOverflow(list); n > 0 {
+				fmt.Fprintf(cmd.ErrOrStderr(),
+					"WARNING: %d operator exclusion rule(s) past the limit of %d are NOT rendered, so those exclusions do not apply. "+
+						"Exclusions with the same host and path share one rule; remove scopes with `jabali appsec exclusion rm`.\n",
+					n, appseccfg.MaxOperatorExclusions)
+			}
 		}
 	}
 
 	changed, err = reconcileCRSBeforeFiles(cmd.OutOrStdout(),
 		appseccfg.CRSPluginBeforePath, appseccfg.CRSPluginOperatorBeforePath, list, modes, operatorKnown)
-	return changed, list, operatorKnown, err
+	if err != nil {
+		return changed, list, operatorKnown, err
+	}
+	afterChanged, err := writeCRSPluginAfter(cmd.OutOrStdout(), appseccfg.CRSPluginAfterPath)
+	return changed || afterChanged, list, operatorKnown, err
+}
+
+// writeCRSPluginAfter writes the built-in CRS after-plugin verbatim: the same
+// bytes jabali-agent writes at start, so the two writers never undo each other.
+func writeCRSPluginAfter(out io.Writer, path string) (bool, error) {
+	wrote, err := writeOnDiff(path, appseccfg.CRSPluginAfter())
+	if err == nil && wrote {
+		fmt.Fprintf(out, "written %s (CRS after-plugin, built-in)\n", path)
+	}
+	return wrote, err
 }
 
 // reconcileCRSBeforeFiles writes the built-in before-plugin file verbatim and,
@@ -408,6 +430,11 @@ func reloadCrowdsec(cmd *cobra.Command) {
 	}
 	ctx, cancel := context.WithTimeout(cmd.Context(), 30*time.Second)
 	defer cancel()
+	if crowdsecctl.Masked(ctx) {
+		// The Security module is off; the config loads when it is turned back on (GH #2640).
+		fmt.Fprintln(cmd.OutOrStdout(), "crowdsec is masked (Security module off): not reloaded")
+		return
+	}
 	if out, err := exec.CommandContext(ctx, "systemctl", "reload", "crowdsec").CombinedOutput(); err != nil {
 		if out2, err2 := exec.CommandContext(ctx, "systemctl", "restart", "crowdsec").CombinedOutput(); err2 != nil {
 			fmt.Fprintf(cmd.ErrOrStderr(),
@@ -416,7 +443,26 @@ func reloadCrowdsec(cmd *cobra.Command) {
 			return
 		}
 	}
+	verifyAppsecAfterReload(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr())
 	fmt.Fprintln(cmd.OutOrStdout(), "reloaded crowdsec")
+}
+
+// verifyAppsecAfterReload waits for AppSec to answer after a reload and
+// restarts a hung crowdsec (internal/crowdsecctl). It has its own deadline, so
+// a caller that gives up does not leave crowdsec hung.
+func verifyAppsecAfterReload(parent context.Context, out, errOut io.Writer) {
+	if !crowdsecctl.AppsecExpected() {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), 3*time.Minute)
+	defer cancel()
+	restarted, err := crowdsecctl.Default().AfterReload(ctx)
+	switch {
+	case err != nil:
+		fmt.Fprintf(errOut, "warn: AppSec is not answering after the crowdsec reload (restarted=%v): %v\n", restarted, err)
+	case restarted:
+		fmt.Fprintln(out, "! AppSec did not come back after the reload: crowdsec was hung and has been restarted")
+	}
 }
 
 // atomicWriteAppSec writes via tmpfile + rename in the same dir so the

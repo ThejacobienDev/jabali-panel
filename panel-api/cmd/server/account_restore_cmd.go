@@ -93,6 +93,8 @@ func applyPanelMetadata(ctx context.Context, cmd *cobra.Command, raw json.RawMes
 		WebDomainAliases: repository.NewWebDomainAliasRepository(sharedDB),
 		CheckAlias: api.RestoreAliasCheck(repository.NewDomainRepository(sharedDB),
 			repository.NewWebDomainAliasRepository(sharedDB), repository.NewServerSettingsRepository(sharedDB)),
+		// Each domain's webmail branding (GH #2502).
+		WebmailBranding: repository.NewDomainWebmailBrandingRepository(sharedDB),
 	}
 	r := backupmetadata.Apply(ctx, &meta, deps)
 	w := cmd.OutOrStdout()
@@ -107,6 +109,7 @@ func applyPanelMetadata(ctx context.Context, cmd *cobra.Command, raw json.RawMes
 	fmt.Fprintf(w, "  ssh_keys:       %d\n", r.SSHKeys)
 	fmt.Fprintf(w, "  cron_jobs:      %d\n", r.CronJobs)
 	fmt.Fprintf(w, "  ftp_accounts:   %d\n", r.FtpAccounts)
+	fmt.Fprintf(w, "  webmail_brand:  %d\n", r.WebmailBranding)
 	fmt.Fprintf(w, "  skipped:        %d (already present)\n", r.Skipped)
 	// GH #954: definitive login status — resolved against live Kratos after
 	// the apply, not inferred from which restore path ran.
@@ -280,6 +283,23 @@ func regrantRestoredPostgresCLI(ctx context.Context, w io.Writer, ag dbops.Agent
 	for _, n := range notes {
 		fmt.Fprintf(w, "  note: %s\n", n)
 	}
+}
+
+// restoreReplyForPrint is the agent's reply as the operator sees it. The
+// account metadata is left out, whatever it holds: it carries the database
+// users' password hashes and the domains' TLS private keys, and the CLI
+// applies it without showing it.
+func restoreReplyForPrint(raw json.RawMessage) []byte {
+	var m map[string]json.RawMessage
+	if json.Unmarshal(raw, &m) != nil {
+		pretty, _ := json.MarshalIndent(raw, "  ", "  ")
+		return pretty
+	}
+	if md, ok := m["metadata"]; ok && len(md) > 0 && string(md) != "null" {
+		m["metadata"] = json.RawMessage(strconv.Quote(fmt.Sprintf("%d bytes, not shown", len(md))))
+	}
+	pretty, _ := json.MarshalIndent(m, "  ", "  ")
+	return pretty
 }
 
 func handleRestoreReply(w io.Writer, raw json.RawMessage, apply bool,
@@ -474,8 +494,7 @@ Examples:
 				return fmt.Errorf("agent backup.restore: %w", err)
 			}
 			fmt.Fprintln(cmd.OutOrStdout(), "✓ agent returned:")
-			pretty, _ := json.MarshalIndent(json.RawMessage(raw), "  ", "  ")
-			fmt.Fprintln(cmd.OutOrStdout(), "  "+string(pretty))
+			fmt.Fprintln(cmd.OutOrStdout(), "  "+string(restoreReplyForPrint(raw)))
 
 			handleRestoreReply(cmd.OutOrStdout(), raw, applyFlag,
 				func(meta json.RawMessage) { applyPanelMetadata(ctx, cmd, meta) },

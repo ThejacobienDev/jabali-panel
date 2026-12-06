@@ -356,6 +356,7 @@ jabali appsec exclusion add [flags]
 - `--note` — why this exclusion exists
 - `--rule` — CRS rule ID or AppSec rule name to exclude, e.g. 942100 or crowdsecurity/vpatch-CVE-2025-29927 (required)
 - `--uri-prefix` — URI prefix the exclusion applies to, e.g. /wp-json/x/ (required)
+- `--wp-login-only` — exclude the rule only for POSTs that carry a cookie named wordpress_logged_in_*, e.g. an editor saving HTML; CRS rule ids only. The WAF checks the cookie's name, not that the login is real, so anyone can send one: fine for XSS rules (941…), unsafe for SQL injection (942…), command execution (932…), PHP (933…) or generic (934…) injection rules, which warn
 
 ##### `jabali appsec exclusion list`
 
@@ -2251,7 +2252,7 @@ jabali domain email-disable <domain-name-or-id>
 
 #### `jabali domain email-dkim-rotate`
 
-Rotate the domain's DKIM keypair (operator-driven, not automatic)
+Rotate the domain's DKIM keys (operator-driven, not automatic)
 
 ```
 jabali domain email-dkim-rotate <domain-name-or-id>
@@ -2413,6 +2414,65 @@ Check a pending domain's TXT record through the public resolvers now
 jabali domain ownership verify <domain-name|domain-id>
 ```
 
+#### `jabali domain php-dedicated`
+
+Admin: dedicated PHP-FPM master per domain (own CPU cap)
+
+```
+jabali domain php-dedicated
+```
+
+##### `jabali domain php-dedicated set`
+
+Turn a domain's dedicated PHP master on or off, or set its CPU cap
+
+```
+jabali domain php-dedicated set [<domain-name-or-id>] (--on | --off) [--cpu N|default] | set --all --off [flags]
+```
+
+**Flags:**
+
+- `--all` — every dedicated domain (with --off only)
+- `--cpu` — CPU cap in percent (1 to the account's CPU quota); default clears it; omitted keeps the current cap
+- `--off` — turn the dedicated master off (the section returns)
+- `--on` — turn the dedicated master on
+
+##### `jabali domain php-dedicated show`
+
+Show a domain's dedicated PHP master: state, CPU cap, workers left
+
+```
+jabali domain php-dedicated show <domain-name-or-id>
+```
+
+#### `jabali domain php-limits`
+
+Admin: per-domain PHP limits (site worker cap)
+
+```
+jabali domain php-limits
+```
+
+##### `jabali domain php-limits clear-max-children`
+
+Clear this domain's PHP worker override (back to the package value, then the default)
+
+```
+jabali domain php-limits clear-max-children <domain-name-or-id>
+```
+
+##### `jabali domain php-limits set-max-children`
+
+Set this domain's PHP workers (1 to the admin cap)
+
+```
+jabali domain php-limits set-max-children <domain-name-or-id> --max-children N [flags]
+```
+
+**Flags:**
+
+- `--max-children` — PHP workers for this domain's site (1 to 2000) (default `0`)
+
 #### `jabali domain php-settings`
 
 Get/set a domain's php.ini directives
@@ -2474,6 +2534,14 @@ Show a domain's bound PHP version
 jabali domain php-version show <domain-name-or-id>
 ```
 
+#### `jabali domain proxy-port`
+
+Change the local port a reverse-proxy domain forwards to
+
+```
+jabali domain proxy-port <domain-name|domain-id> <port>
+```
+
 #### `jabali domain prune-orphans`
 
 List sites in nginx sites-enabled that have no panel DB row (and optionally delete them)
@@ -2488,7 +2556,7 @@ jabali domain prune-orphans [flags]
 
 #### `jabali domain set`
 
-Set advanced domain settings (redirect / nginx directives / index / ssl mode / cache)
+Set advanced domain settings (redirect / nginx directives / index / ssl mode / cache / www)
 
 ```
 jabali domain set <domain-name|domain-id> [flags]
@@ -2502,6 +2570,7 @@ jabali domain set <domain-name|domain-id> [flags]
 - `--redirect-all-to` — redirect the whole domain to this URL ('' clears)
 - `--redirect-type` — 301|302|307|308 (permanent=301, temporary=302)
 - `--ssl-mode` — le|self|none (custom = install a cert)
+- `--www` — on|off — put www.<domain> in the certificate; on also adds a www CNAME to a zone served here that has none
 
 #### `jabali domain show`
 
@@ -2530,6 +2599,14 @@ WHOIS lookup for a domain
 
 ```
 jabali domain whois <domain-name|domain-id>
+```
+
+#### `jabali domain xmlrpc`
+
+Show, block (on) or allow (off) xmlrpc.php for a domain
+
+```
+jabali domain xmlrpc <domain-name|domain-id> [on|off]
 ```
 
 ### `jabali dr`
@@ -2793,6 +2870,35 @@ jabali files write <path> [flags]
 - `--content` — inline text content
 - `--from` — read content from this local file
 - `--user` — target tenant (email|username|id, required)
+
+### `jabali free-hostname`
+
+Show or release this server's free jabalihosted.com hostname
+
+```
+jabali free-hostname
+```
+
+#### `jabali free-hostname release`
+
+Give the free hostname back and remove its credential (nothing may still use it)
+
+```
+jabali free-hostname release [flags]
+```
+
+**Flags:**
+
+- `--label` — release only if the stored name is still this label
+- `--previous` — release the name a claim replaced, not the current one
+
+#### `jabali free-hostname status`
+
+Show the free hostname, what uses it, and whether the server's IP moved
+
+```
+jabali free-hostname status
+```
 
 ### `jabali impersonation`
 
@@ -3272,6 +3378,14 @@ Remove one member from a mail group
 jabali mail-group remove-member <group-email|group-id> <member-email-or-id>
 ```
 
+#### `jabali mail-group set-external`
+
+Replace the outside addresses of a distribution list (none clears them)
+
+```
+jabali mail-group set-external <group-email|group-id> [address ...]
+```
+
 #### `jabali mail-group set-members`
 
 Replace the full member set of a mail group
@@ -3366,7 +3480,7 @@ jabali mailbox create [flags]
 - `--local` — Local part, e.g. "alice" (required)
 - `--password` — Explicit password (omit to auto-generate)
 - `--quota-mb` — Disk quota in MiB (default 1024) (default `0`)
-- `--send-only` — SMTP-submission only — authenticates to send but never receives
+- `--send-only` — SMTP-submission only — authenticates to send but never receives (the only kind a domain whose mail is hosted elsewhere can have)
 
 #### `jabali mailbox delete`
 
@@ -3811,6 +3925,7 @@ jabali migrate restore [flags]
 **Flags:**
 
 - `--cpanel` — source is a cPanel cpmove / WHM pkgacct tarball
+- `--directadmin` — source is a DirectAdmin user backup (user.<reseller>.<user>.tar.zst / .tar.gz / .tar)
 - `--file` — path to the cpmove tarball (cpmove-<user>.tar.gz) — required
 - `--fresh` — alias of --retry-from-scratch
 - `--hestiacp` — source is a HestiaCP v-backup-user tarball (<user>.<YYYY-MM-DD_HH-MM-SS>.tar[.gz])
@@ -3839,6 +3954,58 @@ Run pending database migrations
 
 ```
 jabali migrate up
+```
+
+### `jabali node`
+
+Node.js versions for apps (admin-only)
+
+```
+jabali node
+```
+
+#### `jabali node version`
+
+List, install, update and remove the Node.js majors apps can run on
+
+```
+jabali node version
+```
+
+##### `jabali node version install`
+
+Install the latest release of a Node.js major (24 or 26)
+
+```
+jabali node version install <major> [flags]
+```
+
+**Flags:**
+
+- `--version` — install this release of the major (like 24.22.0) instead of the latest; never one older than the installed release
+
+##### `jabali node version list`
+
+List the Node.js majors: the system's 22 and the installable ones
+
+```
+jabali node version list
+```
+
+##### `jabali node version remove`
+
+Remove an installed Node.js major no app uses
+
+```
+jabali node version remove <major>
+```
+
+##### `jabali node version update`
+
+Install the newest patch of every installed major and restart its running apps
+
+```
+jabali node version update
 ```
 
 ### `jabali notification`
@@ -4142,6 +4309,7 @@ jabali package create [flags]
 - `--emails` — max email accounts (0=unlimited) (default `0`)
 - `--fpm-advanced` — unlock tenant advanced FPM knobs (implies --fpm-user-can-edit)
 - `--fpm-max-children` — FPM pm.max_children cap (0=default 20) (default `0`)
+- `--fpm-site-max-children` — PHP workers per site (0=default: half the account's workers, at least 2; else 1 to the cap) (default `0`)
 - `--fpm-user-can-edit` — let tenants pick an FPM performance mode
 - `--fpm-version-defaults` — JSON map of per-version FPM defaults (empty={})
 - `--fpm-worker-mem-mb` — FPM advisory per-worker memory budget in MB (0=default 64) (default `0`)
@@ -4165,6 +4333,7 @@ jabali package create [flags]
 - `--scheduled-backups` — allow tenant scheduled backups
 - `--ssh` — enable SSH access
 - `--webmail` — enable webmail (Bulwark UI) for this package (default `true`)
+- `--webmail-branding` — let users on this package brand the webmail of their domains (mail.<domain>): its name, logos, favicon and links
 - `--website-mail` — let the sites on this package send email with PHP mail()
 
 #### `jabali package delete`
@@ -4205,6 +4374,7 @@ jabali package edit <package-id> [flags]
 - `--emails` — max emails (default `0`)
 - `--fpm-advanced` — tenant advanced FPM knobs (true/false, true implies fpm-user-can-edit)
 - `--fpm-max-children` — FPM pm.max_children cap (default `0`)
+- `--fpm-site-max-children` — PHP workers per site (0=default rule; else 1 to the cap) (default `0`)
 - `--fpm-user-can-edit` — tenant FPM performance mode (true/false)
 - `--fpm-version-defaults` — JSON map of per-version FPM defaults
 - `--fpm-worker-mem-mb` — FPM advisory per-worker memory budget MB (default `0`)
@@ -4228,6 +4398,7 @@ jabali package edit <package-id> [flags]
 - `--scheduled-backups` — tenant scheduled backups (true/false)
 - `--ssh` — SSH access (true/false)
 - `--webmail` — webmail Bulwark UI (true/false)
+- `--webmail-branding` — let users on this package brand the webmail of their domains (mail.<domain>): its name, logos, favicon and links (true/false)
 - `--website-mail` — sites may send email with PHP mail() (true/false)
 
 #### `jabali package list`
@@ -4695,6 +4866,18 @@ Manage installed PHP versions
 jabali php version
 ```
 
+##### `jabali php version default`
+
+Set the server default PHP version (new accounts get it)
+
+```
+jabali php version default <version> [flags]
+```
+
+**Flags:**
+
+- `--move-existing` — also switch every account whose default pool is on the old default to this version
+
 ##### `jabali php version install`
 
 Install a PHP version (e.g. 8.4) — installs base + required extensions, starts php<v>-fpm
@@ -4808,7 +4991,7 @@ jabali python-app create [flags]
 
 **Flags:**
 
-- `--app-root` — app root under the owner's home (required)
+- `--app-root` — app root under the owner's home, e.g. domains/example.com/app (required; the home itself is not writable)
 - `--app-type` — wsgi|asgi; for --runtime node: node (default) or npm (default `wsgi`)
 - `--base-uri` — mount path on the domain (default `/`)
 - `--domain` — domain name to mount on (resolved to its id)
@@ -4817,7 +5000,7 @@ jabali python-app create [flags]
 - `--env` — KEY=VALUE (repeatable) (default `[]`)
 - `--framework` — marketplace slug (e.g. django, flask, fastapi); derives app-type/entrypoint and scaffolds the starter
 - `--name` — app name (required)
-- `--node-version` — Node.js major for --runtime node (only 22) (default `22`)
+- `--node-version` — Node.js major for --runtime node: 22 (the system's) or an installed one (jabali node version list) (default `22`)
 - `--python-version` — Python version, e.g. 3.12 (required for --runtime python)
 - `--runtime` — python|node (default `python`)
 
@@ -4884,6 +5067,22 @@ jabali python-app logs <app-id> [flags]
 **Flags:**
 
 - `--lines` — number of log lines (default `200`)
+
+#### `jabali python-app node-version`
+
+Move a Node.js app to another Node.js major (22 or an installed one)
+
+```
+jabali python-app node-version <app-id> <major>
+```
+
+#### `jabali python-app rebuild`
+
+Build an app again on the next pass (npm or pip) and restart it when done
+
+```
+jabali python-app rebuild <app-id>
+```
 
 #### `jabali python-app restart`
 
@@ -5238,7 +5437,7 @@ jabali shared-resource grant [flags]
 - `--grantee` — grantee mailbox/group ID
 - `--grantee-kind` — mailbox|group (default `mailbox`)
 - `--resource` — shared resource ID
-- `--rights` — read|readwrite|admin (default `read`)
+- `--rights` — read|readwrite|admin, or readdelete (files only: read and delete) (default `read`)
 
 #### `jabali shared-resource grants`
 
@@ -5288,6 +5487,53 @@ jabali shared-resource revoke [flags]
 
 - `--grantee` — grantee ID to revoke
 - `--resource` — shared resource ID
+
+#### `jabali shared-resource scanner`
+
+A Files resource's scanner: an FTP/SFTP drop folder moved into the shared folder
+
+```
+jabali shared-resource scanner
+```
+
+##### `jabali shared-resource scanner disable`
+
+Turn a Files resource's scanner off: remove its login (files left in the drop folder stay)
+
+```
+jabali shared-resource scanner disable [flags]
+```
+
+**Flags:**
+
+- `--resource` — shared resource ID (a Files resource)
+
+##### `jabali shared-resource scanner enable`
+
+Turn a Files resource's scanner on: make its drop folder and FTP/SFTP login
+
+```
+jabali shared-resource scanner enable [flags]
+```
+
+**Flags:**
+
+- `--login` — login name; the login is <owner>_<login> (default `scanner`)
+- `--password` — login password (generated and shown once if omitted)
+- `--resource` — shared resource ID (a Files resource)
+- `--space-mb` — space the scans may keep, in MB (the login's disk quota where logins are isolated) (default `1024`)
+
+##### `jabali shared-resource scanner status`
+
+Show a Files resource's scanner
+
+```
+jabali shared-resource scanner status [flags]
+```
+
+**Flags:**
+
+- `--resource` — shared resource ID (a Files resource)
 
 ### `jabali ssh-key`
 
@@ -5807,7 +6053,7 @@ jabali user
 
 #### `jabali user 2fa-reset`
 
-Strip TOTP + recovery codes from a user (CLI escape hatch when locked out)
+Strip TOTP, security keys and recovery codes from a user (CLI escape hatch when locked out)
 
 ```
 jabali user 2fa-reset <email|username|user-id>

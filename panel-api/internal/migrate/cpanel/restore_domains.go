@@ -31,7 +31,8 @@ type DomainImportResult struct {
 	// area; the caller promotes these to criticals, which downgrades the run to
 	// DEGRADED and exits non-zero unless --allow-degraded.
 	Failed []string
-	// HtaccessRulesImported counts typed Rule Builder entries converted from
+	// HtaccessRulesImported counts typed Rule Builder entries and page
+	// redirects (Redirect lines) converted from
 	// migrated .htaccess files (ADR-0130). HtaccessWarnings carries the
 	// per-domain "not converted" advisories for the migration manifest.
 	HtaccessRulesImported int
@@ -87,6 +88,21 @@ func ImportDomains(
 	targetUserID string,
 	targetUsername string,
 ) (*DomainImportResult, error) {
+	return ImportDomainsWith(ctx, domainsRepo, agentCli, parsed, targetUserID, targetUsername, nil)
+}
+
+// ImportDomainsWith is ImportDomains that also asks where each domain's DNS
+// and mail live (SourceHosting). A nil hosting keeps DNS and mail here, as
+// ImportDomains always did.
+func ImportDomainsWith(
+	ctx context.Context,
+	domainsRepo repository.DomainRepository,
+	agentCli agent.AgentInterface,
+	parsed *ParsedTarball,
+	targetUserID string,
+	targetUsername string,
+	hosting *SourceHosting,
+) (*DomainImportResult, error) {
 	if parsed == nil {
 		return nil, fmt.Errorf("ImportDomains: parsed nil")
 	}
@@ -116,6 +132,7 @@ func ImportDomains(
 		// actually serves www was issued an apex-only cert →
 		// ERR_CERT_COMMON_NAME_INVALID on https://www.<domain>.
 		createWWW bool
+		zonePath  string // the source zone, when there is one
 	}
 	// Build the create list from the UNION of the source's DNS zones and its web
 	// domains, deduped by name. GH #1606: ZoneFiles and DomainNames were an
@@ -151,6 +168,7 @@ func ImportDomains(
 			name:      domainName,
 			docRoot:   docRootFor(domainName),
 			createWWW: zoneHasWWWRecord(zonePath, domainName),
+			zonePath:  zonePath,
 		})
 	}
 	for _, name := range parsed.DomainNames {
@@ -179,6 +197,32 @@ func ImportDomains(
 		isWeb, isDNS := true, true
 		if parsed.SeparateWebDNSLists {
 			isWeb, isDNS = webNames[domainName], zoneNames[domainName]
+		}
+
+		// Where the source's DNS and mail really are (SourceHosting). DNS is
+		// only taken off a web domain: a DNS-only one would be left with nothing.
+		mailElsewhere := false
+		if hosting != nil && e.zonePath != "" {
+			if z, ok := readSourceZone(e.zonePath, domainName); ok {
+				dnsOff := false
+				if isWeb && isDNS {
+					var ns []string
+					if ns, dnsOff = hosting.dnsElsewhere(ctx, z, domainName); dnsOff {
+						isDNS = false
+						res.Skipped = append(res.Skipped, fmt.Sprintf(
+							"dns_hosted_elsewhere:%s: its public nameservers (%s) are not the source server's, so it is created with DNS hosted elsewhere and no zone here",
+							domainName, strings.Join(ns, ", ")))
+					}
+				}
+				if hosting.ImportsDNS || dnsOff {
+					if mx, off := hosting.mailElsewhere(ctx, z, domainName, dnsOff); off {
+						mailElsewhere = true
+						res.Skipped = append(res.Skipped, fmt.Sprintf(
+							"mail_hosted_elsewhere:%s: its MX (%s) points away from the source server, so its mail provider is set to custom and the source's mail records are kept; mailboxes found for it are imported send-only",
+							domainName, strings.Join(mx, ", ")))
+					}
+				}
+			}
 		}
 
 		domainID := ids.NewULID()
@@ -235,7 +279,13 @@ func ImportDomains(
 		// off keeps the DKIM + mail-cert reconcilers away. Mail domains fall
 		// through to domain.email_enable below (provider stays the "jabali"
 		// default).
-		if !mailDomains[domainName] {
+		switch {
+		case mailElsewhere:
+			// The source zone's MX/SPF/DKIM are the domain's mail; "custom"
+			// keeps them tenant-owned (the reconciler asserts nothing).
+			d.MailProvider = models.MailProviderCustom
+			d.EmailEnabled, d.SkipAutoSAN = models.DeriveMailFlags(models.MailProviderCustom)
+		case !mailDomains[domainName]:
 			d.MailProvider = models.MailProviderNone
 			d.EmailEnabled = false
 		}
@@ -291,7 +341,7 @@ func ImportDomains(
 		}
 		res.Created++
 
-		if !mailDomains[domainName] {
+		if !mailDomains[domainName] || mailElsewhere {
 			continue
 		}
 
@@ -369,6 +419,23 @@ func applyMigratedHtaccess(path, domainName string, d *models.Domain, res *Domai
 	if len(rules) > 0 {
 		d.NginxRules = models.NginxRules(rules)
 		res.HtaccessRulesImported += len(rules)
+	}
+	// Redirect lines become the domain's page redirects (its Redirects list),
+	// capped like the API's maxPageRedirects.
+	const maxImportRedirects = 2000
+	redirs := conv.Redirects
+	if len(redirs) > maxImportRedirects {
+		res.HtaccessWarnings = append(res.HtaccessWarnings,
+			fmt.Sprintf("%s: .htaccess produced %d redirects; only the first %d were imported", domainName, len(redirs), maxImportRedirects))
+		redirs = redirs[:maxImportRedirects]
+	}
+	if len(redirs) > 0 {
+		d.PageRedirects = models.PageRedirects(redirs)
+		res.HtaccessRulesImported += len(redirs)
+		// Apache's Redirect also moves the paths below each one; the page
+		// redirects match the path and path/ only.
+		res.HtaccessWarnings = append(res.HtaccessWarnings,
+			fmt.Sprintf("%s: %d .htaccess Redirect lines became page redirects; deeper paths below them (/path/more) are no longer redirected — review the domain's Redirects list", domainName, len(redirs)))
 	}
 	for _, w := range conv.Warnings {
 		res.HtaccessWarnings = append(res.HtaccessWarnings,

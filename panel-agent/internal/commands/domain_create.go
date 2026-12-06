@@ -34,7 +34,11 @@ type domainCreateParams struct {
 	// FPMSocket is the FPM Unix socket the vhost's fastcgi_pass targets
 	// (GH #329 per-domain PHP version). Empty ⇒ the legacy per-user socket
 	// /run/php/jabali-<user>/fpm.sock, so older callers stay byte-identical.
-	FPMSocket          string `json:"fpm_socket,omitempty"`
+	FPMSocket string `json:"fpm_socket,omitempty"`
+	// FPMSiteSocket is the domain's own pool socket (GH #2680), sent only when
+	// the panel saw it up. vhostFPMSocket uses it only if it is the expected
+	// path for DomainID and a live socket.
+	FPMSiteSocket      string `json:"fpm_site_socket,omitempty"`
 	CustomDirectives   string `json:"custom_directives"`
 	RedirectDirectives string `json:"redirect_directives"`
 	RuleDirectives     string `json:"rule_directives"`
@@ -89,6 +93,10 @@ type domainCreateParams struct {
 	// allowlist was intentionally NOT added — it would re-open the #416/#419
 	// fail-open class on the shared microcache.
 	CacheBypassPaths []string `json:"cache_bypass_paths,omitempty"`
+	// WPSubdirs: the domain's subfolder WordPress installs ("/shop"), resolved
+	// by the panel. Each gets its own permalink fallback in the vhost
+	// (wp_subdir_routes.go), re-sanitized here. Empty renders nothing.
+	WPSubdirs []string `json:"wp_subdirs,omitempty"`
 	// CacheTTLSeconds (Gitea #596) — per-domain page-cache validity. 0 = use
 	// the default. Drives fastcgi_cache_valid; background_update keeps it fresh.
 	CacheTTLSeconds int `json:"cache_ttl_seconds,omitempty"`
@@ -285,7 +293,12 @@ const vhostTemplate = `{{define "ownershipgate"}}{{ if .OwnershipGate }}    # GH
     location @yaseir_sso_missing {
 {{ template "wordpress-privacy" . }}        return 404;
     }
-{{end}}{{define "servebody"}}{{ if .IsEnabled }}
+{{end}}{{define "staticmiss"}}{{ if and .HasPHP (not .RootOverridden) }}
+        # A file that isn't on disk goes to the app, as it does with the cache
+        # off: plugins serve virtual .js/.ico/images, and .html permalinks are
+        # pages. shortcut: a subfolder WordPress's miss reaches the root front
+        # controller, not its own; route per subfolder if that ever matters.
+        try_files $uri $uri/ {{.TryFilesFallback}};{{ end }}{{end}}{{define "servebody"}}{{ if .IsEnabled }}
     root {{.DocRoot}};
     # JAB-183: refuse to follow a symlink whose owner differs from the owner of
     # the thing it points at. Docroots are 2750 <user>:www-data and homes are
@@ -311,7 +324,19 @@ const vhostTemplate = `{{define "ownershipgate"}}{{ if .OwnershipGate }}    # GH
     # rather than removing this line.
     disable_symlinks if_not_owner from=$document_root;
     {{.IndexDirective}}
-
+{{ if .DefaultPage }}
+    # GH #2422: a site with no index file gets Jabali's default page, served
+    # from outside the docroot, so there is no placeholder for the tenant to
+    # delete. The index directive ends with this URI, so nginx comes here
+    # only when none of the site's own index files exist. Only the site root
+    # gets the page: an index-less subfolder keeps its 403.
+    location = /jabali-default-page.html {
+        internal;
+        if ($request_uri !~ "^/(\?.*)?$") { return 403; }
+        expires -1;
+        alias {{.DefaultPage}};
+    }
+{{ end }}
     {{.IPACLDirectives}}
     {{.DirectoryPrivacyDirectives}}
 
@@ -325,6 +350,15 @@ const vhostTemplate = `{{define "ownershipgate"}}{{ if .OwnershipGate }}    # GH
         try_files $uri $uri/ =404;
 {{ end }}
     }
+{{- if .HasPHP }}{{ range .WPSubdirRoutes }}
+
+    # WordPress in the {{.}}/ folder: its permalinks go to its own index.php,
+    # not the site root's. Plain prefix on purpose: .php still reaches the
+    # regex PHP location below (page cache included).
+    location {{.}}/ {
+        try_files $uri $uri/ {{.}}/index.php?$query_string;
+    }
+{{- end }}{{ end }}
 
     # Branded error pages (M28 page templates). error_page fires ONLY on
     # NATIVE nginx errors: a missing static file (try_files =404), a denied
@@ -335,13 +369,24 @@ const vhostTemplate = `{{define "ownershipgate"}}{{ if .OwnershipGate }}    # GH
     # native 404 that lands here. Files are converged from the editable
     # page_template rows into /var/www/jabali-errors by the reconciler.
     # The per-domain intercept_errors toggle (GH #879) turns interception
-    # on inside the PHP locations for the 5xx codes only.
-    error_page 404 /jabali-err-404.html;
-    error_page 403 /jabali-err-403.html;
-    error_page 500 502 503 504 /jabali-err-500.html;
+    # on inside the PHP locations for the 5xx codes only. The error_page
+    # lines sit further down, after the domain's own directives, so an
+    # error_page the domain sets wins.
     location = /jabali-err-404.html { internal; root /var/www/jabali-errors; }
     location = /jabali-err-403.html { internal; root /var/www/jabali-errors; }
     location = /jabali-err-500.html { internal; root /var/www/jabali-errors; }
+
+    # WordPress plugin folders that keep themselves private on Apache with a
+    # .htaccess "deny from all", which nginx never reads: WooCommerce's paid
+    # downloads and its logs (order and customer data), FunnelKit's data and
+    # All-in-One WP Migration's full-site backups. Regex, so a WordPress in a
+    # subfolder is covered too, and listed before every other regex location
+    # (static cache, PHP), so it wins over them. woocommerce_uploads is
+    # internal rather than denied: a store using the X-Accel-Redirect download
+    # method still gets the file served. An administrator can override one
+    # with a ^~ prefix location in the domain's raw directives.
+    location ~ /wp-content/uploads/woocommerce_uploads/ { internal; }
+    location ~ /wp-content/(?:uploads/(?:wc-logs|funnelkit)|ai1wm-backups)/ { deny all; }
 {{ if and .InterceptErrors .HasPHP }}
     # GH #879: with interception on, the PHP locations carry a 50x-ONLY
     # error_page set (so FPM 404s pass through to the app). That also
@@ -357,6 +402,7 @@ const vhostTemplate = `{{define "ownershipgate"}}{{ if .OwnershipGate }}    # GH
 {{ if .CacheEnabled }}
     # Long-cache static assets (immutable content; 30 days).
     location ~* \.(?:css|js|jpe?g|png|gif|ico|svg|webp|woff2?|ttf|eot)$ {
+{{- template "staticmiss" . }}
         expires 30d;
         add_header Cache-Control "public, immutable";
         access_log off;
@@ -375,6 +421,7 @@ const vhostTemplate = `{{define "ownershipgate"}}{{ if .OwnershipGate }}    # GH
     # block below (with X-Jabali-Cache header). Plain HTML hits
     # only this; it does not enable server-side caching.
     location ~* \.html?$ {
+{{- template "staticmiss" . }}
         expires 5m;
         add_header Cache-Control "public, max-age=300" always;
     }
@@ -419,7 +466,7 @@ const vhostTemplate = `{{define "ownershipgate"}}{{ if .OwnershipGate }}    # GH
         # never stored and served cross-visitor (the old denylist was fail-open).
         set $jabali_skip 1;
         if ($http_cookie = "") { set $jabali_skip 0; }
-        if ($http_cookie ~* "^(?:\s*(?:_ga[\w-]*|_gid|_gat[\w-]*|_gcl[\w-]*|__utm[\w-]*|__gads|__gpi|_fbp|_fbc|_pk_[\w-]*|_hj[\w-]*|_clck|_clsk|_dc_gtm[\w-]*|cookie_consent[\w-]*|cookie_?notice[\w-]*|cookielawinfo[\w-]*|euconsent[\w-]*|wordpress_test_cookie)=[^;]*;?\s*)+$") { set $jabali_skip 0; }
+        if ($http_cookie ~* "^(?:\s*(?:_ga[\w-]*|_gid|_gat[\w-]*|_gcl[\w-]*|__utm[\w-]*|__gads|__gpi|_fbp|_fbc|_pk_[\w-]*|_hj[\w-]*|_clck|_clsk|_dc_gtm[\w-]*|cookie_consent[\w-]*|cookie_?notice[\w-]*|cookielawinfo[\w-]*|euconsent[\w-]*|sbjs_[\w-]*|__cf_bm|_cfuvid|cf_clearance|wordpress_test_cookie)=[^;]*;?\s*)+$") { set $jabali_skip 0; }
         if ($request_method = POST) { set $jabali_skip 1; }
         # Gitea #610: bypass only when the query has a non-tracking (content-
         # affecting) param. Tracking-only (utm_*/gclid/fbclid/…) and empty query
@@ -476,6 +523,8 @@ const vhostTemplate = `{{define "ownershipgate"}}{{ if .OwnershipGate }}    # GH
         fastcgi_cache_background_update on;
         fastcgi_cache_revalidate on;
         access_log /var/log/nginx/jcache-{{.Domain}}.log jcache buffer=8k flush=5s{{.ManagedLogCondition}};
+        # A location access_log replaces the server log; preserve the same privacy condition.
+        access_log /var/log/nginx/{{.Domain}}-access.log{{.ManagedLogCondition}};
         add_header X-Jabali-Cache $upstream_cache_status always;
         # JAB-70: re-declare security headers (a location's add_header suppresses
         # server-scope ones).
@@ -527,7 +576,7 @@ const vhostTemplate = `{{define "ownershipgate"}}{{ if .OwnershipGate }}    # GH
         # never stored and served cross-visitor (the old denylist was fail-open).
         set $jabali_skip 1;
         if ($http_cookie = "") { set $jabali_skip 0; }
-        if ($http_cookie ~* "^(?:\s*(?:_ga[\w-]*|_gid|_gat[\w-]*|_gcl[\w-]*|__utm[\w-]*|__gads|__gpi|_fbp|_fbc|_pk_[\w-]*|_hj[\w-]*|_clck|_clsk|_dc_gtm[\w-]*|cookie_consent[\w-]*|cookie_?notice[\w-]*|cookielawinfo[\w-]*|euconsent[\w-]*|wordpress_test_cookie)=[^;]*;?\s*)+$") { set $jabali_skip 0; }
+        if ($http_cookie ~* "^(?:\s*(?:_ga[\w-]*|_gid|_gat[\w-]*|_gcl[\w-]*|__utm[\w-]*|__gads|__gpi|_fbp|_fbc|_pk_[\w-]*|_hj[\w-]*|_clck|_clsk|_dc_gtm[\w-]*|cookie_consent[\w-]*|cookie_?notice[\w-]*|cookielawinfo[\w-]*|euconsent[\w-]*|sbjs_[\w-]*|__cf_bm|_cfuvid|cf_clearance|wordpress_test_cookie)=[^;]*;?\s*)+$") { set $jabali_skip 0; }
         if ($request_method = POST) { set $jabali_skip 1; }
         # Gitea #610: bypass only when the query has a non-tracking (content-
         # affecting) param. Tracking-only (utm_*/gclid/fbclid/…) and empty query
@@ -584,6 +633,8 @@ const vhostTemplate = `{{define "ownershipgate"}}{{ if .OwnershipGate }}    # GH
         fastcgi_cache_background_update on;
         fastcgi_cache_revalidate on;
         access_log /var/log/nginx/jcache-{{.Domain}}.log jcache buffer=8k flush=5s{{.ManagedLogCondition}};
+        # A location access_log replaces the server log; preserve the same privacy condition.
+        access_log /var/log/nginx/{{.Domain}}-access.log{{.ManagedLogCondition}};
         add_header X-Jabali-Cache $upstream_cache_status always;
         # JAB-70: re-declare security headers (a location's add_header suppresses
         # server-scope ones).
@@ -633,6 +684,14 @@ const vhostTemplate = `{{define "ownershipgate"}}{{ if .OwnershipGate }}    # GH
     {{.RuleDirectives}}
     {{.CustomDirectives}}
     {{.RateLimitDirectives}}
+{{ if not .RootOverridden }}
+    # Branded error pages, after the domain's directives: nginx answers a
+    # code with the FIRST error_page listed for it, so one the domain sets
+    # (e.g. a migrated site's own 404 page) wins over these.
+    error_page 404 /jabali-err-404.html;
+    error_page 403 /jabali-err-403.html;
+    error_page 500 502 503 504 /jabali-err-500.html;
+{{ end }}
 {{ else }}
     # Domain is administratively disabled. Serve the branded
     # disabled page instead of the tenant's docroot. Keep access
@@ -932,6 +991,14 @@ type vhostData struct {
 	// PHPFallback is the panel-supplied front controller fallback (GH #1999),
 	// unvalidated. The template renders it through TryFilesFallback only.
 	PHPFallback string
+	// WPSubdirRoutes: sanitized subfolder WordPress paths ("/shop") that get a
+	// `location /shop/ { try_files ... /shop/index.php?$query_string; }`
+	// (wp_subdir_routes.go). Rendered only with PHP and the default `location /`.
+	WPSubdirRoutes []string
+
+	// DefaultPage (GH #2422) is the domain's file in defaultPagesDir that the
+	// index directive's last entry serves; empty renders no location for it.
+	DefaultPage string
 }
 
 // TryFilesFallback is the last try_files argument of the default `location /`
@@ -993,22 +1060,21 @@ func sanitizePHPFallback(fallback string) (string, error) {
 // indexDirectiveFor maps the panel's index_priority enum to the concrete
 // nginx `index ...;` directive. Unknown values fall back to the prior
 // hardcoded behaviour so a mis-plumbed reconciler can't silently break
-// a tenant's site.
+// a tenant's site. Every variant ends with defaultPageURI (GH #2422): nginx
+// reaches it only when none of the site's own index files exist.
 func indexDirectiveFor(priority string) string {
+	files := "index.html index.php"
 	switch priority {
 	case "php_first":
-		return "index index.php index.html;"
+		files = "index.php index.html"
 	case "html_only":
-		return "index index.html;"
+		files = "index.html"
 	case "php_only":
-		return "index index.php;"
+		files = "index.php"
 	case "full":
-		return "index index.php index.html index.htm;"
-	case "html_first", "":
-		fallthrough
-	default:
-		return "index index.html index.php;"
+		files = "index.php index.html index.htm"
 	}
+	return "index " + files + " " + defaultPageURI + ";"
 }
 
 // pathsUnderHome returns each directory from docRoot up to but NOT
@@ -1329,7 +1395,27 @@ func limitDirectives(p domainCreateParams) (string, error) {
 	return out + bots, nil
 }
 
-func writeVhost(ctx context.Context, username, domain, docRoot, phpVersion, redirectDirectives, ruleDirectives, customDirectives, rateLimitDirectives, ipACLDirectives, dirPrivacyDirectives, indexPriority string, isEnabled, hasPHP bool, sslCertPath, sslKeyPath, phpMemLimit, phpUploadMax, phpPostMax string, phpMaxInputVars, phpMaxExecTime, phpMaxInputTime int, phpDisplayErrors bool, phpErrorReporting *int, phpTimezone string, envVars []domainEnvVarParam, listenIPv4, listenIPv6 string, cacheEnabled bool, cachePath string, cachePaths []string, cacheBypassPaths []string, cacheTTLSeconds int, cacheQueryAllowlist []string, fpmSocket string, previewHost, previewCertPath, previewKeyPath string, interceptErrors, pathInfo, redirectHTTPS, serveHTTPS bool, aliases []string, phpFlags phpFlagPins, ownershipGate, phpFallback string) (string, error) {
+// vhostFPMSocket is the socket the vhost passes PHP to (GH #2680): the domain's
+// site socket when it is the expected path for this domain and a live socket,
+// else the account socket. A vhost never moves to a socket that is not there.
+func vhostFPMSocket(p domainCreateParams) string {
+	if p.FPMSiteSocket == "" || p.FPMSocket == "" || !ulidRE.MatchString(strings.ToUpper(p.DomainID)) {
+		return p.FPMSocket
+	}
+	want := siteSocketPath(p.FPMSocket, p.DomainID)
+	// A dedicated master (GH #2680) has its own run dir, next to the bound
+	// pool's: /run/php/jabali-<slug>-s<id>/fpm.sock.
+	dedicated := filepath.Join(filepath.Dir(p.FPMSocket)+"-s"+strings.ToLower(p.DomainID), "fpm.sock")
+	if p.FPMSiteSocket != want && p.FPMSiteSocket != dedicated {
+		return p.FPMSocket
+	}
+	if fi, err := os.Lstat(p.FPMSiteSocket); err != nil || fi.Mode()&os.ModeSocket == 0 {
+		return p.FPMSocket
+	}
+	return p.FPMSiteSocket
+}
+
+func writeVhost(ctx context.Context, username, domain, docRoot, phpVersion, redirectDirectives, ruleDirectives, customDirectives, rateLimitDirectives, ipACLDirectives, dirPrivacyDirectives, indexPriority string, isEnabled, hasPHP bool, sslCertPath, sslKeyPath, phpMemLimit, phpUploadMax, phpPostMax string, phpMaxInputVars, phpMaxExecTime, phpMaxInputTime int, phpDisplayErrors bool, phpErrorReporting *int, phpTimezone string, envVars []domainEnvVarParam, listenIPv4, listenIPv6 string, cacheEnabled bool, cachePath string, cachePaths []string, cacheBypassPaths []string, cacheTTLSeconds int, cacheQueryAllowlist []string, fpmSocket string, previewHost, previewCertPath, previewKeyPath string, interceptErrors, pathInfo, redirectHTTPS, serveHTTPS bool, aliases []string, phpFlags phpFlagPins, ownershipGate, phpFallback string, wpSubdirs []string) (string, error) {
 	// GH #1625: re-sanitize the panel-supplied aliases HERE (trust
 	// boundary) into the server_name suffix — never render them raw.
 	aliasServerNames := sanitizeAliasServerNames(domain, aliases)
@@ -1450,6 +1536,7 @@ func writeVhost(ctx context.Context, username, domain, docRoot, phpVersion, redi
 		Username:                   username,
 		FPMSocket:                  fpmSocket,
 		IndexDirective:             indexDirectiveFor(indexPriority),
+		DefaultPage:                defaultPagePath(domain),
 		RedirectDirectives:         redirectDirectives,
 		RuleDirectives:             ruleDirectives,
 		CustomDirectives:           customDirectives,
@@ -1503,6 +1590,7 @@ func writeVhost(ctx context.Context, username, domain, docRoot, phpVersion, redi
 		// 2026-06-04 on vpsjournal.com/yacht.vpsjournal.com.
 		RootOverridden: rootOverridden,
 		PHPFallback:    phpFallback,
+		WPSubdirRoutes: wpSubdirRoutes(domain, wpSubdirs, redirectDirectives, ruleDirectives, customDirectives, rateLimitDirectives, ipACLDirectives, dirPrivacyDirectives),
 	}
 	if _, err := sanitizePHPFallback(phpFallback); err != nil {
 		log.Printf("domain.create %s: ignoring invalid php_fallback: %v", domain, err)
@@ -1817,34 +1905,22 @@ func domainCreateHandler(ctx context.Context, params json.RawMessage) (any, erro
 		_ = df.Close()
 	}
 
-	// Write a default index.html so a fresh domain serves a welcome
-	// page instead of nginx's 403 on empty directory. Idempotent: if
-	// the file already exists (e.g. the user uploaded real content, or
-	// the reconciler re-ran domain.create), leave it alone.
-	//
-	// Also skip when index.php exists — that's the unambiguous "real
-	// content present" signal (WordPress install, hand-uploaded app).
-	// Without this check, the reconciler periodically re-creates the
-	// placeholder ~30s after a WP install, and nginx (with `index
-	// index.html index.php`) serves the placeholder instead of WP.
-	// GH #465: lay the operator's account skeleton into the fresh docroot
-	// BEFORE the default index, so a skeleton-provided index.html wins (the
-	// default-index block below skips when index.html already exists). Never
-	// clobbers an existing path; a bad file warns but doesn't fail create.
+	// GH #465: lay the operator's account skeleton into the fresh docroot.
+	// Never clobbers an existing path; a bad file warns but doesn't fail
+	// create.
 	for _, w := range layAccountSkeleton(docScope, docrootCreated, p.DocRoot, p.Username, docUID, wwwGID, p.Skeleton) {
 		log.Printf("domain.create: skeleton %s: %s", p.Domain, w)
 	}
 
-	indexPath := filepath.Join(p.DocRoot, "index.html")
-	indexPHPPath := filepath.Join(p.DocRoot, "index.php")
-	_, htmlErr := os.Stat(indexPath)
-	_, phpErr := os.Stat(indexPHPPath)
-	if os.IsNotExist(htmlErr) && os.IsNotExist(phpErr) {
-		if werr := writeDefaultIndex(ctx, indexPath, p.Username, p.Domain, p.DocRoot, p.DefaultIndexTemplate); werr != nil {
-			// non-fatal — the vhost still works, it'll just 403 until
-			// the user uploads content.
-			log.Printf("domain.create: failed to write default index.html for %s: %v", p.Domain, werr)
-		}
+	// GH #2422: the default page for a site with no index file is served
+	// by nginx from outside the docroot (the index directive's last entry),
+	// so nothing is written into the tenant's folder for them to delete.
+	// Rendered on every converge so an edited page template reaches every
+	// domain; written only when it changed.
+	if werr := writeDefaultPage(p.Username, p.Domain, p.DocRoot, p.DefaultIndexTemplate); werr != nil {
+		// non-fatal — the vhost still works; a site with no index file
+		// answers 404 until the page is written.
+		log.Printf("domain.create: failed to write the default page for %s: %v", p.Domain, werr)
 	}
 
 	// Default IsEnabled to true if not provided (backwards compatibility)
@@ -1873,7 +1949,7 @@ func domainCreateHandler(ctx context.Context, params json.RawMessage) (any, erro
 	// cert file turns out to be missing on disk (#213).
 	redirectHTTPS, serveHTTPS := resolveHTTPSFlags(&p)
 	phpFlags := phpFlagPinsForParams(ctx, &p)
-	configPath, err := writeVhost(ctx, p.Username, p.Domain, p.DocRoot, p.PHPVersion, p.RedirectDirectives, p.RuleDirectives, p.CustomDirectives, rateLimitDirectives, ipACLDirectives, dirPrivacyDirectives, p.IndexPriority, isEnabled, p.HasPHP, p.SSLCertPath, p.SSLKeyPath, p.PHPMemoryLimit, p.PHPUploadMaxFilesize, p.PHPPostMaxSize, p.PHPMaxInputVars, p.PHPMaxExecutionTime, p.PHPMaxInputTime, p.PHPDisplayErrors, p.PHPErrorReporting, p.PHPTimezone, p.EnvVars, p.ListenIPv4, p.ListenIPv6, p.CacheEnabled, p.CachePath, p.CachePaths, p.CacheBypassPaths, p.CacheTTLSeconds, p.CacheQueryAllowlist, p.FPMSocket, p.PreviewHost, p.PreviewCertPath, p.PreviewKeyPath, p.InterceptErrors, p.PathInfo, redirectHTTPS, serveHTTPS, p.Aliases, phpFlags, p.OwnershipGate, p.PHPFallback)
+	configPath, err := writeVhost(ctx, p.Username, p.Domain, p.DocRoot, p.PHPVersion, p.RedirectDirectives, p.RuleDirectives, p.CustomDirectives, rateLimitDirectives, ipACLDirectives, dirPrivacyDirectives, p.IndexPriority, isEnabled, p.HasPHP, p.SSLCertPath, p.SSLKeyPath, p.PHPMemoryLimit, p.PHPUploadMaxFilesize, p.PHPPostMaxSize, p.PHPMaxInputVars, p.PHPMaxExecutionTime, p.PHPMaxInputTime, p.PHPDisplayErrors, p.PHPErrorReporting, p.PHPTimezone, p.EnvVars, p.ListenIPv4, p.ListenIPv6, p.CacheEnabled, p.CachePath, p.CachePaths, p.CacheBypassPaths, p.CacheTTLSeconds, p.CacheQueryAllowlist, vhostFPMSocket(p), p.PreviewHost, p.PreviewCertPath, p.PreviewKeyPath, p.InterceptErrors, p.PathInfo, redirectHTTPS, serveHTTPS, p.Aliases, phpFlags, p.OwnershipGate, p.PHPFallback, p.WPSubdirs)
 	if err != nil {
 		return nil, &agentwire.AgentError{
 			Code:    agentwire.CodeInternal,
@@ -1970,7 +2046,30 @@ func writeSkeleton(scope *filesafe.Scope, docRoot, username string, docUID, wwwG
 	return warns
 }
 
-func writeDefaultIndex(ctx context.Context, path, username, domain, docRoot, customTmpl string) error {
+// defaultPagesDir holds the page nginx serves for a site with no index file
+// (GH #2422): one file per domain, outside every docroot. root:www-data, so
+// nginx's workers read it and no tenant can write it. Tests point it, and
+// defaultPageGroup, at their own.
+var (
+	defaultPagesDir  = "/var/www/jabali-default-pages"
+	defaultPageGroup = "www-data"
+)
+
+// defaultPageURI is the index directive's last entry: nginx makes an internal
+// redirect to it when none of the site's own index files exist, and the
+// vhost's exact location for it serves the domain's file from defaultPagesDir.
+const defaultPageURI = "/jabali-default-page.html"
+
+func defaultPagePath(domain string) string {
+	return filepath.Join(defaultPagesDir, domain+".html")
+}
+
+// writeDefaultPage renders the default page of domain into defaultPagesDir,
+// rewriting it only when it changed. customTmpl is the admin's page template;
+// empty or malformed means the built-in. The page is public, so the built-in
+// names only the domain; a custom template can still use {{.Username}} and
+// {{.DocRoot}}. domain is expected pre-validated (domainRegex) by the caller.
+func writeDefaultPage(username, domain, docRoot, customTmpl string) error {
 	const builtin = `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -1988,11 +2087,7 @@ func writeDefaultIndex(ctx context.Context, path, username, domain, docRoot, cus
 </head>
 <body>
   <h1>{{.Domain}}</h1>
-  <p class="muted">This domain is hosted by Jabali Panel. The site is provisioned and waiting for your content.</p>
-  <hr>
-  <p>Upload your files to the document root:</p>
-  <p><code>{{.DocRoot}}</code></p>
-  <p><small>Logged in as <code>{{.Username}}</code>.</small></p>
+  <p class="muted">This domain is hosted by Jabali Panel. The site is provisioned and waiting for its content.</p>
 </body>
 </html>
 `
@@ -2004,46 +2099,58 @@ func writeDefaultIndex(ctx context.Context, path, username, domain, docRoot, cus
 	t, err := template.New("index").Parse(tmplBody)
 	if err != nil {
 		// Malformed operator template — don't crash domain.create;
-		// fall back to the built-in so the docroot still serves
-		// something. Logged at the caller.
+		// fall back to the built-in so the site still shows something.
 		t, err = template.New("index").Parse(builtin)
 		if err != nil {
 			return fmt.Errorf("parse template: %w", err)
 		}
 	}
+	data := struct {
+		Domain, Username, DocRoot string
+	}{Domain: domain, Username: username, DocRoot: docRoot}
+	var page bytes.Buffer
+	if err := t.Execute(&page, data); err != nil {
+		return fmt.Errorf("execute template: %w", err)
+	}
 
-	// Write to a temp file first, then rename — avoids a half-written
-	// index.html if we crash mid-write.
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".index.*.html.tmp")
+	gid, err := lookupGroup(defaultPageGroup)
+	if err != nil {
+		return fmt.Errorf("lookup %s: %w", defaultPageGroup, err)
+	}
+	if err := os.MkdirAll(defaultPagesDir, 0o750); err != nil {
+		return fmt.Errorf("create %s: %w", defaultPagesDir, err)
+	}
+	if err := os.Chown(defaultPagesDir, -1, gid); err != nil {
+		return fmt.Errorf("chown %s: %w", defaultPagesDir, err)
+	}
+	if err := os.Chmod(defaultPagesDir, 0o750); err != nil {
+		return fmt.Errorf("chmod %s: %w", defaultPagesDir, err)
+	}
+
+	path := defaultPagePath(domain)
+	if cur, err := os.ReadFile(path); err == nil && bytes.Equal(cur, page.Bytes()) {
+		return nil
+	}
+	// Temp file + rename, so nginx never serves a half-written page.
+	tmp, err := os.CreateTemp(defaultPagesDir, ".page.*.tmp")
 	if err != nil {
 		return fmt.Errorf("create temp: %w", err)
 	}
 	tmpName := tmp.Name()
 	defer os.Remove(tmpName) // cleanup if rename fails
-
-	data := struct {
-		Domain, Username, DocRoot string
-	}{Domain: domain, Username: username, DocRoot: docRoot}
-	if err := t.Execute(tmp, data); err != nil {
+	if _, err := tmp.Write(page.Bytes()); err != nil {
 		tmp.Close()
-		return fmt.Errorf("execute template: %w", err)
+		return fmt.Errorf("write temp: %w", err)
 	}
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("close temp: %w", err)
 	}
-
-	// Set permissions + ownership before rename so the final file
-	// is correct from the first ls. 0644 for world-readable by nginx.
-	if err := os.Chmod(tmpName, 0o644); err != nil {
-		return fmt.Errorf("chmod: %w", err)
-	}
-
-	// Chown to <user>:www-data so it matches the docroot's ownership.
-	// Using exec.Command since os.Chown needs numeric IDs we don't have.
-	if err := execCommandContext(ctx, "chown", username+":www-data", tmpName).Run(); err != nil {
+	if err := os.Chown(tmpName, -1, gid); err != nil {
 		return fmt.Errorf("chown: %w", err)
 	}
-
+	if err := os.Chmod(tmpName, 0o640); err != nil {
+		return fmt.Errorf("chmod: %w", err)
+	}
 	if err := os.Rename(tmpName, path); err != nil {
 		return fmt.Errorf("rename: %w", err)
 	}

@@ -25,22 +25,30 @@ import { DomainNginxSection } from "../../DomainSettingsButton";
 import { DomainSSLSection } from "./DomainSSLSection";
 import { PANEL_SSL_TAB } from "../../../components/ssl/panelCertStatus";
 import { DomainOwnershipPanel } from "../../../components/domains/DomainOwnershipPanel";
+import { DomainAliasesPanel } from "../../../components/domains/DomainAliasesPanel";
 import { DomainSkipAutoSANToggle } from "./DomainSkipAutoSANToggle";
+import { DomainXmlrpcSection } from "./DomainXmlrpcSection";
+import { DomainWafModeSection } from "./DomainWafModeSection";
 import { DomainCacheSection } from "../../../components/DomainCacheSection";
 import { DomainMTASTSSection } from "./DomainMTASTSSection";
 import { DomainMailTLSSection } from "./DomainMailTLSSection";
 import { DomainDeliverabilitySection } from "./DomainDeliverabilitySection";
 import { DomainStatsPanel } from "../../../components/domains/DomainStatsPanel";
 import { DomainRateLimitSection } from "./DomainRateLimitSection";
+import { DomainPHPMaxChildrenSection } from "./DomainPHPMaxChildrenSection";
+import { DomainPHPDedicatedSection } from "./DomainPHPDedicatedSection";
+import { ReverseProxyPortControl } from "../../../components/domains/ReverseProxyPortControl";
 import { isOwnershipPending } from "../../../components/domains/ownership";
 
 export type DomainEditInput = {
   is_enabled?: boolean;
   doc_root?: string;
   temp_url_enabled?: boolean;
+  create_www?: boolean;
   bot_challenge_exempt?: boolean;
   bot_challenge_include?: boolean;
   block_ai_crawlers?: boolean;
+  redirect_www?: boolean;
 };
 
 export const DomainEdit = () => {
@@ -71,9 +79,11 @@ export const DomainEdit = () => {
         is_enabled: domain.is_enabled,
         doc_root: domain.doc_root,
         temp_url_enabled: domain.temp_url_enabled,
+        create_www: domain.create_www,
         bot_challenge_exempt: domain.bot_challenge_exempt,
         bot_challenge_include: domain.bot_challenge_include,
         block_ai_crawlers: domain.block_ai_crawlers,
+        redirect_www: domain.redirect_www,
       });
     }
   }, [domain, form]);
@@ -136,6 +146,16 @@ export const DomainEdit = () => {
         <Input placeholder="auto-generated (default public_html)" allowClear />
       </Form.Item>
 
+      {domain.reverse_proxy_port ? (
+        <Form.Item label="Reverse proxy">
+          <ReverseProxyPortControl
+            domainId={domain.id}
+            domainName={domain.name}
+            port={domain.reverse_proxy_port}
+          />
+        </Form.Item>
+      ) : null}
+
       <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 24 }}>
         <Form.Item name="is_enabled" valuePropName="checked" noStyle>
           <Switch
@@ -157,6 +177,38 @@ export const DomainEdit = () => {
           Preview URL (&lt;slug&gt;.preview.&lt;panel-hostname&gt; serves this docroot)
         </Typography.Text>
       </div>
+
+      {!domain.web_disabled && !domain.name.startsWith("www.") ? (
+        <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 24 }}>
+          <Form.Item name="create_www" valuePropName="checked" noStyle>
+            <Switch
+              checkedChildren={<CheckOutlined />}
+              unCheckedChildren={<CloseOutlined />}
+            />
+          </Form.Item>
+          <Typography.Text>
+            www.{domain.name} in the certificate (on also adds a www record when this server hosts the DNS)
+          </Typography.Text>
+        </div>
+      ) : null}
+
+      {!domain.web_disabled && !domain.name.startsWith("www.") ? (
+        <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 24 }}>
+          <Form.Item name="redirect_www" valuePropName="checked" noStyle>
+            <Switch
+              aria-label={`Redirect www.${domain.name} to ${domain.name}`}
+              checkedChildren={<CheckOutlined />}
+              unCheckedChildren={<CloseOutlined />}
+            />
+          </Form.Item>
+          <Typography.Text>
+            Redirect www.{domain.name} to {domain.name}
+            <Typography.Text type="secondary" style={{ display: "block", fontSize: 12 }}>
+              Permanent 301, keeping the path and query string, so search engines index one name.
+            </Typography.Text>
+          </Typography.Text>
+        </div>
+      ) : null}
 
       <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 24 }}>
         <Form.Item name="bot_challenge_exempt" valuePropName="checked" noStyle>
@@ -290,11 +342,23 @@ export const DomainEdit = () => {
             connectionLimit={domain.connection_limit ?? 0}
           />
         </Card>
+        <Card size="small" title="PHP workers for this site">
+          <DomainPHPMaxChildrenSection domainId={domain.id} phpMaxChildren={domain.php_max_children} />
+        </Card>
+        <Card size="small" title="Dedicated PHP master">
+          <DomainPHPDedicatedSection domainId={domain.id} />
+        </Card>
         <Card size="small" title="Bot detection: paths that skip the challenge">
           <DomainBotExclusionSection
             domainId={domain.id}
             domainName={domain.name}
           />
+        </Card>
+        <Card size="small" title="Block xmlrpc.php">
+          <DomainXmlrpcSection domainId={domain.id} />
+        </Card>
+        <Card size="small" title="WAF">
+          <DomainWafModeSection domainId={domain.id} />
         </Card>
         <Card size="small" title="Directory Privacy">
           <DomainDirectoryPrivacySection
@@ -355,6 +419,10 @@ export const DomainEdit = () => {
         // Requests and bandwidth per day and visitors by country.
         { key: "statistics", label: "Statistics", children: <DomainStatsPanel domainId={domain.id} /> },
         sslTab,
+        // GH #1625: web aliases, with Approve / Revoke. None without web hosting.
+        ...(domain.web_disabled
+          ? []
+          : [{ key: "aliases", label: "Aliases", children: <DomainAliasesPanel domain={domain} admin /> }]),
         cacheTab,
         networkTab,
         nginxTab,

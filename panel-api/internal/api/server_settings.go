@@ -13,11 +13,13 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
 	internalbackup "git.jabali-panel.com/shukivaknin/jabali2/internal/backup"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/paneltime"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/useragents"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/mailgroupops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/mailspam"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/middleware"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
@@ -37,6 +39,25 @@ type ServerSettingsHandlerConfig struct {
 	// CFVerify overrides the Cloudflare token-verification call in tests.
 	// Nil = verify against the real Cloudflare API.
 	CFVerify func(ctx context.Context, token string) (zones int, err error)
+	// Webmail (optional) sends a changed brand text to webmail at once
+	// (GH #2502); without it the reconciler's next pass sends it.
+	Webmail WebmailBrandingSender
+	// Packages checks that a default_package_id names a package. Nil refuses
+	// any change to it (503).
+	Packages SettingsPackageFinder
+	// MailVhosts (optional) re-renders every mail vhost at once when the
+	// Exchange switch changes; without it the reconciler's next pass does.
+	MailVhosts MailVhostReconciler
+}
+
+// MailVhostReconciler runs the whole mail vhost pass once.
+type MailVhostReconciler interface {
+	ReconcileWebmailVhosts(ctx context.Context)
+}
+
+// SettingsPackageFinder is the one package lookup the settings PATCH needs.
+type SettingsPackageFinder interface {
+	FindByID(ctx context.Context, id string) (*models.HostingPackage, error)
 }
 
 // RegisterServerSettingsRoutes mounts server settings endpoints under the
@@ -61,6 +82,8 @@ func RegisterServerSettingsRoutes(g *gin.RouterGroup, cfg ServerSettingsHandlerC
 	// JAB-213: activate a free jabalihosted.com hostname from Server Settings.
 	admin.POST("/free-hostname/register", h.freeHostnameRegister)
 	admin.POST("/free-hostname/claim", h.freeHostnameClaim)
+	admin.GET("/free-hostname", h.freeHostnameStatus)
+	admin.POST("/free-hostname/release", h.freeHostnameRelease)
 	// JAB-235: the Cloudflare API token behind the ACME DNS-01 fallback.
 	admin.GET("/cloudflare-token", h.cfTokenStatus)
 	admin.PUT("/cloudflare-token", h.cfTokenSet)
@@ -144,6 +167,8 @@ type updateServerSettingsRequest struct {
 	DNSUserRecordPolicyPreset *string                     `json:"dns_user_record_policy_preset,omitempty"`
 	DiskQuotaEnabled          *bool                       `json:"disk_quota_enabled,omitempty"`
 	WebmailEnabled            *bool                       `json:"webmail_enabled,omitempty"`
+	// GH #2501: webmail's WOPI document editor URL; empty = editing off.
+	WebmailOfficeEditorURL *string `json:"webmail_office_editor_url,omitempty"`
 	// M353 Phase 1 (GH #353): per-module enable flags (admin toggles them from
 	// Server Settings -> Modules; the SPA gates nav + routes on them).
 	DNSEnabled      *bool `json:"dns_enabled,omitempty"`
@@ -164,6 +189,9 @@ type updateServerSettingsRequest struct {
 	FTPLocalMaxRateKBs         *uint32 `json:"ftp_local_max_rate_kbs,omitempty"`
 	TenantDomainOptionsEnabled *bool   `json:"tenant_domain_options_enabled,omitempty"`
 	TenantDocrootEditable      *bool   `json:"tenant_docroot_editable,omitempty"`
+	// The package a migration gives a user it creates without a target
+	// package; "" clears it (no default).
+	DefaultPackageID *string `json:"default_package_id,omitempty"`
 	// GH #860: opt-in branded page on the default catch-all for unknown
 	// hosts (default off = keep the 444 drop).
 	UnconfiguredPageEnabled *bool `json:"unconfigured_page_enabled,omitempty"`
@@ -241,8 +269,14 @@ type updateServerSettingsRequest struct {
 	// GH #243 (ADR-0142): opt-in Stalwart WebAdmin exposure + IP allowlist.
 	StalwartWebadminEnabled    *bool   `json:"stalwart_webadmin_enabled,omitempty"`
 	StalwartWebadminAllowCIDRs *string `json:"stalwart_webadmin_allow_cidrs,omitempty"`
+	// Exchange protocols on every mail.<domain> (migration 000360).
+	MailExchangeEnabled *bool `json:"mail_exchange_enabled,omitempty"`
 	// Transient (not persisted): force a fresh gateway credential.
 	PostgresMaxConnectionsPerUser *uint16 `json:"postgres_max_connections_per_user,omitempty"`
+	// GH #1833: most outside addresses one distribution list may hold
+	// (0..mailgroupops.MaxExternalMemberCap, the redirect limit; 0 allows
+	// none).
+	MailListExternalMemberCap *uint16 `json:"mail_list_external_member_cap,omitempty"`
 
 	// M35 SSRF override. When true, migrate.ValidateHost accepts
 	// RFC1918 / loopback / link-local targets. Operator opts in for
@@ -297,6 +331,9 @@ type updateServerSettingsRequest struct {
 	NginxWorkerProcesses     *string `json:"nginx_worker_processes,omitempty"`
 	NginxWorkerConnections   *uint32 `json:"nginx_worker_connections,omitempty"`
 	NginxCustomHTTP          *string `json:"nginx_custom_http,omitempty"`
+	// Hybrid post-quantum TLS curves (migration 000359). Part of the tunables
+	// apply, so it counts toward nginxTouched.
+	NginxPostQuantumTLS *bool `json:"nginx_post_quantum_tls,omitempty"`
 
 	// Validation policy for proxy_pass rules; not an nginx tunable, so it
 	// does not count toward nginxTouched.
@@ -342,7 +379,6 @@ func (h *serverSettingsHandler) update(c *gin.Context) {
 	// detected from `before` by settingsops.SSHEffects — no per-flag prev* locals
 	// needed for either family.
 	prevHostname := current.Hostname
-	prevPanelBrandText := current.PanelBrandText
 	prevWebadminEnabled := current.StalwartWebadminEnabled
 	prevWebadminCIDRs := current.StalwartWebadminAllowCIDRs
 	prevTimezone := current.Timezone
@@ -574,6 +610,14 @@ func (h *serverSettingsHandler) update(c *gin.Context) {
 	if req.WebmailEnabled != nil {
 		current.WebmailEnabled = *req.WebmailEnabled
 	}
+	if req.WebmailOfficeEditorURL != nil {
+		v := strings.TrimSpace(*req.WebmailOfficeEditorURL)
+		if !agentwire.ValidWebmailEditorURL(v) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_settings", "detail": "webmail_office_editor_url: must be empty or an https address"})
+			return
+		}
+		current.WebmailOfficeEditorURL = v
+	}
 	if req.DNSEnabled != nil {
 		current.DNSEnabled = *req.DNSEnabled
 	}
@@ -630,6 +674,25 @@ func (h *serverSettingsHandler) update(c *gin.Context) {
 	}
 	if req.TenantDocrootEditable != nil {
 		current.TenantDocrootEditable = *req.TenantDocrootEditable
+	}
+	if req.DefaultPackageID != nil {
+		id := strings.TrimSpace(*req.DefaultPackageID)
+		if id == "" {
+			current.DefaultPackageID = nil
+		} else {
+			if h.cfg.Packages == nil {
+				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "packages_unavailable"})
+				return
+			}
+			if _, err := h.cfg.Packages.FindByID(ctx, id); errors.Is(err, repository.ErrNotFound) {
+				c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "validation_failed", "detail": "default_package_id: no such hosting package"})
+				return
+			} else if err != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
+				return
+			}
+			current.DefaultPackageID = &id
+		}
 	}
 	if req.UnconfiguredPageEnabled != nil {
 		current.UnconfiguredPageEnabled = *req.UnconfiguredPageEnabled
@@ -772,6 +835,9 @@ func (h *serverSettingsHandler) update(c *gin.Context) {
 	if req.StalwartWebadminAllowCIDRs != nil {
 		current.StalwartWebadminAllowCIDRs = strings.TrimSpace(*req.StalwartWebadminAllowCIDRs)
 	}
+	if req.MailExchangeEnabled != nil {
+		current.MailExchangeEnabled = *req.MailExchangeEnabled
+	}
 	if req.MigrationAllowPrivateHosts != nil {
 		current.MigrationAllowPrivateHosts = *req.MigrationAllowPrivateHosts
 	}
@@ -784,6 +850,16 @@ func (h *serverSettingsHandler) update(c *gin.Context) {
 			v = 1000
 		}
 		current.PostgresMaxConnectionsPerUser = v
+	}
+	if req.MailListExternalMemberCap != nil {
+		if *req.MailListExternalMemberCap > mailgroupops.MaxExternalMemberCap {
+			c.AbortWithStatusJSON(http.StatusUnprocessableEntity, gin.H{
+				"error":   "invalid_mail_list_external_member_cap",
+				"message": fmt.Sprintf("must be between 0 and %d", mailgroupops.MaxExternalMemberCap),
+			})
+			return
+		}
+		current.MailListExternalMemberCap = *req.MailListExternalMemberCap
 	}
 	if req.WorkingFolder != nil {
 		v := strings.TrimSpace(*req.WorkingFolder)
@@ -801,7 +877,7 @@ func (h *serverSettingsHandler) update(c *gin.Context) {
 		req.NginxSendTimeout != nil || req.NginxProxyConnectTimeout != nil ||
 		req.NginxProxyReadTimeout != nil || req.NginxProxySendTimeout != nil ||
 		req.NginxWorkerProcesses != nil || req.NginxWorkerConnections != nil ||
-		req.NginxCustomHTTP != nil
+		req.NginxCustomHTTP != nil || req.NginxPostQuantumTLS != nil
 	// The pre-merge nginx values live in `before` (captured at the top, before any
 	// field merge — nginx fields are untouched until here). settingsops uses it to
 	// classify the effect (changed vs explicit re-apply). The dispatch decision
@@ -844,6 +920,9 @@ func (h *serverSettingsHandler) update(c *gin.Context) {
 	}
 	if req.NginxCustomHTTP != nil {
 		current.NginxCustomHTTP = strings.TrimSpace(*req.NginxCustomHTTP)
+	}
+	if req.NginxPostQuantumTLS != nil {
+		current.NginxPostQuantumTLS = *req.NginxPostQuantumTLS
 	}
 	if req.NginxProxyAllowInternal != nil {
 		current.NginxProxyAllowInternal = *req.NginxProxyAllowInternal
@@ -898,6 +977,10 @@ func (h *serverSettingsHandler) update(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
 		return
 	}
+	// GH #2502: webmail shows the panel's brand text; send a change at once.
+	if h.cfg.Webmail != nil && current.PanelBrandText != before.PanelBrandText {
+		h.cfg.Webmail.WebmailBrandingSoon()
+	}
 	// GH #2164: the panel clock follows the saved zone at once (GET /me hands
 	// it to every SPA); the backup scheduler re-times stored next-runs on its
 	// next tick.
@@ -914,6 +997,11 @@ func (h *serverSettingsHandler) update(c *gin.Context) {
 		prev.Hostname = prevHostname
 		for _, call := range settingsops.HostnameEffects(&prev, current).Calls() {
 			go h.dispatchSettingsCall(call, "agent "+call.Method+" failed")
+		}
+		// New nameserver addresses: PowerDNS binds them (a restart, only if
+		// one is on this server and not listened on yet).
+		if call := settingsops.NameserverAddrCall(&before, current); call != nil {
+			go h.dispatchSettingsCall(*call, "agent dns.pdns_rebind failed")
 		}
 	}
 
@@ -959,19 +1047,9 @@ func (h *serverSettingsHandler) update(c *gin.Context) {
 	}
 
 	// GH #200: brand text drives Bulwark webmail branding (app name +
-	// login company name) server-wide. Push it when it changes; the
-	// agent restarts jabali-webmail only on a real change.
-	if current.PanelBrandText != prevPanelBrandText && h.cfg.Agent != nil {
-		go func(brandText string) {
-			bgCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			defer cancel()
-			if _, err := h.cfg.Agent.Call(bgCtx, "webmail.branding.apply", map[string]any{
-				"brand_text": brandText,
-			}); err != nil {
-				h.cfg.Log.Warn("webmail branding sync failed", "err", err)
-			}
-		}(current.PanelBrandText)
-	}
+	// login company name) server-wide. The reconciler's webmail.branding
+	// phase sends it, with every domain's branding (GH #2502), on its next
+	// pass; the agent restarts jabali-webmail only on a real change.
 
 	// Optional-module lifecycle, continued: docker marketplace, tenant Docker, and
 	// the Python runtime — the same settingsops plan. Tenant Docker additionally
@@ -1167,6 +1245,40 @@ func (h *serverSettingsHandler) update(c *gin.Context) {
 			return
 		}
 	}
+	// Exchange: Stalwart's switch at once, then every mail vhost re-rendered
+	// with or without the Exchange routes. Off closes both. A failed enable puts
+	// the switch back off; a failed disable keeps it off (the routes go) and the
+	// reconciler retries Stalwart.
+	if call := settingsops.ExchangeEffect(&before, current); call != nil && h.cfg.Agent != nil {
+		// Detached: a client that goes away must not cancel the apply and so
+		// revert a switch Stalwart accepted.
+		callCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), call.Timeout)
+		_, aerr := h.cfg.Agent.Call(callCtx, call.Method, call.Params)
+		cancel()
+		if aerr != nil && current.MailExchangeEnabled {
+			current.MailExchangeEnabled = false
+			// Its own context: a client that went away must not leave the
+			// switch on for a Stalwart that refused it.
+			rctx, rcancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+			uerr := h.cfg.Repo.Upsert(rctx, current)
+			rcancel()
+			if uerr != nil {
+				h.cfg.Log.Error("revert the Exchange switch after a failed enable", "err", uerr)
+			}
+		}
+		if h.cfg.MailVhosts != nil {
+			rec := h.cfg.MailVhosts
+			go func() {
+				bg, done := context.WithTimeout(context.Background(), 5*time.Minute)
+				defer done()
+				rec.ReconcileWebmailVhosts(bg)
+			}()
+		}
+		if aerr != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "exchange_apply_failed", "detail": firstLineString(aerr.Error())})
+			return
+		}
+	}
 
 	c.JSON(http.StatusOK, current)
 }
@@ -1179,10 +1291,17 @@ func (h *serverSettingsHandler) update(c *gin.Context) {
 func (h *serverSettingsHandler) dispatchSettingsCall(call settingsops.AgentCall, logMsg string) {
 	bgCtx, cancel := context.WithTimeout(context.Background(), call.Timeout)
 	defer cancel()
-	if _, err := h.cfg.Agent.Call(bgCtx, call.Method, call.Params); err != nil {
+	raw, err := h.cfg.Agent.Call(bgCtx, call.Method, call.Params)
+	if err != nil {
 		// Log method + params so the module key / postgres|docker method survives
 		// (a superset of the pre-refactor per-verb attributes).
 		h.cfg.Log.Error(logMsg, "method", call.Method, "params", call.Params, "err", err)
+		return
+	}
+	// The save answered before this ran, so the admin cannot see a fallback
+	// from the page; the log is the only place it shows.
+	if reason := settingsops.PostQuantumFallbackReason(call.Params, raw); reason != "" {
+		h.cfg.Log.Warn("nginx post-quantum TLS not active", "reason", reason)
 	}
 }
 
@@ -1259,7 +1378,7 @@ func (h *serverSettingsHandler) pythonRuntimeStatus(c *gin.Context) {
 
 // stalwartWebadminPort is the dedicated HTTPS port the WebAdmin proxy listens
 // on (panel hostname, panel cert). Distinct from the panel :8443.
-const stalwartWebadminPort = 8449
+const stalwartWebadminPort = settingsops.StalwartWebadminPort
 
 // stalwartAdminCredentialResponse carries the Stalwart admin GUI login. The
 // password is the recovery-admin token — the same credential the panel uses to
@@ -1323,30 +1442,10 @@ func (h *serverSettingsHandler) stalwartAdminCredential(c *gin.Context) {
 // cert; Stalwart stays loopback. No gateway credential — the gate is TLS + the
 // IP allowlist + Stalwart's own admin login (ADR-0142).
 func (h *serverSettingsHandler) applyStalwartWebadmin(ctx context.Context, s *models.ServerSettings) error {
-	cidrs := splitCIDRList(s.StalwartWebadminAllowCIDRs)
-	params := map[string]any{
-		"enabled":       s.StalwartWebadminEnabled,
-		"server_name":   s.Hostname,
-		"port":          stalwartWebadminPort,
-		"ssl_cert_path": "/etc/jabali/tls/panel.crt",
-		"ssl_key_path":  "/etc/jabali/tls/panel.key",
-		"allow_cidrs":   cidrs,
-	}
 	callCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	_, err := h.cfg.Agent.Call(callCtx, "mail.webadmin.apply", params)
+	_, err := h.cfg.Agent.Call(callCtx, "mail.webadmin.apply", settingsops.WebadminApplyParams(s))
 	return err
-}
-
-// splitCIDRList parses a comma/space-separated allowlist into a clean slice.
-func splitCIDRList(in string) []string {
-	out := []string{}
-	for _, f := range strings.FieldsFunc(in, func(r rune) bool { return r == ',' || r == ' ' || r == '\n' || r == '\t' }) {
-		if f != "" {
-			out = append(out, f)
-		}
-	}
-	return out
 }
 
 // hexColorRE matches an empty string (use default) or a #rgb / #rrggbb /

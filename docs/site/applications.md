@@ -74,6 +74,8 @@ Every app uses the same 6-step pipeline:
 When a Python app is created, or its `requirements.txt` changes, the panel builds it as the account's user: it creates the app's virtualenv, runs `pip install -r requirements.txt`, and installs the app server (gunicorn for WSGI, uvicorn for ASGI) if `requirements.txt` did not already. A first install of a real project can take several minutes, so the build runs in the background. The app shows **building** until it finishes, then **running**, or **failed** with the reason on hover.
 
 - A failed `pip install` shows the packages pip was working on and the last lines of its output. The panel retries it after 15 minutes, or straight away when `requirements.txt` changes.
+- **Rebuild** in the app's menu runs `pip install -r requirements.txt` again within a minute and restarts the app when it is done, and retries a failed build without waiting out the 15 minutes (`jabali python-app rebuild <app-id>` for an administrator). It is refused while a build is running.
+- **Start, stop, restart or rebuild without the panel.** An administrator runs `jabali python-app list` on the server to find the app's id (the USER and DOMAIN columns say whose app it is; `--json` prints every field), then `jabali python-app restart <app-id>` (or `start`, `stop`, `rebuild`). From another machine, use `ssh root@<server> jabali python-app restart <app-id>`, or the API: `POST /api/v1/python-apps/<app-id>/control` with `{"action":"restart"}` and an API token. The account's own token reaches only its own apps, and an administrator's reaches every account's. A token limited to scopes needs `write:apps` for the control and `read:apps` to list the apps with `GET /api/v1/python-apps`.
 - Each pip step stops after 8 minutes. A build that never finishes in that time shows **failed** with `timed out`.
 - Restarting the agent stops a build that is running; the next pass starts it again, and pip keeps what it already installed.
 - The build runs in the account's slice, under its package's CPU, memory and task limits, like the app itself (see [Resource limits](./resource-limits.md)). Each step (`python -m venv`, each `pip install`, and each step of a framework's first setup) runs in a scope of its own, `jabali-app-build-<app id>-<n>.scope`, which is stopped when the step ends: nothing a build starts keeps running after it.
@@ -118,7 +120,8 @@ without Docker. They are off until an administrator turns them on in
 **Server Settings → Apps** (`node_apps_enabled`, or
 `jabali settings set node_apps_enabled=true`). Turning them on installs
 nothing: they run on the server's Node.js 22 from NodeSource, which the
-system's updates keep patched. No other Node.js version is offered.
+system's updates keep patched. An administrator can also add Node.js 24
+and 26 (see **Node.js versions** below).
 
 In the panel, a user creates one on the Python Apps page with **Create app**.
 The page is named for the runtimes that are on: **Python Apps**, **Node.js
@@ -149,6 +152,27 @@ refuses `PORT` and `HOST`.
   of npm's output; it is retried after 15 minutes, or straight away when
   `package.json` or the lockfile changes. A `node` app with no
   `package.json` has nothing to install.
+- **Rebuild after a code change.** The build runs only when `package.json`
+  or the lockfile changes, so new code alone (a `git pull`, an upload) is
+  not built: a Next.js app keeps serving its old build. **Rebuild** in the
+  app's menu builds it again (`npm ci` or `npm install`, then `npm run
+  build`) within a minute and restarts the app when the build is done. The
+  build runs in the app's directory while the app runs: `npm ci` replaces
+  `node_modules` and the build replaces its output, so the app can answer
+  with errors until it restarts, as during any build. It also retries a
+  failed build at once, without waiting out the 15 minutes. While a build is
+  running, Rebuild is refused until that build ends. An app with no
+  `package.json` has nothing to build: use Restart. A deploy script calls
+  the same action with an API token that has the `write:apps` scope:
+
+  ```bash
+  curl -fsS -X POST -H "Authorization: Bearer <token>" \
+    -H "Content-Type: application/json" -d '{"action":"rebuild"}' \
+    "https://<panel-address>/api/v1/python-apps/<app-id>/control"
+  ```
+
+  A `409` with `build_running` means a build is still running: wait and
+  call it again.
 - **npm registry.** npm downloads from `registry.npmjs.org` over HTTPS. The
   default egress policy allows port 443, so this works as installed; an
   account on a stricter custom egress policy needs `registry.npmjs.org`
@@ -162,13 +186,57 @@ refuses `PORT` and `HOST`.
   port can be opened only by the account and system users such as nginx,
   and answers only from a process in the account's slice (see
   [Security](./security.md)).
+- **Node.js version.** A new app runs on 22 unless the dialog's
+  **Node.js** field picks a version the administrator added. **Node.js
+  version** in a Node.js app's menu moves it to another one: within a
+  minute the app installs its dependencies again, runs its build on the new
+  version and restarts. While a build is running, the change is refused
+  until that build ends. On 24 or 26, `node` and `npm` on the app's `PATH`
+  are that version, in the app and in its build; the panel's `PATH` line
+  comes after the app's own environment, so it wins.
 - The framework catalog has Python apps only.
 
 ```bash
 jabali python-app create --runtime node --domain example.com --name api \
-  --app-root apps/api --entrypoint server.js
+  --app-root domains/example.com/api --entrypoint server.js
 jabali python-app create --runtime node --app-type npm --domain example.com \
-  --name web --app-root apps/web           # runs npm run start
+  --name web --app-root domains/example.com/web   # runs npm run start
+jabali python-app create --runtime node --node-version 24 --domain example.com \
+  --name next --app-root domains/example.com/next --app-type npm
+jabali python-app rebuild <app-id>          # build again after a code change
+jabali python-app node-version <app-id> 26  # move an app to Node.js 26
+```
+
+### Node.js versions
+
+Node.js 22 is the server's own and is always there. An administrator adds
+24 or 26 in **Server Settings → Apps → Node.js Versions** (**Install**), or
+with `jabali node version install 24`. The server downloads the latest
+release of that version from nodejs.org, checks its signature against the
+Node.js release keys and its checksum, and installs it under
+`/opt/jabali/node`. The install runs in the background; the card shows when
+it is done.
+
+- **Updates.** Every day the server moves each added version to its latest
+  release and restarts the apps on a version that changed (no rebuild: a
+  release within a version keeps its compatibility). **Update now** on the
+  card, `jabali node version update`, or **Run now** on the "Node.js
+  versions update" system job does the same at once. With no version added,
+  nothing is downloaded.
+- **Failures.** A failed install or update changes nothing, the card shows
+  the error on that version's row, and the administrators get the "Node.js
+  install or update failed" notification. A run that finds another install or
+  update already running is skipped without one. A release signed by a key the server does
+  not know yet is refused until a Jabali update adds the key.
+- **Remove.** **Remove** (or `jabali node version remove 24`) is refused
+  while any app runs on that version: move those apps first. 22 can't be
+  removed.
+
+```bash
+jabali node version list
+jabali node version install 26
+jabali node version update
+jabali node version remove 26
 ```
 
 ## Database admin tooling

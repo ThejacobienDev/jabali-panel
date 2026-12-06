@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/yaseirbuild"
 )
 
 // systemUpdateRunResponse is the wire shape for system.update_run.
@@ -28,6 +29,9 @@ const updateUnitName = "jabali-update-oneshot.service"
 // the restart and the panel would be left half-built. Transient unit =
 // independent cgroup = survives.
 func systemUpdateRunHandler(ctx context.Context, _ json.RawMessage) (any, error) {
+	if yaseirbuild.Managed {
+		return nil, &agentwire.AgentError{Code: agentwire.CodeFailedPrecondition, Message: "This Yaseir-managed panel requires a tested Yaseir release; the upstream self-update is disabled."}
+	}
 	// Reset the unit name first so a previous run's logs don't bleed into
 	// `journalctl --since=<now>` output. systemd keeps failed-unit state
 	// indefinitely; without `reset-failed`, a second run that hits a

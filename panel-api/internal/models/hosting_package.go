@@ -123,6 +123,12 @@ type HostingPackage struct {
 	// users with no package can't deploy (GH #282: a privileged feature).
 	GitDeployEnabled bool `gorm:"column:git_deploy_enabled;type:tinyint(1);not null;default:0" json:"git_deploy_enabled"`
 
+	// WebmailBrandingEnabled (GH #2502) lets users on this package brand the
+	// webmail of their domains (mail.<domain>): its name, logos, favicon and
+	// links. Off by default, existing packages included; users with no
+	// package can't (GH #282). An administrator can brand any domain.
+	WebmailBrandingEnabled bool `gorm:"column:webmail_branding_enabled;type:tinyint(1);not null;default:0" json:"webmail_branding_enabled"`
+
 	// RedisKeysPerCall (GH #2165) is how many keys one call of the Redis key
 	// browser API may list (its `limit`) or delete, RedisKeysPerCallMin to
 	// RedisKeysPerCallMax. Unlike the other limits, 0 is not "unlimited": it
@@ -166,6 +172,11 @@ type HostingPackage struct {
 	FpmUserCanEdit     bool   `gorm:"column:fpm_user_can_edit;type:tinyint(1);not null;default:0" json:"fpm_user_can_edit"`
 	FpmAdvancedMode    bool   `gorm:"column:fpm_advanced_mode;type:tinyint(1);not null;default:0" json:"fpm_advanced_mode"`
 	FpmVersionDefaults string `gorm:"column:fpm_version_defaults;type:varchar(2000);not null;default:'{}'" json:"fpm_version_defaults"`
+
+	// FpmSiteMaxChildren (GH #2680) is the pm.max_children each site of an
+	// account on this package gets. 0 = the default rule (half the account's
+	// pool, at least 2). Admin-only: a tenant never sets it.
+	FpmSiteMaxChildren uint32 `gorm:"column:fpm_site_max_children;type:int unsigned;not null;default:0" json:"fpm_site_max_children"`
 
 	// PHPSettingsPolicy (GH #1701) is a JSON object of php.ini directive ->
 	// level (admin_only / tenant_allowed / tenant_privileged): who may set that

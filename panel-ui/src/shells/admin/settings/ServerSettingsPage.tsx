@@ -56,6 +56,7 @@ import { DatabasesCard } from "./DatabasesCard";
 import { DockerMarketplaceCard } from "./DockerMarketplaceCard";
 import { PythonAppsCard } from "./PythonAppsCard";
 import { NodeAppsCard } from "./NodeAppsCard";
+import { NodeVersionsCard } from "./NodeVersionsCard";
 import { AdminFileManagerCard } from "./AdminFileManagerCard";
 import { PHPPerformanceModesCard } from "./PHPPerformanceModesCard";
 import { DatabaseAdminSections } from "./DatabaseAdminSections";
@@ -63,9 +64,11 @@ import { DNSResolversCard } from "./DNSResolversCard";
 import { DNSPermissionsCard } from "./DNSPermissionsCard";
 import { EmailCard } from "./EmailCard";
 import { FreeHostnameCard } from "./FreeHostnameCard";
-import { WebmailToggleCard } from "./WebmailToggleCard";
+import { WebmailToggleCard, WebmailEditorCard } from "./WebmailToggleCard";
 import { FtpServerCard } from "./FtpServerCard";
 import { Dkim2ToggleCard } from "./Dkim2ToggleCard";
+import { ExchangeCard } from "./ExchangeCard";
+import { MailListsCard } from "./MailListsCard";
 import { SpamFilterCard } from "./SpamFilterCard";
 import { ModulesCard } from "./ModulesCard";
 import { StalwartWebadminCard } from "./StalwartWebadminCard";
@@ -83,6 +86,7 @@ import { TenantNotificationsCard } from "./TenantNotificationsCard";
 import { NginxSettingsCard } from "./NginxSettingsCard";
 import { LogRetentionCard } from "./LogRetentionCard";
 import { SupportChatCard } from "./SupportChatCard";
+import { PackageSelect } from "../users/UserDrawer";
 import { CollapsibleAlert } from "../../../components/CollapsibleAlert";
 
 type ServerSettings = {
@@ -113,6 +117,7 @@ type ServerSettings = {
   postgres_enabled: boolean;
   postgres_max_connections_per_user: number;
   migration_allow_private_hosts: boolean;
+  default_package_id?: string | null;
   working_folder: string;
   updated_at: string;
 };
@@ -181,6 +186,8 @@ export const GeneralSettingsTab = () => {
         // missing it under the Storage tab where it logically didn't
         // fit. Storage tab no longer PATCHes this field.
         root_terminal_enabled: values.root_terminal_enabled || false,
+        // "" clears the default package for migrations.
+        default_package_id: values.default_package_id ?? "",
       });
       notify({ type: "success", message: "Settings saved" });
       form.setFieldsValue(resp.data);
@@ -353,6 +360,16 @@ export const GeneralSettingsTab = () => {
               value: p.dateTime,
             }))}
           />
+        </Form.Item>
+      </Card>
+
+      <Card title={t("settings.migrations")} style={{ marginBottom: 16 }}>
+        <Form.Item
+          label={t("settings.default_package")}
+          name="default_package_id"
+          extra={t("settings.default_package_extra")}
+        >
+          <PackageSelect />
         </Form.Item>
       </Card>
 
@@ -1129,7 +1146,10 @@ export const ServerSettingsPage = () => {
           <SpamFilterCard />
           <WebsiteMailCard />
           <WebmailToggleCard />
+          <WebmailEditorCard />
           <Dkim2ToggleCard />
+          <ExchangeCard />
+          <MailListsCard />
           <StalwartWebadminCard />
         </>
       ),
@@ -1152,6 +1172,7 @@ export const ServerSettingsPage = () => {
           <DockerMarketplaceCard />
           <PythonAppsCard />
           <NodeAppsCard />
+          <NodeVersionsCard />
           <AdminFileManagerCard />
           <PHPPerformanceModesCard />
         </Space>

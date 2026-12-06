@@ -205,7 +205,10 @@ func restoreAccountFromTar(ctx context.Context, jobID, tarPath, targetUsername s
 		}
 	}
 
-	staging := filepath.Join("/var/lib/jabali-backups/restore-staging", jobID+"-upload")
+	if err := ensureRestoreStaging(); err != nil {
+		return nil, bkInternal("secure restore staging", err)
+	}
+	staging := filepath.Join(restoreStagingRoot(), jobID+"-upload")
 	_ = os.RemoveAll(staging)
 	if err := os.MkdirAll(staging, 0o750); err != nil {
 		return nil, bkInternal("mkdir staging", err)
@@ -278,8 +281,9 @@ func restoreAccountFromTar(ctx context.Context, jobID, tarPath, targetUsername s
 	out.Stages = stageResults
 
 	if !apply {
-		out.Warnings = append(out.Warnings, "apply_staged=false — extracted to "+staging+"; nothing applied")
-		out.StagingCleanup = "kept (recon mode)"
+		markRestoreStagingKept(staging)
+		out.Warnings = append(out.Warnings, "apply_staged=false — extracted to "+staging+"; nothing applied; "+keptRestoreNote)
+		out.StagingCleanup = "kept (recon mode; " + keptRestoreNote + ")"
 		return &out, nil
 	}
 
@@ -303,7 +307,8 @@ func restoreAccountFromTar(ctx context.Context, jobID, tarPath, targetUsername s
 			out.StagingCleanup = "removed"
 		}
 	} else {
-		out.StagingCleanup = "kept (no stages applied)"
+		markRestoreStagingKept(staging)
+		out.StagingCleanup = "kept (no stages applied; " + keptRestoreNote + ")"
 	}
 	return &out, nil
 }

@@ -16,12 +16,16 @@ Edit a domain via `/jabali-admin/domains/edit/:id` (admin) or `/jabali-panel/dom
 | **Listen IP** | Pick from the admin's managed IP pool. Default: server's primary IP. Apex DNS records auto-update. |
 | **Redirects** | HTTP → HTTPS (always emitted when SSL is on); per-path redirects (planned). |
 | **Aliases** | Additional `server_name` values that resolve to the same vhost + same docroot. |
+| **www** | Whether `www.<domain>` is in the certificate (the vhost answers on www either way). At create it is on for a main domain (`example.com`, `example.co.il`) and off for a subdomain, unless the admin's Add Domain form or the API (`create_www`) says otherwise. Later: owner or admin, on the domain's Overview (admins: Edit Domain), or `jabali domain set <domain> --www on\|off`. On also adds a `www` CNAME to a zone hosted here that has none. Picked up by the hourly certificate pass once www resolves to this server; a DNS-01 certificate includes www either way. |
+| **Redirect www** | Off by default. When on, `www.<domain>` answers a permanent 301 to `<domain>` with the same scheme, path and query string, so search engines index one name. Owner or admin, on the domain's Overview (admins: Edit Domain), or the API (`redirect_www`). A whole-domain redirect wins over it, and a page redirect requested on www lands on the main name first. Certificates are unaffected: a Let's Encrypt check on www follows the redirect to the same site. A domain whose own name starts with `www.` has no such option. |
+| **Block xmlrpc.php** | Admin only, on the domain's Security tab or `jabali domain xmlrpc <domain> on\|off` (no on/off shows the state). On answers every request for `/xmlrpc.php` with 403 at nginx, so brute-force and pingback traffic never reaches PHP. Off by default: only a WordPress install through the panel turns it on, and an import never does. Turn it on only for a site that doesn't use XML-RPC; the WordPress mobile app, Jetpack and some remote publishing tools need it. |
+| **WAF detection-only** | Admin only, on the domain's Security tab, or per host with `jabali appsec host-mode set`. Requests that match the WAF's general rules (OWASP CRS) are not blocked for the domain and `www.<domain>`; virtual patches still block, and CrowdSec IP bans still apply. Off by default. Deleting the domain removes it, a rename moves it to the new name, and a domain added again starts without it. |
 | **Cache** | Per-domain opt-in FastCGI micro-cache, with a safe-bypass for cart / admin / authenticated cookies and a manual purge. Default off. |
 | **Document root** | Set the docroot when adding the domain, confined to the owner's home tree. |
 | **Environment variables** | Per-domain env vars passed to the FPM pool. |
 | **Web / Mail / DNS** | Each service is an **independent per-domain flag** — a domain can run any combination. Turning **Mail** on adds DKIM keys + MX hint + Stalwart Domain entry; **DNS** on manages the zone in PowerDNS; **Web** on builds the nginx vhost. |
 | **Statistics** | Requests and bandwidth per day and visitors by country for the last 7, 30 or 90 days, from the nightly access-log count (country only on hosts with CrowdSec's GeoLite2 database). Same tab for the admin (Edit Domain) and the tenant (Web Domain page); see [Domains (User) → Statistics](user/domains.md#statistics). |
-| **Reverse proxy** | Instead of serving files, proxy the domain to a local app on a chosen loopback port. Tenants pick the port through an SSRF-safe validator with an agent-side bind check; ports come from a shared loopback-port allocator so two tenants can't collide. |
+| **Reverse proxy** | Instead of serving files, proxy the domain to a local app on a chosen loopback port. Tenants pick the port through an SSRF-safe validator with an agent-side bind check; ports come from a shared loopback-port allocator so two tenants can't collide. The port can be changed later: **Change port** on the domain's Overview (admins: on the domain's page), or `jabali domain proxy-port <domain> <port>`. The new port goes through the same checks. |
 
 **Keep a reverse-proxied app running.** The panel allocates the port and nginx
 proxies the domain to it, but the process listening on the port is the
@@ -55,7 +59,10 @@ tree at the same time.
 the vhost, DNS, and mail follow the new owner on the next reconcile. The
 domain's Python apps, Git repository settings and Composer project folder
 setting belong to the old owner and are deleted; the new owner sets them up
-again. The site's files are kept and move with the domain. A Docker app of the
+again. The site's files are kept and move with the domain: the whole
+`~/domains/<domain>` folder, not just the document root, goes to the new
+owner and is re-owned to them. It is refused while one of the old owner's
+FTP/SFTP accounts has its home inside that folder. A Docker app of the
 old owner is unlinked from the domain and keeps running with its data; a
 server-level Docker app stays linked.
 

@@ -10,11 +10,11 @@ Version pins shown are the values in `install.sh` at the time of writing. Run `j
 |---|---|---|---|
 | **jabali-panel** | this repo | Go + Gin HTTP panel API; serves the React SPA; the only writer to the panel DB | AGPL-3.0 |
 | **jabali-agent** | this repo | Root-privileged process; performs every privileged host operation over `/run/jabali/agent.sock` | AGPL-3.0 |
-| **Stalwart Mail** | 1.0.2 | SMTP + IMAP + JMAP + mailbox store (single binary) | AGPL-3.0 |
-| **Bulwark** | 1.19.1 (GitHub release tarball) | Node + Next.js standalone JMAP webmail on `mail.<domain>`, plus autoconfig / autodiscover and the magic-link bridge | own |
+| **Stalwart Mail** | 1.2.2 | SMTP + IMAP + JMAP + mailbox store (single binary) | AGPL-3.0 |
+| **Bulwark** | 1.22.1 (GitHub release tarball) | Node + Next.js standalone JMAP webmail on `mail.<domain>`, plus autoconfig / autodiscover and the magic-link bridge | own |
 | **Ory Kratos** | 26.2.0 | Identity (login, 2FA, recovery); Unix sockets only | Apache-2.0 |
 | **nginx** | Debian native | Reverse-proxy + per-vhost server. Sury-nginx purged defensively | BSD-2 |
-| **PHP-FPM** (Sury) | 8.1–8.5 | One master per panel user (`jabali-fpm@<user>`), on that user's version; the distro units are masked | PHP License |
+| **PHP-FPM** (Sury) | 8.1–8.6 | One master per panel user (`jabali-fpm@<user>`), on that user's version; the distro units are masked | PHP License |
 | **MariaDB** | Debian | Panel DB + tenant DBs; socket plus loopback `127.0.0.1:3306` only (loopback TCP because Stalwart's SQL directory needs it) | GPL-2 |
 | **PostgreSQL** | Debian 17 | Tenant DBs only; opt-in | PostgreSQL |
 | **Redis** | Debian | Notification dispatcher stream + panel cache | BSD-3 |
@@ -39,18 +39,18 @@ Version pins shown are the values in `install.sh` at the time of writing. Run `j
 | **UFW** | Debian | Port baseline only (IP decisions live in CrowdSec) |
 | **nftables** | Debian | Per-user egress (cgroup v2 vmap) |
 | **Linux Malware Detect (LMD)** | 2.0.1 (GitHub) | On-demand malware scanner — native HEX + YARA |
-| **YARA-X** (`yr` binary) | 1.22.1 (GitHub) | Pattern matching for LMD + the async mail scanner |
+| **YARA-X** (`yr` binary) | 1.25.0 (GitHub) | Pattern matching for LMD + the async mail scanner |
 
 ## Apps / tooling
 
 | Component | Version | Role |
 |---|---|---|
 | **phpMyAdmin** | 5.2.3 | MariaDB web UI with single-use SSO (`sso.php`) |
-| **Adminer** | 6.2.0 | Lighter DB web UI + `jabali-sso-plugin.php` |
-| **WP-CLI** | 2.12.0 | WordPress automation |
+| **Adminer** | 6.3.1 | Lighter DB web UI + `jabali-sso-plugin.php` |
+| **WP-CLI** | 3.0.1 | WordPress automation |
 | **GoAccess** | Debian | nginx log analyzer |
 | **restic** | Debian | Backup engine (deduplicated, encrypted, multi-destination) |
-| **Go toolchain** | 1.27.3 | Build agent + panel-api |
+| **Go toolchain** | 1.27.4 | Build agent + panel-api |
 | **Node.js** | NodeSource current LTS | Bulwark runtime + UI build |
 
 ## OS plumbing

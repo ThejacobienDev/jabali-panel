@@ -63,12 +63,22 @@ func (s *AdminerService) EnsurePgShadow(ctx context.Context, userID string) erro
 	if user.Username == nil || *user.Username == "" {
 		return errors.New("user has no username")
 	}
+	// The agent's ensure creates the role with LOGIN: never for a suspended
+	// owner.
+	if user.Suspended {
+		return ErrAccountSuspended
+	}
 
 	if err := s.base.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var current models.User
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 			First(&current, "id = ?", userID).Error; err != nil {
 			return fmt.Errorf("select for update: %w", err)
+		}
+		// Recheck under the row lock: suspension may have committed after the
+		// initial lookup but before this transaction acquired the lock.
+		if current.Suspended {
+			return ErrAccountSuspended
 		}
 		if current.PgadminUsername != nil {
 			if current.PgadminPasswordEnc == nil {

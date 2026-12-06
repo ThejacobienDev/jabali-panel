@@ -148,6 +148,10 @@ func backupCreateHandler(ctx context.Context, raw json.RawMessage) (any, error) 
 	if !backupUsernameRE.MatchString(req.Username) {
 		return nil, bkInvalidArg("username must match ^[a-z][a-z0-9_-]{0,31}$")
 	}
+	// Nightly on a server with backups, so a kept restore stage goes on time
+	// even when no other restore runs. ensureRestoreStaging secures the folder
+	// first and then sweeps it; a failure there is the next restore's to report.
+	_ = ensureRestoreStaging()
 
 	if existing, ok := defaultJobSlots.acquire("backup", req.UserID, req.RepoURL, req.JobID); !ok {
 		return nil, fmt.Errorf("backup already running for user_id=%s repo=%s job=%s", req.UserID, req.RepoURL, existing)
@@ -538,6 +542,11 @@ func runMetadataStage(ctx context.Context, req backupCreateParams) backup.Manife
 	// GH #1993: each domain's own certificate and key, so a restore on
 	// another server can serve it until Let's Encrypt takes over.
 	enrichSSLCertificates(req.Metadata)
+	// GH #2502: each domain's webmail branding pictures, which a restore on
+	// another server stores again.
+	for _, w := range enrichWebmailBranding(req.Metadata) {
+		st.Warnings = append(st.Warnings, "webmail branding: "+w)
+	}
 	body, err := json.Marshal(req.Metadata)
 	if err != nil {
 		st.Status = backup.StageStatusFailed

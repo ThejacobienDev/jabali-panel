@@ -22,6 +22,12 @@ type PageRedirect struct {
 	Type        string `json:"type"`
 	Active      *bool  `json:"active,omitempty"`
 	Wildcard    bool   `json:"wildcard,omitempty"`
+	// KeepQuery (exact entries) carries the request's query string over to
+	// the destination, merged with '&' when the destination has its own.
+	// Prefix (Wildcard) entries always keep it.
+	KeepQuery bool `json:"keep_query,omitempty"`
+	// TrailingSlash (exact entries) also matches Source + "/".
+	TrailingSlash bool `json:"trailing_slash,omitempty"`
 }
 
 // PageRedirects implements driver.Valuer / sql.Scanner so GORM can
@@ -409,6 +415,19 @@ type Domain struct {
 	PHPMaxExecutionTime  *int    `gorm:"type:int unsigned" json:"php_max_execution_time,omitempty"`
 	PHPMaxInputTime      *int    `gorm:"type:int unsigned" json:"php_max_input_time,omitempty"`
 
+	// PHPMaxChildren (GH #2680) is the admin-set site cap for this domain's
+	// own PHP-FPM section. NULL = follow the package, then the default rule.
+	// Written only by SetPHPMaxChildren (admin route), never by Update.
+	PHPMaxChildren *uint32 `gorm:"column:php_max_children;type:int unsigned" json:"php_max_children,omitempty"`
+
+	// PHPDedicated (GH #2680 phase 2) gives the domain its own PHP-FPM master,
+	// inside the account's slice. Admin-only: written only by SetPHPDedicated,
+	// never by Update, and hidden from every tenant-facing struct (json:"-").
+	PHPDedicated bool `gorm:"column:php_dedicated;not null;default:0" json:"-"`
+	// PHPCPUQuotaPercent is the dedicated master's CPU cap. NULL = the default
+	// (decision 1 in plans/2680-dedicated-master.md). Admin-only, as above.
+	PHPCPUQuotaPercent *uint32 `gorm:"column:php_cpu_quota_percent;type:int unsigned" json:"-"`
+
 	// GH #1332: per-domain runtime directives, same PHP_VALUE mechanism, all
 	// NULL = use pool default. PHPDisplayErrors is pinned on every PHP vhost
 	// by the agent (default Off) so an "On" override on one domain can't bleed
@@ -491,24 +510,28 @@ type Domain struct {
 	// M365Onmicrosoft / GoogleDKIM are optional per-provider DKIM tokens
 	// the operator pastes from the provider's admin console. Empty ->
 	// the provider's DKIM records are simply not published.
-	M365Onmicrosoft *string    `gorm:"column:m365_onmicrosoft;type:varchar(255)" json:"m365_onmicrosoft,omitempty"`
-	GoogleDKIM      *string    `gorm:"column:google_dkim;type:text" json:"google_dkim,omitempty"`
+	M365Onmicrosoft *string `gorm:"column:m365_onmicrosoft;type:varchar(255)" json:"m365_onmicrosoft,omitempty"`
+	GoogleDKIM      *string `gorm:"column:google_dkim;type:text" json:"google_dkim,omitempty"`
 	// MailTemplateID (GH #1627) records which custom DNS template this domain
 	// was created from, when MailProvider=="custom". The reconciler reads it
 	// ONCE at fresh-zone bootstrap to seed the template's records (tenant-owned,
 	// never re-asserted). Nil for every non-template domain. Not a foreign key:
 	// a later template delete leaves a harmless dangling id (seeds nothing).
-	MailTemplateID *string    `gorm:"column:mail_template_id;type:char(26)" json:"mail_template_id,omitempty"`
+	MailTemplateID *string `gorm:"column:mail_template_id;type:char(26)" json:"mail_template_id,omitempty"`
 	// WebTemplateID (GH #1624 / ADR-0169 Phase 3) records which admin web (nginx)
 	// template this domain was created from. Informational only: the template's
 	// directives are snapshot-copied into NginxCustomDirectives at create, so
 	// nothing reads this at reconcile. Nil for every non-template domain. Not a
 	// foreign key (mirrors MailTemplateID): a later template delete leaves a
 	// harmless dangling id.
-	WebTemplateID  *string    `gorm:"column:web_template_id;type:char(26)" json:"web_template_id,omitempty"`
-	DkimSelector    *string    `gorm:"type:varchar(64)" json:"dkim_selector,omitempty"`
-	DkimPublicKey   *string    `gorm:"type:text" json:"dkim_public_key,omitempty"`
-	EmailEnabledAt  *time.Time `gorm:"type:datetime(6)" json:"email_enabled_at,omitempty"`
+	WebTemplateID *string `gorm:"column:web_template_id;type:char(26)" json:"web_template_id,omitempty"`
+	DkimSelector  *string `gorm:"type:varchar(64)" json:"dkim_selector,omitempty"`
+	DkimPublicKey *string `gorm:"type:text" json:"dkim_public_key,omitempty"`
+	// DkimRSAPublicKey (GH #2475) is the TXT value of the RSA key that signs
+	// beside the Ed25519 one, published at dnscompile.EmailRecordsRSASelector.
+	// Written only by UpdateEmailState and UpdateDKIMPublicKeys.
+	DkimRSAPublicKey *string    `gorm:"column:dkim_rsa_public_key;type:text" json:"dkim_rsa_public_key,omitempty"`
+	EmailEnabledAt   *time.Time `gorm:"type:datetime(6)" json:"email_enabled_at,omitempty"`
 
 	// GH #648 (DMARCbis): operator-settable DMARC tags the reconciler folds
 	// into the canonical _dmarc record (jabali-mail domains only). DmarcNP is
@@ -665,6 +688,11 @@ type Domain struct {
 	// from the agent's list in 00-jabali-bots.conf. Owner or admin: it only
 	// turns visitors away from the owner's own site. Off by default.
 	BlockAICrawlers bool `gorm:"column:block_ai_crawlers;type:tinyint(1);not null;default:0" json:"block_ai_crawlers"`
+	// RedirectWWW (migration 000356, GH #2591) — www.<domain> answers 301 to
+	// <domain> (same scheme, path and query). Owner or admin. Off by default.
+	RedirectWWW bool `gorm:"column:redirect_www;type:tinyint(1);not null;default:0" json:"redirect_www"`
+	// WafDetect is writable only through the dedicated admin WAF control.
+	WafDetect bool `gorm:"column:waf_detect;type:tinyint(1);not null" json:"waf_detect"`
 
 	// OwnershipState (GH #1816 / ADR-0170, migration 000311) is whether the
 	// owner has proven control of the name. A pending domain is kept off the

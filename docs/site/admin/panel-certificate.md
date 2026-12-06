@@ -19,7 +19,7 @@ The panel hostname certificate differs from a tenant domain's certificate in thr
 
 1. **One per host** — the `panel_certificate` table is a singleton; the hostname change replaces the existing row.
 2. **Self-signed fallback** — on the very first boot, or after an issuance failure, the panel serves a self-signed certificate so the operator can reach the UI to diagnose. With Let's Encrypt on, **Issue / retry** on the Panel SSL tab triggers a fresh attempt. With it off, the button is **Regenerate self-signed**; see [Self-signed mode](#self-signed-mode-lets-encrypt-off).
-3. **Three-service deploy hook** — after a successful issuance or renewal, the agent reloads, in order: nginx → panel API → Bulwark. This sequencing avoids a window in which one component is using the new certificate and another is still using the old, which would surface as TLS handshake failures on the SPA.
+3. **Three-service deploy hook** — after a successful issuance or renewal, the agent reloads, in order: nginx → panel API → Bulwark. This sequencing avoids a window in which one component is using the new certificate and another is still using the old, which would surface as TLS handshake failures on the SPA. While the panel API restarts it doesn't answer for a few seconds; the Panel SSL tab waits for it (up to 30 seconds) instead of reporting "Failed to load panel SSL state". The open page keeps the old certificate until you reload it.
 
 ## Issuance path
 
@@ -39,6 +39,22 @@ If issuance fails, the panel:
 
 Common failure causes are the same as tenant-domain failures: the panel hostname does not resolve to one of the server's IPs, the firewall blocks inbound `:80`, or the Let's Encrypt rate limit has been hit. See [SSL Manager](./ssl-manager.md) for the diagnostic mapping.
 
+## New servers: Let's Encrypt turns on by itself
+
+On a new server the panel turns Let's Encrypt on for itself once the panel hostname points at the server. From 15 minutes after installation until seven days after, it checks public DNS every 10 minutes at most. When the hostname's A record shows the server's public IP, it turns **Use Let's Encrypt for the panel** on and issues the certificate. The panel then restarts to serve it.
+
+When the panel hostname handles mail, the mail certificate follows, as when you turn the switch on yourself: it is requested once `mail.<hostname>` resolves publicly to the server. Until then the mail card shows the reason and checks again every three hours, without asking Let's Encrypt. It doesn't affect the hostname's certificate.
+
+If that first certificate can't be issued, the panel turns Let's Encrypt back off and keeps its self-signed certificate. It writes the reason to the panel log (`journalctl -u jabali-panel`). It doesn't retry by itself: fix the cause, then turn the switch on.
+
+While this applies, the Panel SSL tab says so, and until when. It ends when:
+
+- the certificate is issued;
+- the seven days pass without the hostname pointing at the server;
+- you turn the switch on or off, or click **Issue / retry** yourself. A failure after that is retried every three hours, as for any Let's Encrypt certificate.
+
+It also applies to a free `<label>.jabalihosted.com` hostname. It doesn't apply to a server without an admin email (Server Settings → General), or to servers installed before this release: those keep their setting.
+
 ## Self-signed mode (Let's Encrypt off)
 
 With **Use Let's Encrypt for the panel** off, the panel serves its own self-signed certificate for the panel hostname. It keeps that certificate matched to the hostname: after a hostname change, or when the certificate expires, it writes a new one.
@@ -46,6 +62,8 @@ With **Use Let's Encrypt for the panel** off, the panel serves its own self-sign
 On the hostname row, the button is **Regenerate self-signed** instead of **Issue / retry**. It doesn't check public DNS and doesn't ask Let's Encrypt, so it works while the hostname is behind a proxy such as Cloudflare. The panel writes a new certificate only when the current one no longer fits the hostname or has expired; otherwise it says what it already serves, and until when. After writing one, the panel restarts to serve it, and your browser asks you to accept the new certificate.
 
 A Let's Encrypt certificate that is still valid when you turn Let's Encrypt off is kept until it expires. The panel then replaces it with a self-signed one.
+
+Each new self-signed certificate is recorded, whichever way it was written (this button, a hostname change, an expiry, or `jabali panel-cert new-key`). The agent's log has the hostname, the reason, and the new certificate's SHA-256 fingerprint and expiry: `journalctl -u jabali-agent | grep "panel self-signed cert written"`. `jabali panel-cert status` shows the certificate's expiry, and shows the new one from the panel's next pass after it is written.
 
 The Panel SSL tab then shows no Let's Encrypt state: no routability, no last error and no next retry. If the panel hostname doesn't resolve publicly to this server, the **Use Let's Encrypt for the panel** switch can't be turned on, and a line under it gives the reason. In earlier releases the tab showed "Let's Encrypt is unavailable for the panel" and "Not routable" in this mode, although the self-signed certificate was in use.
 

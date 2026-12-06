@@ -166,6 +166,7 @@ export const SystemUpdatesPage = () => {
         <StatCards
           state={state.data}
           jabali={jabali.data}
+          jabaliFailed={jabali.isError}
           apt={apt.data}
           checking={jabali.isPending || apt.isPending}
           onCheckNow={onCheckNow}
@@ -209,12 +210,14 @@ type StatCardsProps = {
     jabali_checked_at?: string;
   };
   jabali?: JabaliCheckResult;
+  // The panel version check failed: "up to date" would be a guess (GH #2467).
+  jabaliFailed?: boolean;
   apt?: AptCheckResult;
   checking: boolean;
   onCheckNow: () => void;
 };
 
-function StatCards({ state, jabali, apt, checking, onCheckNow }: StatCardsProps) {
+function StatCards({ state, jabali, jabaliFailed, apt, checking, onCheckNow }: StatCardsProps) {
   const behind = jabali?.behind_count ?? state?.jabali_behind ?? 0;
   const aptTotal = apt?.total ?? state?.apt_total ?? 0;
   const aptSecurity = apt?.security_total ?? state?.apt_security ?? 0;
@@ -250,7 +253,9 @@ function StatCards({ state, jabali, apt, checking, onCheckNow }: StatCardsProps)
               <Text type="secondary">Panel Version</Text>
               <div style={{ margin: "4px 0" }}>
                 <Text strong style={{ fontSize: 20 }}>{sha8(jabali?.current_sha ?? state?.jabali_current_sha)}</Text>{" "}
-                {behind === 0 ? (
+                {jabaliFailed ? (
+                  <Tag color="red">Check failed</Tag>
+                ) : behind === 0 ? (
                   <Tag color="green">Up to date</Tag>
                 ) : (
                   <Tag color="orange">{behind} behind</Tag>
@@ -349,6 +354,7 @@ function StatCards({ state, jabali, apt, checking, onCheckNow }: StatCardsProps)
 function JabaliPanelCard({ check }: { check: ReturnType<typeof useJabaliCheck> }) {
   const [since, setSince] = useState<string | null>(null);
   const run = useJabaliRun();
+  const auto = useAutoupdateConfig();
   const stop = useJabaliStop();
   const status = useJabaliStatus(since);
 
@@ -388,6 +394,8 @@ function JabaliPanelCard({ check }: { check: ReturnType<typeof useJabaliCheck> }
           <span>Jabali Panel</span>
           {check.isPending ? (
             <Tag>checking…</Tag>
+          ) : check.isError ? (
+            <Tag color="red">Check failed</Tag>
           ) : behind === 0 ? (
             <Tag color="green">Up to date</Tag>
           ) : (
@@ -396,6 +404,9 @@ function JabaliPanelCard({ check }: { check: ReturnType<typeof useJabaliCheck> }
         </Space>
       }
     >
+      {auto.data?.self_update_managed && (
+        <Alert type="info" showIcon message="Panel updates are managed by Yaseir" description="Review upstream updates and deploy them as a tested Yaseir release." style={{ marginBottom: 12 }} />
+      )}
       <Row gutter={16}>
         <Col span={12}>
           <Text type="secondary">Current Version</Text>
@@ -411,11 +422,22 @@ function JabaliPanelCard({ check }: { check: ReturnType<typeof useJabaliCheck> }
           <div>
             <Text strong code style={{ fontSize: 16 }}>{sha8(result?.remote_sha)}</Text>
           </div>
-          <Text type="secondary" style={{ fontSize: 12 }}>
-            {behind === 0 ? "No updates available" : `${behind} commit${behind === 1 ? "" : "s"} behind`}
-          </Text>
+          {check.isError ? null : (
+            <Text type="secondary" style={{ fontSize: 12 }}>
+              {behind === 0 ? "No updates available" : `${behind} commit${behind === 1 ? "" : "s"} behind`}
+            </Text>
+          )}
         </Col>
       </Row>
+      {check.isError ? (
+        <Alert
+          type="error"
+          showIcon
+          style={{ marginTop: 12 }}
+          message="Couldn't check for panel updates"
+          description={`${check.error instanceof Error ? check.error.message : "The check failed"}. The panel log has the details.`}
+        />
+      ) : null}
 
       {running ? (
         <Alert
@@ -456,7 +478,7 @@ function JabaliPanelCard({ check }: { check: ReturnType<typeof useJabaliCheck> }
           type="primary"
           icon={<DownloadOutlined />}
           loading={run.isPending}
-          disabled={running || behind === 0}
+          disabled={running || behind === 0 || auto.isLoading || auto.isError || auto.data?.self_update_managed === true}
           onClick={onRun}
         >
           Update now
@@ -879,7 +901,7 @@ function AutomaticUpdatesCard() {
   const patch = (p: Partial<AutoupdateConfig>) => {
     if (!cfg) return;
     save.mutate(
-      { ...cfg, ...p },
+      { ...cfg, ...p, ...(cfg.self_update_managed ? { jabali_enabled: false } : {}) },
       {
         onSuccess: () => feedback.message.success("Automatic updates saved"),
         onError: (e) => feedback.message.error(e.message || "save failed"),
@@ -1003,7 +1025,7 @@ function AutomaticUpdatesCard() {
               type="warning"
               showIcon
               message="Security advisories do not apply automatically"
-              description="When Jabali publishes a security fix, this server only alerts you. You install the fix with the commands in the alert."
+              description={cfg.self_update_managed ? "Panel advisories are reported for review in a Yaseir release; OS advisory actions are also disabled." : "When Jabali publishes a security fix, this server only alerts you. You install the fix with the commands in the alert."}
             />
           )}
           <Row align="middle" gutter={[12, 12]}>
@@ -1011,8 +1033,9 @@ function AutomaticUpdatesCard() {
               <Text strong>Security advisories</Text>
               <div>
                 <Text type="secondary" style={{ fontSize: 12 }}>
-                  When Jabali publishes a security advisory, apply its fix within the hour: install the patched
-                  packages and update the panel, even with panel self-update off.
+                  {cfg.self_update_managed
+                    ? "OS security updates can be applied automatically. Panel advisories are reported for review and inclusion in a tested Yaseir release."
+                    : "When Jabali publishes a security advisory, apply its fix within the hour: install the patched packages and update the panel, even with panel self-update off."}
                 </Text>
               </div>
             </Col>
@@ -1035,7 +1058,9 @@ function AutomaticUpdatesCard() {
               </Text>
               <div>
                 <Text type="secondary" style={{ fontSize: 12 }}>
-                  Run <code>jabali update</code> automatically on a schedule.
+                  {cfg.self_update_managed
+                    ? `Yaseir manages panel updates through tested releases. Automatic Jabali self-update cannot run; OS updates remain separate.${cfg.jabali_enabled ? " A previously configured schedule remains set; saving any setting will switch it off." : ""}`
+                    : <>Run <code>jabali update</code> automatically on a schedule.</>}
                 </Text>
               </div>
             </Col>
@@ -1044,7 +1069,7 @@ function AutomaticUpdatesCard() {
                 format="HH:mm"
                 minuteStep={15}
                 allowClear={false}
-                disabled={!cfg.jabali_enabled || save.isPending}
+                disabled={cfg.self_update_managed || !cfg.jabali_enabled || save.isPending}
                 value={dayjs(cfg.jabali_time, "HH:mm")}
                 onChange={(d) => patch({ jabali_time: d ? d.format("HH:mm") : cfg.jabali_time })}
               />
@@ -1053,6 +1078,7 @@ function AutomaticUpdatesCard() {
               <Switch
                 checked={cfg.jabali_enabled}
                 onChange={(v) => patch({ jabali_enabled: v })}
+                disabled={!!cfg.self_update_managed && !cfg.jabali_enabled}
                 loading={save.isPending}
               />
             </Col>

@@ -10,6 +10,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/yaseirbuild"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/middleware"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
@@ -347,7 +348,14 @@ func (h *adminUpdatesHandler) autoupdateGet(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "autoupdate_read"})
 		return
 	}
-	c.JSON(http.StatusOK, cfg)
+	c.JSON(http.StatusOK, autoupdateResponse(cfg))
+}
+
+func autoupdateResponse(cfg *models.UpdateAutoupdateConfig) any {
+	return struct {
+		*models.UpdateAutoupdateConfig
+		SelfUpdateManaged bool `json:"self_update_managed"`
+	}{cfg, yaseirbuild.Managed}
 }
 
 type autoupdatePutBody struct {
@@ -391,6 +399,12 @@ func (h *adminUpdatesHandler) autoupdatePut(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_time", "details": "apt_time/jabali_time must be HH:MM (24h)"})
 		return
 	}
+	if yaseirbuild.Managed && body.JabaliEnabled {
+		// Never persist true, including stale concurrent requests after the
+		// schedule was disabled. This check cannot race with another writer.
+		c.JSON(http.StatusConflict, gin.H{"error": "self_update_managed", "details": "Panel updates require a tested Yaseir release"})
+		return
+	}
 	// JAB-353: disabling OS security auto-updates is an intentional, recorded
 	// decision — reject a disable that doesn't carry the acknowledgement so the
 	// UI must surface the risk + a confirm step. Re-enabling clears the opt-out.
@@ -422,6 +436,10 @@ func (h *adminUpdatesHandler) autoupdatePut(c *gin.Context) {
 		return
 	}
 	// The autoupdate reconciler converges this onto the host on its next tick.
-	saved, _ := h.cfg.Autoupdate.Get(c.Request.Context())
-	c.JSON(http.StatusOK, saved)
+	saved, err := h.cfg.Autoupdate.Get(c.Request.Context())
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "autoupdate_saved_read_failed", "details": "Settings were saved but could not be read back; reload to confirm."})
+		return
+	}
+	c.JSON(http.StatusOK, autoupdateResponse(saved))
 }

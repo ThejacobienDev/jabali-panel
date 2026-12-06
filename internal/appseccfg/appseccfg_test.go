@@ -1,6 +1,8 @@
 package appseccfg
 
 import (
+	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -38,7 +40,9 @@ func TestRender_HeaderAndInband(t *testing.T) {
 	mustContain(t, out, "default_remediation: ban", "default remediation")
 	// GH #1044: oversize request bodies inspect-partial-then-pass instead of
 	// being dropped (the 10 MB body-size drop blocked large DB-restore chunks).
-	mustContain(t, out, "on_load:\n - apply:\n    - SetBodySizeExceededAction(\"partial\")\n", "GH#1044 body-size partial hook")
+	// The 128 KB body limit keeps a large body's check within the bouncer's
+	// timeout.
+	mustContain(t, out, "on_load:\n - apply:\n    - SetMaxBodySize(131072)\n    - SetBodySizeExceededAction(\"partial\")\n", "128 KB cap + GH#1044 partial hook")
 	// on_load must run before inband_rules (it's a startup hook).
 	if strings.Index(out, "on_load:") > strings.Index(out, "inband_rules:") {
 		t.Fatal("on_load must precede inband_rules")
@@ -174,6 +178,18 @@ func TestRenderAcquis_OffSingular(t *testing.T) {
 	mustNotContain(t, out, "appsec_configs:", "no plural list when off")
 	mustContain(t, out, "listen_addr: 127.0.0.1:7422\n", "listener addr")
 	mustContain(t, out, "source: appsec\n", "appsec source")
+}
+
+// CrowdSec runs one AppSec routine unless the acquis says otherwise, and then
+// one slow body holds up every request on the box. Both acquis forms carry it.
+func TestRenderAcquis_Routines(t *testing.T) {
+	n := AppsecRoutines()
+	if n < 1 || n > MaxAppsecRoutines || n > max(1, runtime.NumCPU()) {
+		t.Fatalf("AppsecRoutines() = %d, want 1..min(NumCPU=%d, %d)", n, runtime.NumCPU(), MaxAppsecRoutines)
+	}
+	want := "routines: " + strconv.Itoa(n) + "\n"
+	mustContain(t, RenderAcquis(Opts{}), want, "singular acquis sets routines")
+	mustContain(t, RenderAcquis(Opts{BotDetection: "balanced", BotConfigs: []string{"crowdsecurity/x"}}), want, "plural acquis sets routines")
 }
 
 func TestRenderAcquis_OnComposesSortedLeafConfigs(t *testing.T) {
@@ -345,8 +361,6 @@ func TestCRSPluginBefore_WordPressBuilderExclusions(t *testing.T) {
 	mustContain(t, out, `^/wp-admin/post`, "scoped to post.php")
 	// wp/v2 is deliberately NOT excluded — public read surface stays fully inspected.
 	mustNotContain(t, out, `^/wp-json/wp/v2/`, "public wp/v2 REST must keep full CRS coverage")
-	// The original narrow 933120 exclusion is still present.
-	mustContain(t, out, "ctl:ruleRemoveById=933120", "933120 wp-admin exclusion intact (now cookie-gated; the target-scoped form was a no-op)")
 	// GH #594: the upstream WordPress CRS-exclusion plugin is activated, which
 	// covers admin-ajax/builder false positives (incl. 942151) comprehensively.
 	mustContain(t, out, "tx.wordpress-rule-exclusions-plugin_enabled=1", "WP exclusion plugin activated")
@@ -379,43 +393,4 @@ func TestCRSPluginBefore_CodeSnippetsExclusionRemoved(t *testing.T) {
 	mustNotContain(t, out, "id:9599220", "no-op-only rule must not be resurrected")
 	mustNotContain(t, out, "ctl:ruleRemoveTargetByTag=attack-rce", "dead construct must not return")
 	mustNotContain(t, out, "ctl:ruleRemoveTargetByTag=attack-injection-php", "dead construct must not return")
-}
-
-func TestCRSPluginBefore_AdminAjaxLibinjectionIsCookieGated(t *testing.T) {
-	out := CRSPluginBefore()
-
-	mustContain(t, out, "ctl:ruleRemoveById=942100", "942100 dropped (ruleRemoveById — the target-scoped form is a silent no-op)")
-
-	// The drop must be chained on the logged-in cookie. Locate the rule and
-	// assert the chain, rather than trusting that the cookie appears anywhere
-	// in the file (it also appears in the code-snippets rule).
-	idx := strings.Index(out, "id:9599230")
-	if idx < 0 {
-		t.Fatal("admin-ajax 942100 rule (id:9599230) missing")
-	}
-	// Start at the beginning of that SecRule's line — the URI match sits
-	// before the id: on the same line.
-	if nl := strings.LastIndex(out[:idx], "\n"); nl >= 0 {
-		idx = nl + 1
-	}
-	rule := out[idx:]
-	if end := strings.Index(rule, "\n# "); end > 0 {
-		rule = rule[:end]
-	}
-	if !strings.Contains(rule, "chain") {
-		t.Error("942100 drop is not chained — it would apply to unauthenticated requests")
-	}
-	if !strings.Contains(rule, "wordpress_logged_in_") {
-		t.Error("942100 drop is not gated on the wordpress_logged_in_ cookie")
-	}
-	if !strings.Contains(rule, `^/wp-admin/admin-ajax`) {
-		t.Error("942100 drop is not scoped to admin-ajax.php")
-	}
-
-	// Narrowness: only 942100 is dropped by ID here. Removing the whole
-	// attack-sqli tag on this path would surrender libinjection everywhere on
-	// the endpoint, which is the thing this scoping exists to avoid.
-	if strings.Contains(rule, "ruleRemoveTargetByTag=attack-sqli") {
-		t.Error("admin-ajax rule removes the whole SQLi tag — too broad")
-	}
 }

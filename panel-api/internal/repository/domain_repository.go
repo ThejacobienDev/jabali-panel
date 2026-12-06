@@ -9,6 +9,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 )
 
@@ -35,6 +36,8 @@ type DomainRepository interface {
 	// handler fill ssl_state, which FindByID leaves empty (GH #1543).
 	ComputeSSLState(domain *models.Domain, cert *models.SSLCertificate) string
 	Update(ctx context.Context, d *models.Domain) error
+	SetWafDetect(ctx context.Context, id string, on bool) error
+	ListWafDetectNames(ctx context.Context) ([]string, error)
 	// Transaction runs fn inside a single database transaction, passing a
 	// DomainRepository bound to that transaction. Every write fn issues through
 	// the passed repo commits together, or — on any error fn returns — rolls
@@ -54,6 +57,14 @@ type DomainRepository interface {
 	// deletes the domain's Git repository settings in the same transaction:
 	// they hold the old owner's token (GH #2277).
 	TransferOwner(ctx context.Context, domainID, newUserID, newDocRoot string) error
+	// SetReverseProxyPort moves a reverse-proxy domain (GH #1175) to another
+	// loopback port (GH #2544). One transaction changes both the domain's
+	// port_allocations row and domains.reverse_proxy_port, so the pool and the
+	// vhost can never disagree. ErrNotFound when the domain is gone,
+	// ErrNotReverseProxy when it is a normal docroot domain, ErrPortInUse when
+	// another owner holds the port. The caller validates the port first
+	// (ValidateReverseProxyPort). Setting the current port is a no-op.
+	SetReverseProxyPort(ctx context.Context, id string, port int) error
 	// Rename changes a domain's name and doc_root together (GH #1579 domain
 	// rename). Dedicated setter: the generic Update allowlist includes name, but
 	// a rename must move name + doc_root as a unit and is only ever driven by
@@ -97,6 +108,13 @@ type DomainRepository interface {
 	// mutations must only come from the dedicated bind/unbind handlers,
 	// not from generic domain PATCH.
 	SetPHPPoolID(ctx context.Context, id string, poolID *string) error
+	// SetPHPMaxChildren writes domains.php_max_children (GH #2680) in
+	// isolation: nil clears it. Admin-only, through the dedicated route; kept
+	// out of Update()'s allowlist for the same reason as php_pool_id.
+	SetPHPMaxChildren(ctx context.Context, id string, maxChildren *uint32) error
+	// SetPHPDedicated writes php_dedicated and php_cpu_quota_percent together
+	// (GH #2680 phase 2). Admin-only; never reached by Update.
+	SetPHPDedicated(ctx context.Context, id string, dedicated bool, cpuQuotaPercent *uint32) error
 	// UpdatePHPSettings atomically updates the per-domain PHP INI override
 	// columns (the six resource/execution limits plus the GH #1332 runtime
 	// directives display_errors/error_reporting/timezone). NULL values
@@ -115,6 +133,12 @@ type DomainRepository interface {
 	// dkim_public_key so DNS re-publication after a later re-enable doesn't
 	// re-roll the key per ADR-0043.
 	UpdateEmailState(ctx context.Context, id string, state DomainEmailState) error
+	// UpdateDKIMPublicKeys writes the published DKIM public keys of a domain
+	// whose mail is already set up (GH #2475): the reconciler records the
+	// RSA key it gave the domain, and an Ed25519 key it had to recreate.
+	// A nil key leaves its column alone; email_enabled and the selector are
+	// never touched, so a concurrent disable can't be undone by it.
+	UpdateDKIMPublicKeys(ctx context.Context, id string, ed25519, rsa *string) error
 	// UpdateMailProvider writes the GH#181 mail-provider columns
 	// (mail_provider + the optional DKIM tokens) together with the
 	// derived email_enabled + skip_auto_san. Dedicated method (not the
@@ -182,6 +206,10 @@ type DomainRepository interface {
 	// UpdateCacheEnabled writes domains.cache_enabled (ADR-0108).
 	// Dedicated method: cache_enabled is not in Update()'s allowlist.
 	UpdateCacheEnabled(ctx context.Context, id string, enabled bool) error
+	// UpdateCreateWWW writes domains.create_www (whether www.<domain> is in
+	// the certificate). Dedicated method, not in Update()'s allowlist, so a
+	// caller holding a partly loaded row never switches www off by accident.
+	UpdateCreateWWW(ctx context.Context, id string, on bool) error
 	// UpdateCachePath writes domains.cache_path (Gitea #420).
 	UpdateCachePath(ctx context.Context, id, path string) error
 	UpdateCacheTTL(ctx context.Context, id string, seconds int) error
@@ -237,10 +265,16 @@ type DomainListenIPs struct {
 // UpdateEmailState. Nil DkimSelector / DkimPublicKey leave those
 // columns alone (used by disable, which keeps the key material).
 type DomainEmailState struct {
-	Enabled        bool
-	DkimSelector   *string
-	DkimPublicKey  *string
-	EmailEnabledAt *time.Time
+	Enabled       bool
+	DkimSelector  *string
+	DkimPublicKey *string
+	// DkimRSAPublicKey is the RSA key's TXT value (GH #2475); nil leaves it.
+	DkimRSAPublicKey *string
+	EmailEnabledAt   *time.Time
+	// SwitchToJabali also makes Jabali the domain's mail provider (and lets
+	// the mail SANs back on the cert), in the same write: email on a domain
+	// whose provider was 'none' means Jabali now hosts its mail.
+	SwitchToJabali bool
 }
 
 // DomainPHPSettings holds per-domain PHP INI overrides.
@@ -368,6 +402,7 @@ func (r *domainRepo) FindStrictSubdomains(ctx context.Context, name string) ([]m
 var domainHeavyListColumns = []string{
 	"google_dkim",
 	"dkim_public_key",
+	"dkim_rsa_public_key",
 	"disclaimer_text",
 	"nginx_safe_options",
 }
@@ -467,6 +502,66 @@ func (r *domainRepo) RewriteDocRootPrefix(ctx context.Context, userID, oldPrefix
 	return res.RowsAffected, res.Error
 }
 
+// ErrNotReverseProxy is returned by SetReverseProxyPort for a domain that
+// serves a docroot, not a reverse-proxy target.
+var ErrNotReverseProxy = errors.New("repository: domain is not a reverse-proxy domain")
+
+func (r *domainRepo) SetReverseProxyPort(ctx context.Context, id string, port int) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var dom models.Domain
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Select("id", "reverse_proxy_port").
+			Where("id = ?", id).First(&dom).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrNotFound
+			}
+			return err
+		}
+		if dom.ReverseProxyPort == 0 {
+			return ErrNotReverseProxy
+		}
+		if int(dom.ReverseProxyPort) == port {
+			return nil
+		}
+		// Lock the rows for the new port; another owner's reservation refuses.
+		var taken int64
+		if err := tx.Model(&models.PortAllocation{}).
+			Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("bind_interface = ? AND protocol = ? AND port = ? AND NOT (owner_kind = ? AND owner_id = ?)",
+				ReverseProxyBindIface, ReverseProxyProto, port, models.PortOwnerReverseProxy, id).
+			Count(&taken).Error; err != nil {
+			return err
+		}
+		if taken > 0 {
+			return ErrPortInUse
+		}
+		res := tx.Model(&models.PortAllocation{}).
+			Where("owner_kind = ? AND owner_id = ? AND bind_interface = ? AND protocol = ?",
+				models.PortOwnerReverseProxy, id, ReverseProxyBindIface, ReverseProxyProto).
+			Update("port", uint32(port))
+		if res.Error != nil {
+			return ErrPortInUse // UNIQUE(bind_interface, port, protocol) backstop on a concurrent claim
+		}
+		if res.RowsAffected == 0 {
+			// The domain lost its reservation (a pre-allocator row): take one now.
+			row := &models.PortAllocation{
+				ID:            ids.NewULID(),
+				Port:          uint32(port),
+				BindInterface: ReverseProxyBindIface,
+				Protocol:      ReverseProxyProto,
+				OwnerKind:     models.PortOwnerReverseProxy,
+				OwnerID:       id,
+				CreatedAt:     time.Now().UTC(),
+			}
+			if err := tx.Create(row).Error; err != nil {
+				return ErrPortInUse
+			}
+		}
+		return tx.Model(&models.Domain{}).Where("id = ?", id).
+			Update("reverse_proxy_port", uint32(port)).Error
+	})
+}
+
 func (r *domainRepo) TransferOwner(ctx context.Context, domainID, newUserID, newDocRoot string) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var d models.Domain
@@ -564,7 +659,7 @@ func (r *domainRepo) Update(ctx context.Context, d *models.Domain) error {
 		"index_priority", "ssl_enabled", "is_quota_suspended", "webmail_enabled",
 		"dmarc_np", "dmarc_testing", "temp_url_enabled",
 		"bot_challenge_exempt", "bot_challenge_include", "block_ai_crawlers",
-		"caldav_host", "carddav_host", "allow_subdomain_delegation", "updated_at",
+		"redirect_www", "caldav_host", "carddav_host", "allow_subdomain_delegation", "updated_at",
 	).Updates(d).Error; err != nil {
 		return translate(err)
 	}
@@ -739,6 +834,37 @@ func (r *domainRepo) SetPHPPoolID(ctx context.Context, id string, poolID *string
 	return nil
 }
 
+// SetPHPDedicated writes php_dedicated and php_cpu_quota_percent (GH #2680
+// phase 2). Both columns are outside Update's allowlist, so a generic domain
+// PATCH can't change them, and restore never sets them.
+func (r *domainRepo) SetPHPDedicated(ctx context.Context, id string, dedicated bool, cpuQuotaPercent *uint32) error {
+	res := r.db.WithContext(ctx).Model(&models.Domain{}).
+		Where("id = ?", id).
+		Updates(map[string]any{"php_dedicated": dedicated, "php_cpu_quota_percent": cpuQuotaPercent})
+	if res.Error != nil {
+		return translate(res.Error)
+	}
+	if res.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// SetPHPMaxChildren writes php_max_children (GH #2680). The column is only
+// ever written here, so a generic domain PATCH can't change it.
+func (r *domainRepo) SetPHPMaxChildren(ctx context.Context, id string, maxChildren *uint32) error {
+	res := r.db.WithContext(ctx).Model(&models.Domain{}).
+		Where("id = ?", id).
+		Update("php_max_children", maxChildren)
+	if res.Error != nil {
+		return translate(res.Error)
+	}
+	if res.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func (r *domainRepo) CountByPHPPoolID(ctx context.Context, poolID string) (int64, error) {
 	var count int64
 	if err := r.db.WithContext(ctx).Model(&models.Domain{}).Where("php_pool_id = ?", poolID).Count(&count).Error; err != nil {
@@ -805,6 +931,36 @@ func (r *domainRepo) UpdateEmailState(ctx context.Context, id string, state Doma
 	}
 	if state.DkimPublicKey != nil {
 		updates["dkim_public_key"] = state.DkimPublicKey
+	}
+	if state.DkimRSAPublicKey != nil {
+		updates["dkim_rsa_public_key"] = state.DkimRSAPublicKey
+	}
+	if state.SwitchToJabali {
+		updates["mail_provider"] = models.MailProviderJabali
+		updates["skip_auto_san"] = false
+	}
+	res := r.db.WithContext(ctx).Model(&models.Domain{}).
+		Where("id = ?", id).
+		Updates(updates)
+	if res.Error != nil {
+		return translate(res.Error)
+	}
+	if res.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (r *domainRepo) UpdateDKIMPublicKeys(ctx context.Context, id string, ed25519, rsa *string) error {
+	updates := map[string]interface{}{}
+	if ed25519 != nil {
+		updates["dkim_public_key"] = ed25519
+	}
+	if rsa != nil {
+		updates["dkim_rsa_public_key"] = rsa
+	}
+	if len(updates) == 0 {
+		return nil
 	}
 	res := r.db.WithContext(ctx).Model(&models.Domain{}).
 		Where("id = ?", id).
@@ -1069,6 +1225,20 @@ func (r *domainRepo) AttachDockerApp(ctx context.Context, id string, dockerAppID
 			"docker_app_id": dockerAppID,
 			"updated_at":    time.Now().UTC(),
 		})
+	if res.Error != nil {
+		return translate(res.Error)
+	}
+	if res.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// UpdateCreateWWW writes domains.create_www.
+func (r *domainRepo) UpdateCreateWWW(ctx context.Context, id string, on bool) error {
+	res := r.db.WithContext(ctx).Model(&models.Domain{}).
+		Where("id = ?", id).
+		Update("create_www", on)
 	if res.Error != nil {
 		return translate(res.Error)
 	}

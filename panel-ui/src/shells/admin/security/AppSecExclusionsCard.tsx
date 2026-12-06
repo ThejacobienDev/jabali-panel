@@ -18,6 +18,7 @@ import {
   AutoComplete,
   Button,
   Card,
+  Checkbox,
   Drawer,
   Empty,
   Form,
@@ -54,6 +55,7 @@ import {
   EXCLUSION_RULE_RE,
   exclusionNoteForbidden,
   exclusionPathForbidden,
+  loginGateRisky,
   prefillFromPattern,
   type ExclusionFormValues,
   type ExclusionPrefill,
@@ -386,7 +388,16 @@ const ExclusionsCard = ({ onAdd }: { onAdd: () => void }) => {
           dataIndex="rule_id"
           key="rule_id"
           title={t("appsecexclusionscard.col_rule")}
-          render={(v: string) => <Tag color="orange">{v}</Tag>}
+          render={(v: string, r) => (
+            <Space size={4} wrap>
+              <Tag color="orange">{v}</Tag>
+              {r.wp_login_only ? (
+                <Tooltip title={t("appsecexclusionscard.wp_login_only_tip")}>
+                  <Tag>{t("appsecexclusionscard.wp_login_only_tag")}</Tag>
+                </Tooltip>
+              ) : null}
+            </Space>
+          )}
         />
         <Table.Column<AppSecExclusion>
           key="note"
@@ -446,6 +457,8 @@ const AddExclusionDrawer = ({ open, prefill, onClose }: AddExclusionDrawerProps)
   const screens = Grid.useBreakpoint();
   const isDesktop = screens.lg !== false;
   const fromBlock = prefill.ruleOptions.length > 0;
+  const watchedRule = Form.useWatch("rule_id", form);
+  const watchedLoginOnly = Form.useWatch("wp_login_only", form);
 
   const submit = async (v: ExclusionFormValues) => {
     setServerError(null);
@@ -455,7 +468,10 @@ const AddExclusionDrawer = ({ open, prefill, onClose }: AddExclusionDrawerProps)
         uri_prefix: v.uri_prefix.trim(),
         rule_id: v.rule_id.trim(),
         note: (v.note ?? "").trim(),
+        wp_login_only: v.wp_login_only === true,
       });
+      // The server stored a login-only exclusion of a rule the cookie gate cannot protect.
+      if (res.warning) feedback.message.warning(t("appsecexclusionscard.added_login_gate_risky"));
       if (res.apply?.skipped) {
         feedback.message.warning(t("appsecexclusionscard.added_not_live", { reason: res.apply.skipped }));
       } else if (res.apply?.unknown_rules?.length) {
@@ -566,6 +582,21 @@ const AddExclusionDrawer = ({ open, prefill, onClose }: AddExclusionDrawerProps)
             <Input placeholder="942100" autoComplete="off" />
           )}
         </Form.Item>
+        <Form.Item
+          name="wp_login_only"
+          valuePropName="checked"
+          extra={t("appsecexclusionscard.field_wp_login_only_help")}
+        >
+          <Checkbox>{t("appsecexclusionscard.field_wp_login_only")}</Checkbox>
+        </Form.Item>
+        {loginGateRisky(watchedRule, watchedLoginOnly) ? (
+          <Alert
+            type="warning"
+            showIcon
+            style={{ marginBottom: 16 }}
+            message={t("appsecexclusionscard.wp_login_only_risky", { rule: (watchedRule ?? "").trim() })}
+          />
+        ) : null}
         <Form.Item
           name="note"
           label={t("appsecexclusionscard.field_note")}

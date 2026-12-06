@@ -33,23 +33,33 @@ type fakeCall struct {
 	params interface{}
 }
 
+// set reconfigures the fake under its lock. Use it for a change made after
+// ReconcileAll: module convergence may still be calling from a goroutine.
+func (f *fakeAgent) set(change func(f *fakeAgent)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	change(f)
+}
+
 func (f *fakeAgent) Call(ctx context.Context, method string, params interface{}) (json.RawMessage, error) {
+	// The configured failures and results are read under the lock too: module
+	// convergence calls from detached goroutines (reconcile_modules.go) that
+	// can outlive ReconcileAll, while the test reconfigures the fake via set.
 	f.mu.Lock()
 	f.calls = append(f.calls, fakeCall{method, params})
+	e, hasErr := f.errByMethod[method]
+	failed := method == f.failMethod
+	raw, hasResult := f.resultByMethod[method]
 	f.mu.Unlock()
 
-	if f.errByMethod != nil {
-		if e, ok := f.errByMethod[method]; ok {
-			return nil, e
-		}
+	if hasErr {
+		return nil, e
 	}
-	if method == f.failMethod {
+	if failed {
 		return nil, fmt.Errorf("agent call failed for method: %s", method)
 	}
-	if f.resultByMethod != nil {
-		if raw, ok := f.resultByMethod[method]; ok {
-			return raw, nil
-		}
+	if hasResult {
+		return raw, nil
 	}
 
 	switch method {
@@ -249,6 +259,21 @@ func (f *fakeDomainRepo) SetSharedCertificate(context.Context, string, *string, 
 	return nil
 }
 
+func (f *fakeDomainRepo) UpdateDKIMPublicKeys(_ context.Context, id string, ed25519, rsa *string) error {
+	for i, d := range f.domains {
+		if d.ID == id {
+			if ed25519 != nil {
+				f.domains[i].DkimPublicKey = ed25519
+			}
+			if rsa != nil {
+				f.domains[i].DkimRSAPublicKey = rsa
+			}
+			return nil
+		}
+	}
+	return repository.ErrNotFound
+}
+
 func (f *fakeDomainRepo) UpdateEmailState(ctx context.Context, id string, state repository.DomainEmailState) error {
 	for i, d := range f.domains {
 		if d.ID == id {
@@ -259,6 +284,9 @@ func (f *fakeDomainRepo) UpdateEmailState(ctx context.Context, id string, state 
 			}
 			if state.DkimPublicKey != nil {
 				f.domains[i].DkimPublicKey = state.DkimPublicKey
+			}
+			if state.DkimRSAPublicKey != nil {
+				f.domains[i].DkimRSAPublicKey = state.DkimRSAPublicKey
 			}
 			return nil
 		}
@@ -335,6 +363,8 @@ func (f *fakeDomainRepo) SetRateLimits(ctx context.Context, id string, rps, conn
 func (f *fakeDomainRepo) UpdateCacheEnabled(ctx context.Context, id string, enabled bool) error {
 	return nil
 }
+
+func (f *fakeDomainRepo) UpdateCreateWWW(_ context.Context, _ string, _ bool) error { return nil }
 
 func (f *fakeDomainRepo) UpdateCachePath(_ context.Context, _, _ string) error { return nil }
 
@@ -822,6 +852,24 @@ func (f *fakePHPPoolRepo) FindByUserAndVersion(ctx context.Context, userID, phpV
 		}
 	}
 	return nil, repository.ErrNotFound
+}
+
+// ListDefaultPools: each user's earliest pool, as the real query returns it.
+func (f *fakePHPPoolRepo) ListDefaultPools(ctx context.Context) ([]models.PHPPool, error) {
+	var all []models.PHPPool
+	for _, p := range f.pools {
+		all = append(all, *p)
+	}
+	sort.Slice(all, func(i, j int) bool { return all[i].CreatedAt.Before(all[j].CreatedAt) })
+	seen := map[string]bool{}
+	var out []models.PHPPool
+	for _, p := range all {
+		if !seen[p.UserID] {
+			seen[p.UserID] = true
+			out = append(out, p)
+		}
+	}
+	return out, nil
 }
 
 func (f *fakePHPPoolRepo) ListByUserID(ctx context.Context, userID string) ([]models.PHPPool, error) {
@@ -2780,7 +2828,10 @@ func TestReconcileVersionedPHPPools(t *testing.T) {
 	// Make the socket-ready check pass instantly for the applied pool.
 	r.socketReady = func(context.Context, string, time.Duration, time.Duration) bool { return true }
 
-	r.reconcileVersionedPHPPools(ctx)
+	orphans := r.reconcileVersionedPHPPools(ctx)
+	r.reapOrphanVersionedPools(ctx, orphans, nil) // starts pool-80's drain
+	backdateReleasable(r, "pool-80")
+	r.reapOrphanVersionedPools(ctx, orphans, nil)
 
 	var applied, removed *fakeCall
 	for i := range agent.calls {
@@ -2881,6 +2932,7 @@ func (r *fakeDomainRepo) RewriteDocRootPrefix(context.Context, string, string, s
 }
 
 func (r *fakeUserRepo) UpdateUsername(context.Context, string, string) error          { return nil }
+func (*fakeDomainRepo) SetReverseProxyPort(context.Context, string, int) error        { return nil }
 func (r *fakeDomainRepo) TransferOwner(context.Context, string, string, string) error { return nil }
 
 // GH #1238 stub.
@@ -2890,5 +2942,15 @@ func (f *fakeUserRepo) UpdateShadowDBUsernames(context.Context, string, *string,
 
 // ListByZoneIDs added for the JAB-374 batch interface method.
 func (m *fakeDNSRecordRepo) ListByZoneIDs(context.Context, []string) ([]models.DNSRecord, error) {
+	return nil, nil
+}
+
+func (f *fakeDomainRepo) SetPHPMaxChildren(context.Context, string, *uint32) error { return nil }
+
+// SetPHPDedicated: fake for the GH #2680 phase 2 repo method.
+func (x *fakeDomainRepo) SetPHPDedicated(context.Context, string, bool, *uint32) error { return nil }
+
+func (*fakeDomainRepo) SetWafDetect(context.Context, string, bool) error { return nil }
+func (*fakeDomainRepo) ListWafDetectNames(context.Context) ([]string, error) {
 	return nil, nil
 }

@@ -420,11 +420,13 @@ jabali domain            bandwidth|bot-exclusion|browse|catchall|chown|create|
                          delete|dir-privacy|disable|disclaimer|email-disable|
                          email-dkim-rotate|email-enable|enable|fix-perms|
                          htaccess-preview|ip-acl|list|mta-sts|ownership|
-                         php-settings|php-version|prune-orphans|set|show|
-                         skip-auto-san|whois
+                         php-dedicated|php-limits|php-settings|php-version|
+                         proxy-port|prune-orphans|set|show|skip-auto-san|whois|
+                         xmlrpc
 jabali dr                feed|pair|promote|status|unfeed|unpair
 jabali files             archive|chmod|copy|delete|download|extract|list|mkdir|
                          move|read|rename|stat|upload|write
+jabali free-hostname     release|status
 jabali impersonation     create|end|list
 jabali ip                add|delete|list|update
 jabali limits            apply|check|override|package|status|usage
@@ -432,7 +434,7 @@ jabali log               access|types
 jabali mail              deliverability|logs|queue|throttle
 jabali mail-cert         disable|enable|reissue|show
 jabali mail-group        add-member|create|delete|list|remove-member|
-                         set-members|set-resources|show
+                         set-external|set-members|set-resources|show
 jabali mailbox           autoresponder|create|delete|forwarder|list|passwd|
                          set-quota|shares
 jabali malware           events|quarantine|scan|scan-status|settings|status|
@@ -440,6 +442,7 @@ jabali malware           events|quarantine|scan|scan-status|settings|status|
 jabali malware-purge     # Hard-delete terminated malware quarantine rows past retention
 jabali migrate           force|imap|import|import-wp|pull-source|reap-secrets|
                          refresh|restore|status|up
+jabali node              version
 jabali notification      broadcast|channels|dlq|events|inbox
 jabali nspawn            build|list|prune
 jabali package           create|delete|edit|list
@@ -451,8 +454,8 @@ jabali per-user-egress   approve|deny|flip-mature|get|requests|set-policy|
                          summary
 jabali php               ext|pool|version
 jabali php-defense       incidents|incidents-clear|mode|rule-toggle|rules|status
-jabali python-app        create|delete|env|frameworks|list|logs|restart|start|
-                         stop
+jabali python-app        create|delete|env|frameworks|list|logs|node-version|
+                         rebuild|restart|start|stop
 jabali release           promote
 jabali repair            # Detect and fix known deployment-host issues
 jabali retention-sweep   # Prune expired rows from unbounded log/report tables
@@ -462,7 +465,7 @@ jabali serve             # Start the Jabali Panel HTTP(S) server
 jabali service           action|status
 jabali session           list|revoke|revoke-user
 jabali settings          get|keys|mail-hostname|set
-jabali shared-resource   create|grant|grants|list|remove|revoke
+jabali shared-resource   create|grant|grants|list|remove|revoke|scanner
 jabali ssh-key           add|delete|list
 jabali ssl               disable|enable|list|readiness|renew|retry|set-custom|
                          shared

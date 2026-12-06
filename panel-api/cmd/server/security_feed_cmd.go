@@ -14,6 +14,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/yaseirbuild"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/db"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/notifications"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
@@ -133,9 +134,10 @@ func liveSecurityFeedHost(ctx context.Context, repoDir, serviceUser, statePath s
 	}
 
 	h := securityFeedHost{
-		Now:    time.Now,
-		Signed: signed,
-		Git:    git,
+		Now:           time.Now,
+		Signed:        signed,
+		Git:           git,
+		YaseirManaged: yaseirbuild.Managed,
 		// The Updates page defaults: OS security updates on (JAB-353) and
 		// security advisories applied automatically (000332).
 		AptEnabled:      true,

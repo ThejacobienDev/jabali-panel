@@ -34,9 +34,11 @@ import {
   panelCertActionConfirm,
   panelCertActionLabel,
   panelCertIssueMessage,
+  panelCertRefreshWarning,
   panelCertStatusTag,
   panelCertTypeLabel,
   panelCertValidity,
+  panelLEAutoNote,
 } from "./panelCertStatus";
 
 // leOn is the hostname row's use_le. Routability and the next retry are Let's
@@ -171,7 +173,9 @@ export function PanelSSLTab() {
   if (q.isPending) {
     return <Skeleton active />;
   }
-  if (q.isError || !q.data) {
+  // Only a first load with nothing to show is an error. A refresh that fails
+  // afterwards keeps the loaded cards, with a warning above them.
+  if (!q.data) {
     return (
       <Alert
         type="error"
@@ -188,16 +192,21 @@ export function PanelSSLTab() {
   }
   const hostName = host.hostname || "<hostname>";
   const mailName = mail?.hostname || `mail.${hostName}`;
+  const leAutoNote = panelLEAutoNote(host);
 
   const doIssue = (kind: PanelCertKind) =>
     issue.mutate(kind, {
       onSuccess: (r) =>
-        feedback.message.success(panelCertIssueMessage(kind, r), isPanelSelfSignResult(r) ? 10 : undefined),
+        feedback.message.success(
+          panelCertIssueMessage(kind, r),
+          isPanelSelfSignResult(r) || kind === "hostname" ? 10 : undefined,
+        ),
       onError: (e) => feedback.message.error(`${kind} cert: issue failed: ${String((e as Error).message)}`),
     });
 
   return (
     <Space orientation="vertical" size={12} style={{ width: "100%" }}>
+      {q.isError && <Alert type="warning" showIcon title={panelCertRefreshWarning(q.error)} />}
       <Space wrap style={{ width: "100%", justifyContent: "space-between" }}>
         <Space wrap>
           <Switch
@@ -261,6 +270,8 @@ export function PanelSSLTab() {
           </>
         )}
       </Typography.Paragraph>
+
+      {leAutoNote && <Alert type="info" showIcon title={leAutoNote} />}
 
       {/* GH #2166: with Let's Encrypt off, an unroutable hostname only keeps
           the switch off; the self-signed certificates don't need it. */}

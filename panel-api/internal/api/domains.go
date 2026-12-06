@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/appsecops"
 	"log/slog"
 	"net"
 	"net/http"
@@ -25,11 +26,14 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/middleware"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/nginxrules"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/reconciler"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/redirects"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
 )
 
 type DomainHandlerConfig struct {
+	AppSec  appsecops.Deps
 	Domains repository.DomainRepository
 	// DomainTeardowns persists the JAB-236 tombstones: delete writes one
 	// BEFORE the row goes, so the host-side teardown survives a panel
@@ -68,6 +72,9 @@ type DomainHandlerConfig struct {
 	Reconciler *reconciler.Reconciler
 	// PortAllocations (GH #1175): shared loopback-port pool for reverse-proxy domains.
 	PortAllocations repository.PortAllocationRepository
+	// PHPPools (GH #2680): a delete re-renders the owner's pools so the site's
+	// pool section leaves. Optional — nil leaves it to the next pool apply.
+	PHPPools repository.PHPPoolRepository
 	// DNSZones + DNSRecords feed the auto-enable-email path on create.
 	// Both optional — when unset, create proceeds without flipping email
 	// on (matches the pre-auto-enable behaviour). The explicit
@@ -150,6 +157,9 @@ func RegisterDomainRoutes(g *gin.RouterGroup, cfg DomainHandlerConfig) {
 	// GH #1579: rename a domain in place (owner-scoped; admin or the domain's
 	// own tenant). Experimental phase 1 — web-only, mail must be off.
 	domains.POST("/:id/rename", h.rename)
+	// GH #2544: move a reverse-proxy domain to another loopback port
+	// (owner-scoped; admin or the domain's own tenant).
+	domains.PUT("/:id/reverse-proxy-port", h.setReverseProxyPort)
 
 	// GH #1238: reassign a domain to a new tenant (move + re-own the docroot,
 	// repoint the DB row). Admin-only AND behind the JAB-380 recent-auth
@@ -169,9 +179,11 @@ type createDomainRequest struct {
 	MailProvider    string `json:"mail_provider"`
 	M365Onmicrosoft string `json:"m365_onmicrosoft"`
 	GoogleDKIM      string `json:"google_dkim"`
-	// CreateWWW (GH #225) opts the domain into the bootstrap www CNAME.
-	// Omitted/false => no www record (the new default).
-	CreateWWW bool `json:"create_www"`
+	// CreateWWW (GH #225) opts the domain into the bootstrap www CNAME and
+	// www.<domain> in the certificate. Omitted => on for a main domain
+	// (example.com, example.co.il), off for a subdomain
+	// (domainops.DefaultCreateWWW).
+	CreateWWW *bool `json:"create_www"`
 	// TempURLEnabled (migration 000243) opts the domain into a preview
 	// URL (<slug>.preview.<hostname>). Off by default.
 	TempURLEnabled bool `json:"temp_url_enabled"`
@@ -323,6 +335,11 @@ type updateDomainRequest struct {
 	WebmailEnabled        *bool                    `json:"webmail_enabled,omitempty"`
 	// TempURLEnabled toggles the preview URL vhost block. Owner or admin.
 	TempURLEnabled *bool `json:"temp_url_enabled,omitempty"`
+	// CreateWWW puts www.<domain> in the certificate (and, when switched on,
+	// adds the www CNAME to a zone served here that has no www yet). The
+	// vhost serves www either way. Owner or admin — the same choice the
+	// owner makes at create, which before this could not be changed after.
+	CreateWWW *bool `json:"create_www,omitempty"`
 	// AllowSubdomainDelegation (GH #1812) — the owner's opt-in for other tenants
 	// to self-service strict subdomains of this domain. Owner-settable on their
 	// own row (not admin-only): it only ever WIDENS access to the owner's own
@@ -342,6 +359,9 @@ type updateDomainRequest struct {
 	// BlockAICrawlers — refuse AI crawlers that identify themselves. Owner or
 	// admin: it only turns visitors away from the owner's own site.
 	BlockAICrawlers *bool `json:"block_ai_crawlers,omitempty"`
+	// RedirectWWW — www.<domain> answers 301 to <domain> (GH #2591). Owner or
+	// admin: it only sends visitors of the owner's own site to its main name.
+	RedirectWWW *bool `json:"redirect_www,omitempty"`
 	// RateLimitRPS / ConnectionLimit — M18 per-domain nginx request rate
 	// (requests per second per client IP, burst twice that) and concurrent
 	// connections per client IP. 0 = no limit. ADMIN-ONLY, silently ignored
@@ -475,6 +495,20 @@ type domainListRow struct {
 	// only when AppInstalls is wired; admin and tenant share this list handler,
 	// admin simply doesn't render the column.
 	Applications []domainAppSummary `json:"applications,omitempty"`
+	// Aliases lists the domain's web aliases (GH #1625) so the Web Domains
+	// list can show them under the name, in place of the document root.
+	// Same rules as Applications: one batch lookup, omitempty, dropped on
+	// error.
+	Aliases []domainAliasSummary `json:"aliases,omitempty"`
+}
+
+// domainAliasSummary is the per-row alias view (GH #1625): the hostname and
+// whether its ownership is proven. The cert state and the TXT record stay on
+// GET /domains/:id/aliases.
+type domainAliasSummary struct {
+	ID              string `json:"id"`
+	Hostname        string `json:"hostname"`
+	OwnershipStatus string `json:"ownership_status"`
 }
 
 // domainAppSummary is the per-row app view (GH #1543): just what the Web
@@ -697,6 +731,32 @@ func (h *domainHandler) list(c *gin.Context) {
 			}
 			for i := range rows {
 				rows[i].Applications = appsByDomain[rows[i].ID]
+			}
+		}
+	}
+
+	// GH #1625: each domain's web aliases, for the list's secondary line.
+	if h.cfg.WebDomainAliases != nil && len(domains) > 0 {
+		domainIDs := make([]string, len(domains))
+		for i := range domains {
+			domainIDs[i] = domains[i].ID
+		}
+		if aliases, aErr := h.cfg.WebDomainAliases.ListByDomainIDs(c.Request.Context(), domainIDs); aErr == nil {
+			aliasesByDomain := make(map[string][]domainAliasSummary, len(domains))
+			for i := range aliases {
+				a := &aliases[i]
+				status := a.OwnershipStatus
+				if status != models.OwnershipVerified {
+					status = models.OwnershipPending // as ownershipView reads it
+				}
+				aliasesByDomain[a.DomainID] = append(aliasesByDomain[a.DomainID], domainAliasSummary{
+					ID:              a.ID,
+					Hostname:        a.Hostname,
+					OwnershipStatus: status,
+				})
+			}
+			for i := range rows {
+				rows[i].Aliases = aliasesByDomain[rows[i].ID]
 			}
 		}
 	}
@@ -991,6 +1051,9 @@ func (h *domainHandler) update(c *gin.Context) {
 	}
 	if req.BlockAICrawlers != nil {
 		domain.BlockAICrawlers = *req.BlockAICrawlers
+	}
+	if req.RedirectWWW != nil {
+		domain.RedirectWWW = *req.RedirectWWW
 	}
 
 	// Request limits: admin-only, written by their own repo method below
@@ -1294,9 +1357,19 @@ func (h *domainHandler) update(c *gin.Context) {
 	// invariants keep reading the mail switch's post-write email_enabled (a
 	// same-request mail-off + ssl-none must see mail already disabled). The
 	// reconcile below is scheduled only after a clean commit.
+	// www: create_www has its own writer (not in Update's allowlist).
+	wwwChanged := req.CreateWWW != nil && *req.CreateWWW != domain.CreateWWW
+	wwwSwitchedOn := wwwChanged && *req.CreateWWW
 	txErr := h.cfg.Domains.Transaction(ctx, func(tx repository.DomainRepository) error {
 		if err := tx.Update(ctx, domain); err != nil {
 			return err
+		}
+
+		if wwwChanged {
+			if err := tx.UpdateCreateWWW(ctx, domain.ID, *req.CreateWWW); err != nil {
+				return err
+			}
+			domain.CreateWWW = *req.CreateWWW
 		}
 
 		if rateLimits != nil {
@@ -1413,6 +1486,20 @@ func (h *domainHandler) update(c *gin.Context) {
 		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
 		return
+	}
+
+	// www switched on: add the www record a zone served here lacks, then get
+	// the name into the certificate. With a record just added, the hourly
+	// SAN-drift pass picks it up once DNS has converged (a pass now would find
+	// www unresolvable and stamp the cooldown); otherwise run a pass now.
+	if wwwSwitchedOn {
+		created, werr := EnsureWWWRecord(ctx, h.cfg.DNSZones, h.cfg.DNSRecords, h.cfg.ServerSettings, domain)
+		if werr != nil {
+			slog.Warn("domain www: adding the www record failed", "domain", domain.Name, "err", werr)
+		}
+		if !created && h.cfg.Reconciler != nil {
+			h.cfg.Reconciler.KickSANDrift()
+		}
 	}
 
 	// Schedule reconciliation to sync the domain state with the agent — only
@@ -1559,14 +1646,17 @@ func (h *domainHandler) delete(c *gin.Context) {
 	// reconciler sweep if the async attempt fails or the panel restarts.
 	// The user still sees the row gone immediately (async attempt).
 	_, err = domainops.Delete(ctx, domainops.DeleteDeps{
-		Domains:   h.cfg.Domains,
-		Teardowns: h.cfg.DomainTeardowns,
-		Ports:     h.cfg.PortAllocations,
-		Agent:     h.cfg.Agent,
+		AppSecSync: appsecops.HostSync(h.cfg.AppSec),
+		Domains:    h.cfg.Domains,
+		Teardowns:  h.cfg.DomainTeardowns,
+		Ports:      h.cfg.PortAllocations,
+		Agent:      h.cfg.Agent,
 		// Log carries the failures the delete survives: a reverse-proxy port
 		// release that failed (the row was the port's last handle) and a host
 		// teardown left to the reconciler retry (JAB-279 AC4).
-		Log: slog.Default(),
+		Log:     slog.Default(),
+		Pools:   h.cfg.PHPPools,
+		OwnerID: domain.UserID,
 	}, domain.ID, domain.Name, true)
 	if err != nil {
 		// M6.4 (ADR-0048): the panel-primary row is delete-protected at
@@ -2151,11 +2241,53 @@ func IsValidRedirectType(s string) bool {
 	}
 }
 
-func validatePageRedirects(prs models.PageRedirects) error {
-	if len(prs) > 100 {
-		return fmt.Errorf("too many redirects (max 100)")
+// maxPageRedirects caps a domain's page redirects. Each one is an exact or
+// prefix nginx location (looked up in a tree, never scanned per request), so
+// the cap is a size bound for the vhost, not a speed one. Raised from 100 for
+// sites migrating hundreds of short links and renamed pages.
+const maxPageRedirects = 2000
+
+// validatePageRedirectDestination accepts a full http(s) URL or a path on the
+// same site ("/he/new-page"); "//host" is a URL without a scheme, not a path.
+func validatePageRedirectDestination(d string) error {
+	if strings.HasPrefix(d, "/") && !strings.HasPrefix(d, "//") {
+		// nginx would read a $ as a variable in the rendered return.
+		if strings.ContainsAny(d, " \t\r\n\x00$") {
+			return fmt.Errorf("destination path must not contain spaces, control characters or $ (write it as %%24)")
+		}
+		return nil
 	}
+	return ValidateRedirectURL(d)
+}
+
+// pageRedirectLocations is the nginx locations an active entry renders. Two
+// active entries sharing one make nginx -t fail for the whole vhost.
+func pageRedirectLocations(pr models.PageRedirect) []string {
+	if pr.Active != nil && !*pr.Active {
+		return nil
+	}
+	if pr.Wildcard {
+		return []string{"^~ " + pr.Source}
+	}
+	var out []string
+	for _, s := range redirects.ExactSources(pr) {
+		out = append(out, "= "+s)
+	}
+	return out
+}
+
+func validatePageRedirects(prs models.PageRedirects) error {
+	if len(prs) > maxPageRedirects {
+		return fmt.Errorf("too many redirects (max %d)", maxPageRedirects)
+	}
+	seen := map[string]int{}
 	for i, pr := range prs {
+		for _, loc := range pageRedirectLocations(pr) {
+			if j, dup := seen[loc]; dup {
+				return fmt.Errorf("entry %d: redirects the same path as entry %d (%s)", i, j, strings.TrimLeft(loc, "=^~ "))
+			}
+			seen[loc] = i
+		}
 		if !strings.HasPrefix(pr.Source, "/") {
 			return fmt.Errorf("entry %d: source must start with /", i)
 		}
@@ -2173,15 +2305,20 @@ func validatePageRedirects(prs models.PageRedirects) error {
 		if strings.ContainsAny(pr.Source, " \t\r\n\x00") {
 			return fmt.Errorf("entry %d: source must not contain spaces or control characters", i)
 		}
-		if err := ValidateRedirectURL(pr.Destination); err != nil {
+		if err := validatePageRedirectDestination(pr.Destination); err != nil {
 			return fmt.Errorf("entry %d: invalid page redirect destination: %w", i, err)
 		}
-		if !IsValidRedirectType(pr.Type) {
+		// 303 (Apache's "seeother") is a page-redirect code only; the
+		// whole-domain redirect keeps IsValidRedirectType's set.
+		if !IsValidRedirectType(pr.Type) && pr.Type != "303" {
 			return fmt.Errorf("entry %d: invalid type for page redirect: %s", i, pr.Type)
 		}
 		// Wildcard only supports 301 and 302
 		if pr.Wildcard && pr.Type != "301" && pr.Type != "302" {
 			return fmt.Errorf("entry %d: wildcard redirects only support 301 or 302", i)
+		}
+		if pr.Wildcard && (pr.KeepQuery || pr.TrailingSlash) {
+			return fmt.Errorf("entry %d: keep query and trailing slash apply to exact redirects only (a wildcard redirect already covers both)", i)
 		}
 	}
 	return nil
@@ -2280,6 +2417,9 @@ func validateNginxRulesWith(rules models.NginxRules, allowInternalProxy bool) er
 		case "php_setting":
 			if r.Name == "" || r.Value == "" {
 				return fmt.Errorf("rule %d: name and value required", i)
+			}
+			if why := nginxrules.PHPSettingRefusal(r.Name, r.Value); why != "" {
+				return fmt.Errorf("rule %d: %s", i, why)
 			}
 		case "max_upload_size":
 			if r.Size == "" {

@@ -89,6 +89,25 @@ func (f *fakeMailboxRepo) CountByDomainID(_ context.Context, domainID string) (i
 	return n, nil
 }
 
+// CountByOwner counts every non-system row: the fake keeps no domain owners,
+// and the CLI tests use one owner.
+func (f *fakeMailboxRepo) CountByOwner(_ context.Context, _ string) (int64, error) {
+	var n int64
+	for _, mb := range f.rows {
+		if !mb.System {
+			n++
+		}
+	}
+	return n, nil
+}
+
+func (f *fakeMailboxRepo) CreateWithinCap(ctx context.Context, mb *models.Mailbox, owner string, max uint32) error {
+	if n, _ := f.CountByOwner(ctx, owner); n >= int64(max) {
+		return repository.ErrMailboxCapExceeded
+	}
+	return f.Create(ctx, mb)
+}
+
 func (f *fakeMailboxRepo) Create(_ context.Context, mb *models.Mailbox) error {
 	if f.createErr != nil {
 		return f.createErr
@@ -119,6 +138,10 @@ func (f *fakeMailboxRepo) UpdatePasswordHash(_ context.Context, id string, hash 
 		return nil
 	}
 	return repository.ErrNotFound
+}
+
+func (*fakeMailboxRepo) ReplacePasswordHash(context.Context, string, string, string, []byte) (bool, error) {
+	return true, nil
 }
 
 func (f *fakeMailboxRepo) UpdatePasswordHashAndEnc(_ context.Context, id string, hash string, enc []byte) error {
@@ -335,8 +358,30 @@ func TestCreateMailbox_RefusesOnDisabledEmail(t *testing.T) {
 	if !strings.Contains(err.Error(), "email is not enabled") {
 		t.Errorf("error should mention email disabled, got: %v", err)
 	}
+	if !strings.Contains(err.Error(), "--send-only") {
+		t.Errorf("error should point at --send-only, got: %v", err)
+	}
 	if len(repo.rows) != 0 {
 		t.Errorf("no mailbox row should be inserted on a disabled domain, got %d rows", len(repo.rows))
+	}
+}
+
+// A send-only account only submits mail, so a domain whose email is off can
+// have one.
+func TestCreateMailbox_SendOnlyOnDisabledEmail(t *testing.T) {
+	t.Parallel()
+	repo := newFakeMailboxRepo()
+	dom := testDomain("dom1", "example.com", false) // email disabled
+
+	mb, _, err := createMailboxDirect(
+		context.Background(), repo, nil, nil,
+		dom, "smtp", "", 0, "", true,
+	)
+	if err != nil {
+		t.Fatalf("send-only create: %v", err)
+	}
+	if !mb.SendOnly || len(repo.rows) != 1 {
+		t.Fatalf("want one send-only row, got send_only=%v rows=%d", mb.SendOnly, len(repo.rows))
 	}
 }
 

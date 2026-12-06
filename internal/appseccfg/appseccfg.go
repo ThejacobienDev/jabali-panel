@@ -14,9 +14,31 @@
 package appseccfg
 
 import (
+	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 )
+
+// MaxBodyBytes is the AppSec engine's body limit (SetMaxBodySize); see the
+// on_load comment in Render for what happens past it. CrowdSec's default is
+// 10 MB, and the check costs a few ms per KB, so a 1.9 MB page-builder save
+// took 8 s on the test box; at 128 KB the slowest body measured took 0.9 s,
+// well within the bouncer's APPSEC_PROCESS_TIMEOUT (2026-11-29).
+// SetMaxBodySize ships with SetBodySizeExceededAction (crowdsec #4355, 1.7.8).
+const MaxBodyBytes = 128 * 1024
+
+// MaxAppsecRoutines caps the AppSec engine's parallel routines.
+const MaxAppsecRoutines = 4
+
+// AppsecRoutines is the number of requests the AppSec engine inspects at once:
+// one per CPU, at most MaxAppsecRoutines. CrowdSec's default is 1, so one slow
+// request made every other request on the box wait behind it. Each routine
+// adds ~4 MB RSS.
+// install.sh computes the same value (min(nproc, 4)) for its copy of the acquis.
+func AppsecRoutines() int {
+	return max(1, min(runtime.NumCPU(), MaxAppsecRoutines))
+}
 
 // Opts is everything a caller must supply. Inband is the presence-gated
 // rule list (caller decides which files exist). Mode is
@@ -235,9 +257,9 @@ const CRSPluginOperatorBeforePath = "/var/lib/crowdsec/data/crs-plugins/jabali/j
 //
 // ctl:ruleRemoveById is the only removal that works, and it drops the rule for
 // the WHOLE matched request. Narrowness therefore has to come from the MATCH:
-// scope the URI tightly, and chain on a wordpress_logged_in_ cookie where the
-// endpoint is authenticated, so unauthenticated traffic keeps full scoring.
-// (ctl: does propagate from a chain — verified.) A path-allow remains banned.
+// scope the URI tightly. (ctl: does propagate from a chain — verified.) No
+// built-in depends on a request cookie; a site that needs a rule off for its
+// editors gets a per-site exclusion. A path-allow remains banned.
 func CRSPluginBefore() string {
 	return `# Managed by jabali — CRS "before" exclusion plugin.
 # DO NOT hand-edit. Written by ` + "`jabali appsec render-config`" + `.
@@ -309,18 +331,13 @@ SecAction "id:9599001,phase:1,nolog,pass,setvar:'tx.allowed_request_content_type
 # and for a proxied app that decodes again) and refuses the exclusion while a
 # ".." segment is left. A ".." inside a name ("a..b") is not a segment.
 #
-# 933120 vs WordPress admin search: editing a custom post type issues
-# /wp-admin/edit.php?...&_wp_http_referer=<double-URL-encoded URL>. The
-# nested URL-inside-a-URL trips CRS 933120 (PHP injection) → php_injection
-# score 10 >= anomaly threshold 5 → 949110 blocks → CrowdSec AppSec 4h
-# ban. False positive on legit logged-in admin traffic.
-#
-# Drop ONLY 933120's inspection of ONLY the _wp_http_referer arg, ONLY
-# under /wp-admin/. Body inspection, every other rule, and 933120 on
-# every other arg/path all stay active.
-SecRule REQUEST_URI "@beginsWith /wp-admin/" "id:9599100,phase:1,pass,nolog,chain"
-    SecRule REQUEST_URI "!@rx (?:^|/)\.\.(?:[/;?#]|$)" "t:none,t:urlDecodeUni,t:urlDecodeUni,chain"
-    SecRule REQUEST_COOKIES_NAMES "@rx ^wordpress_logged_in_" "t:none,ctl:ruleRemoveById=933120"
+# WordPress admin false positives that depend on a site's content or plugins
+# (933120 on an admin list search, 942100 on content posted to admin-ajax.php)
+# are per-site exclusions, not built-ins: a built-in turns the rule off on every
+# WordPress site of every server. Add one with 'jabali appsec exclusion add'.
+# --wp-login-only checks only the name of a wordpress_logged_in_* cookie, which
+# anyone can send: fine for XSS rules (941...), not for these injection rules,
+# where an IP allowlist for the editors is the safe choice.
 #
 # 911100 / 942550 / 932370 vs WordPress page builders (GH #404). Saving an
 # Elementor page POSTs arbitrary HTML/CSS/JSON markup that trips method-
@@ -378,32 +395,6 @@ SecRule REQUEST_URI "@rx ^/wp-admin/admin-ajax\.php" "id:9599201,phase:1,pass,no
 #     other family (SQLi, XSS, LFI, traversal, scanner detection) stays fully
 #     active on this path.
 #   - v[0-9]+ so a future API version can't silently re-break saves.
-# 942100 vs wp-admin/admin-ajax.php (newzaps, observed 2026-08-02..03).
-# admin-ajax.php is WordPress's general-purpose AJAX endpoint: every plugin
-# and the block editor POST arbitrary user-authored content through it —
-# post bodies, meta values, saved queries, form-builder field definitions.
-# CRS 942100 is libinjection, which scores on SQL-shaped text rather than a
-# fixed pattern, so ordinary editorial content ("... 1 or 2 items", quoted
-# fragments, anything resembling a boolean clause) reads as SQLi. Measured on
-# newzaps: 26 denies across 5 source addresses, including a consumer ISP
-# address repeatedly locked out of the site's own wp-admin.
-#
-# 9599201 above already drops 911100/942550/932370 here unconditionally, but
-# not 942100 — libinjection is a far more valuable detector and admin-ajax.php
-# is reachable UNAUTHENTICATED for plugins that register nopriv_ actions, which
-# is precisely where WordPress SQLi is exploited. So this is scoped on identity
-# rather than widened on the path:
-#   - Chained on a wordpress_logged_in_* cookie. An unauthenticated request to
-#     the same endpoint keeps FULL libinjection scoring. A forged cookie buys
-#     nothing on its own: admin-ajax dispatches to capability- and
-#     nonce-checked handlers, so the cookie only decides whether CRS scores the
-#     body, never whether the action runs.
-#   - Only 942100, and only on ARGS + REQUEST_BODY. Every other SQLi rule, and
-#     every other family, stays fully active on this path — a real injection in
-#     these args is still caught by the rest of the 942 group.
-SecRule REQUEST_URI "@rx ^/wp-admin/admin-ajax\.php" "id:9599230,phase:1,pass,nolog,chain"
-    SecRule REQUEST_URI "!@rx (?:^|/)\.\.(?:[/;?#]|$)" "t:none,t:urlDecodeUni,t:urlDecodeUni,chain"
-    SecRule REQUEST_COOKIES_NAMES "@rx ^wordpress_logged_in_" "t:none,ctl:ruleRemoveById=942100"
 # 933120 vs WooCommerce checkout (arizot-e.com incident, 2026-08-02).
 # WooCommerce 8.5+ order attribution submits a field literally named
 # wc_order_attribution_user_agent with every checkout AJAX call — and
@@ -436,6 +427,33 @@ SecRule REQUEST_URI "@contains wc-ajax=" "id:9599300,phase:1,pass,nolog,ctl:rule
 # never crossing into a deeper path or the query string.
 SecRule REQUEST_URI "@rx ^(/[^/?]+)?/lib/tpl/sprintdoc/svg\.php" "id:9599310,phase:1,pass,nolog,chain"
     SecRule REQUEST_URI "!@rx (?:^|/)\.\.(?:[/;?#]|$)" "t:none,t:urlDecodeUni,t:urlDecodeUni,ctl:ruleRemoveById=932120"
+`
+}
+
+// CRSPluginAfterPath is the jabali-owned CRS "after" plugin file.
+// crowdsecurity/crs loads crs-plugins/*/*-after.conf LAST, after every
+// REQUEST-9xx rule is defined, so a config-time SecRuleUpdateTargetById there
+// has a rule to update. In the before file the same directive runs before the
+// rule exists and does nothing.
+const CRSPluginAfterPath = "/var/lib/crowdsec/data/crs-plugins/jabali/jabali-after.conf"
+
+// CRSPluginAfter returns the body of the jabali CRS "after" plugin: targets a
+// CRS rule should not inspect, removed from that one rule only. Each line
+// stays as narrow as CRS's own exclusions (932230 already skips the __utm
+// analytics cookies). Verified on CrowdSec 1.8.2: the WooCommerce cookie
+// passes, the same value in any other cookie is still blocked by 932230, and
+// a command inside an sbjs_ cookie is still blocked by the other RCE rules.
+func CRSPluginAfter() string {
+	return `# Managed by jabali — CRS "after" plugin. DO NOT hand-edit.
+# Written by ` + "`jabali appsec render-config`" + ` and by jabali-agent at start.
+# Loaded by crowdsecurity/crs via the crs-plugins/*/*-after.conf glob, after the
+# CRS rules, so SecRuleUpdateTargetById finds the rule it narrows.
+#
+# WooCommerce (8.5+) Order Attribution sets the sourcebuster cookies sbjs_* on
+# every visitor, in the form "typ=typein|||src=(direct)|||...|||id=(none)". 932230
+# (Unix command injection, 2-3 chars) reads "|id" as a command, so a WooCommerce
+# shop's visitors were blocked. Only 932230 stops reading those cookies.
+SecRuleUpdateTargetById 932230 "!REQUEST_COOKIES:/^sbjs_/"
 `
 }
 
@@ -475,16 +493,17 @@ func Render(o Opts) string {
 	// an opaque "403 CrowdSec Access Forbidden". The 10 MB default surfaced
 	// once the DB-restore chunk size was bumped to 80 MB (#1394); it also bit
 	// every other big-body panel route. Switch the oversize behaviour from
-	// "drop" to "partial": the first 10 MB is still inspected (WAF attacks
-	// live in the first bytes, and the inspection cost stays bounded — we do
-	// NOT raise max_body_size), but an oversized body is then PASSED instead
+	// "drop" to "partial": the first MaxBodyBytes are still inspected (WAF
+	// attacks live in the first bytes, and the inspection cost stays bounded —
+	// see MaxBodyBytes), but an oversized body is then PASSED instead
 	// of blocked. This is engine-wide (the AppSec listener is shared by every
 	// vhost), which is the deliberate tradeoff: no vhost blocks purely on
-	// body size, all vhosts keep full inspection of the first 10 MB. Set via
+	// body size, all vhosts keep full inspection of the first MaxBodyBytes. Set via
 	// the on_load hook (the supported mechanism — max_body_size /
 	// body_size_exceeded_action are not plain AppsecConfig fields).
 	b.WriteString("on_load:\n")
 	b.WriteString(" - apply:\n")
+	b.WriteString("    - SetMaxBodySize(" + strconv.Itoa(MaxBodyBytes) + ")\n")
 	b.WriteString("    - SetBodySizeExceededAction(\"partial\")\n")
 
 	b.WriteString("inband_rules:\n")
@@ -728,6 +747,7 @@ func RenderAcquis(o Opts) string {
 	b.WriteString("labels:\n")
 	b.WriteString("  type: appsec\n")
 	b.WriteString("listen_addr: " + AppsecListenAddr + "\n")
+	b.WriteString("routines: " + strconv.Itoa(AppsecRoutines()) + "\n")
 	b.WriteString("source: appsec\n")
 	return b.String()
 }

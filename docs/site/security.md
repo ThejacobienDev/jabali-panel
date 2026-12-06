@@ -15,6 +15,7 @@ UFW is **demoted**: only port-open/port-close baseline. Old `ufw deny from <ip>`
 
 CrowdSec extensions:
 - **Per-IP allowlists** — admin-managed, persists across CrowdSec restarts.
+- **Login IPs are never banned** — after a successful admin panel login or root SSH login, CrowdSec does not ban the source IP for the configured window (default 7 days, refreshed on activity). The IP is not allowlisted: the AppSec WAF still inspects its requests, and bans from the community blocklist or added by hand still apply. Loopback, link-local and 100.64.0.0/10 addresses are skipped. Admin → Security → CrowdSec → "Never ban login IPs" lists the IPs, removes one, sets the window, or switches it off (which empties the list).
 - **Per-scenario override** — change a scenario's severity / leakspeed / capacity at admin level.
 - **Alert routing** — a burst of new bans fires the `crowdsec.ban.spike` notification.
 
@@ -135,6 +136,21 @@ or the bot-detection challenge.
     new config is checked with `crowdsec -t` before the reload.
   - If no installed rule has the name, the exclusion is saved and the card says
     it does nothing until a rule of that name is installed.
+- **Only for logged-in WordPress saves** limits an exclusion by rule id to POST
+  requests that carry a WordPress login cookie (`wordpress_logged_in_…`). Use
+  it when an editor's save is blocked because the content is HTML, such as an
+  Elementor page or an ACF options page (`/wp-admin/admin-ajax.php`,
+  `/wp-admin/admin.php`, `/wp-admin/post.php`). Other requests to the path
+  are still checked by the rule. The WAF checks only the cookie's name
+  (`wordpress_logged_in_*`), not that the login is real, so anyone can send
+  one: this narrows the exclusion but is not a login check. Keep the path as
+  narrow as the block. On the CLI it is `--wp-login-only`. It cannot be used
+  with a rule name.
+  - It suits XSS rules (941…), which an editor's HTML trips. For an SQL
+    injection (942…), command execution (932…), PHP (933…) or generic
+    injection (934…) rule, the exclusion is saved but the CLI, the API and
+    the card warn: anyone who adds the cookie gets past that rule. Allowlist
+    the editors' IP addresses instead (`jabali crowdsec allowlists add`).
 - A row tagged with an app name is managed for that app's install:
   - **Flarum**: rule 920450 on the forum's API path. Removing it
     works, but the next change to that forum or `jabali appsec flarum-sync`
@@ -150,6 +166,12 @@ or the bot-detection challenge.
 The same data is on the CLI: `jabali appsec explain` and
 `jabali appsec exclusion add|list|rm`. The CLI stores the row only; run
 `jabali appsec render-config --reconcile --reload` to apply it.
+
+WooCommerce shops (8.5 and later) set Order Attribution cookies named
+`sbjs_…` on every visitor. Their value contains `|||id=(none)`, which CRS rule
+932230 (Unix command injection) reads as a command. Rule 932230 does not check
+cookies named `sbjs_…`, on every server. It still checks every other cookie,
+and every other rule still checks the `sbjs_…` cookies.
 
 ## AppArmor
 
@@ -204,6 +226,14 @@ tenant's outbound DB connection is failing rather than guessing.
 To allow a legitimate external DB, add the port (and optionally the destination
 CIDR) to that user's egress allowlist under **Users → Edit → Egress**. Prefer a
 CIDR-scoped rule (the specific DB host) over opening the port to `0.0.0.0/0`.
+
+**FTP needs no egress entry.** An FTP session runs as its user, so the directory
+listings and files it sends back over a passive data connection leave from that
+user's socket. Replies sent from vsftpd's passive ports (40000-40100) to a client
+that connected in are allowed; a connection the user opens is still checked
+against the allowlist. Earlier releases dropped those replies, so FTP logged in
+and then timed out on the first listing. An `0.0.0.0/0` entry added to work
+around that lets the user's processes connect to any IPv4 address on any port, and can be removed.
 
 Admin overrides per-user under Users → Edit → Egress.
 

@@ -71,7 +71,7 @@ func writeUserdata(t *testing.T, versions map[string]string) *ParsedTarball {
 // userdata file. Before the fix this returned an empty map.
 func TestDetectPHPVersionsPerDomain_ReadsPlainUserdataNotFPMYaml(t *testing.T) {
 	parsed := writeUserdata(t, map[string]string{
-		"otzma-p.co.il":    "ea-php74",
+		"example-g.co.il":  "ea-php74",
 		"old.arizot-e.com": "ea-php81",
 		"third.example":    "ea-php74",
 	})
@@ -79,7 +79,7 @@ func TestDetectPHPVersionsPerDomain_ReadsPlainUserdataNotFPMYaml(t *testing.T) {
 	got := detectPHPVersionsPerDomain(parsed)
 
 	want := map[string][]string{
-		"7.4": {"otzma-p.co.il", "third.example"},
+		"7.4": {"example-g.co.il", "third.example"},
 		"8.1": {"old.arizot-e.com"},
 	}
 	if !reflect.DeepEqual(got, want) {
@@ -188,5 +188,23 @@ func TestNormalisePHPVersion_CpanelForms(t *testing.T) {
 		if got := normalisePHPVersion(in); got != want {
 			t.Errorf("normalisePHPVersion(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// The Plesk pull writes only userdata/<domain> with a dotted `phpversion: X.Y`
+// (from the plesk-phpXY-* handler) under cpmove-<slug>, with no main file and
+// no sidecars. That alone must give each domain its source version.
+func TestDetectPHPVersionsPerDomain_PleskPullLayout(t *testing.T) {
+	extract := t.TempDir()
+	root := filepath.Join(extract, "cpmove-example_co_il", "userdata")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "example.co.il"), []byte("phpversion: 8.3\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got := detectPHPVersionsPerDomain(&ParsedTarball{ExtractDir: extract, SourceUser: "example_co_il"})
+	if want := map[string][]string{"8.3": {"example.co.il"}}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %#v, want %#v", got, want)
 	}
 }

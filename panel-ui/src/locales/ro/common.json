@@ -789,6 +789,15 @@
     "fpm_workers": "",
     "modifying_php_versions_can_cause_server_down": "",
     "php_version": "",
+    "set_default_move_existing": "Mută și cele {{accounts}} conturi care folosesc acum PHP {{from}} pe PHP {{version}}. Domeniile cu propria versiune PHP nu se schimbă.",
+    "set_default_moved": "PHP {{version}} este acum implicit. Au fost mutate {{accounts}} conturi.",
+    "set_default_ok": "Setează implicit",
+    "set_default_skipped": "{{accounts}} conturi nu au fost mutate: {{list}}",
+    "set_default_title": "Setezi PHP {{version}} ca implicit?",
+    "skip_reason_no_linux_account": "fără cont Linux",
+    "skip_reason_suspended": "suspendat",
+    "skip_reason_user_not_found": "proprietar inexistent",
+    "skip_reason_version_pool_exists": "are deja un pool separat pe această versiune",
     "status": "Stare",
     "uninstalling_php_versions_may_break_websites": ""
   },
@@ -805,7 +814,7 @@
     "php_version": "",
     "process_idle_timeout_seconds": "",
     "process_mode": "",
-    "request_terminate_timeout_seconds_0_no_limit": "",
+    "request_terminate_timeout_seconds_0_default": "",
     "select_process_manager_mode": "",
     "start_servers_dynamic": "",
     "value": "Valoare"
@@ -1119,6 +1128,8 @@
     "custom_http_directives": "",
     "evict_entries_not_accessed_within_this_windo": "",
     "gzip_compression": "",
+    "post_quantum_tls": "TLS post-cuantic (ML-KEM)",
+    "post_quantum_tls_tip": "Schimbul de chei hibrid post-cuantic (X25519MLKEM768) pentru site-uri și panou. Browserele care îl acceptă îl folosesc; celelalte clienți și proxy-uri păstrează schimbul clasic. Serverele al căror OpenSSL nu îl acceptă rămân pe clasic. Dezactivați-l dacă un proxy din fața site-urilor nu se poate conecta.",
     "keepalive_timeout": "",
     "largest_request_body_nginx_accepts_before_41": "",
     "max_upload_size_client_max_body_size": "",
@@ -1185,6 +1196,16 @@
   },
   "webmailtogglecard": {
     "webmail": ""
+  },
+  "exchangecard": {
+    "title": "Exchange (Outlook, ActiveSync)",
+    "help": "Ce activează Exchange",
+    "tip": "Activează protocoalele Exchange ale Stalwart pe fiecare mail.<domain>: MAPI over HTTP pentru Outlook clasic pe Windows, EWS pentru Outlook pe Mac și Apple Mail, ActiveSync pentru telefoane și autodiscover Exchange, ca aceste aplicații să se configureze singure. Noul Outlook pentru Windows nu se conectează. Căsuțele cu autentificare în doi pași au nevoie de o parolă de aplicație în aceste aplicații.",
+    "description": "Permite Outlook și telefoanelor să folosească e-mailul, calendarele și contactele în modul Exchange, pe toate domeniile de e-mail ale acestui server. Dezactivat implicit; dezactivarea închide din nou aceste puncte de acces.",
+    "turned_on": "Exchange activat. Domeniile de e-mail îl servesc în cel mult un minut.",
+    "turned_off": "Exchange dezactivat.",
+    "save_failed": "Setarea Exchange nu a putut fi actualizată",
+    "load_failed": "Setarea Exchange nu a putut fi încărcată"
   },
   "sslmanagerpage": {
     "domain_certificates": ""

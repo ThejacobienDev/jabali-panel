@@ -17,6 +17,7 @@ import { getSSLTag } from "../../../../utils/sslState";
 import { daysUntil } from "../../../../components/ssl/sslHealth";
 import { SSLCertViewModal } from "../../../../components/ssl/SSLCertViewModal";
 import type { Domain } from "../../../../components/domains/types";
+import { ReverseProxyPortControl } from "../../../../components/domains/ReverseProxyPortControl";
 
 const stripHomePrefix = (path: string): string => {
   if (path.startsWith("/home/")) {
@@ -29,11 +30,11 @@ const stripHomePrefix = (path: string): string => {
 export const OverviewTab = ({ domain }: { domain: Domain }) => {
   const qc = useQueryClient();
   const navigate = useNavigate();
-  const [busy, setBusy] = useState<null | "preview" | "bot" | "delegation" | "ai">(null);
+  const [busy, setBusy] = useState<null | "preview" | "bot" | "delegation" | "ai" | "www" | "wwwredirect">(null);
   const [viewCert, setViewCert] = useState(false);
 
   const patch = async (
-    field: "preview" | "bot" | "delegation" | "ai",
+    field: "preview" | "bot" | "delegation" | "ai" | "www" | "wwwredirect",
     body: Record<string, unknown>,
     success: string,
     errorPrefix: string,
@@ -91,6 +92,27 @@ export const OverviewTab = ({ domain }: { domain: Domain }) => {
 
   // Refuses (403) the AI crawlers and assistants that name themselves in the
   // User-Agent header. Search engines are not on the list.
+  const toggleWWW = (next: boolean) =>
+    patch(
+      "www",
+      { create_www: next },
+      next
+        ? `www.${domain.name} will be added to the certificate once it points at this server`
+        : `www.${domain.name} will be left out of the next certificate`,
+      "Failed to change www",
+    );
+
+  // GH #2591: www.<name> answers 301 to <name>, keeping path and query.
+  const toggleRedirectWWW = (next: boolean) =>
+    patch(
+      "wwwredirect",
+      { redirect_www: next },
+      next
+        ? `www.${domain.name} now redirects to ${domain.name} — live within a minute`
+        : `www.${domain.name} serves the site again`,
+      "Failed to change the www redirect",
+    );
+
   const toggleAICrawlers = (next: boolean) =>
     patch(
       "ai",
@@ -136,7 +158,11 @@ export const OverviewTab = ({ domain }: { domain: Domain }) => {
         </Descriptions.Item>
         {domain.reverse_proxy_port ? (
           <Descriptions.Item label="Reverse proxy">
-            <Typography.Text>Port {domain.reverse_proxy_port}</Typography.Text>
+            <ReverseProxyPortControl
+              domainId={domain.id}
+              domainName={domain.name}
+              port={domain.reverse_proxy_port}
+            />
           </Descriptions.Item>
         ) : null}
         {domain.temp_url_enabled && domain.temp_url ? (
@@ -163,6 +189,42 @@ export const OverviewTab = ({ domain }: { domain: Domain }) => {
             </Typography.Paragraph>
           </div>
         </Space>
+
+        {!domain.web_disabled && !domain.name.startsWith("www.") ? (
+          <Space align="center">
+            <Switch
+              checked={!!domain.create_www}
+              loading={busy === "www"}
+              onChange={toggleWWW}
+              aria-label="www address"
+            />
+            <div>
+              <Typography.Text strong>www.{domain.name}</Typography.Text>
+              <Typography.Paragraph type="secondary" style={{ margin: 0, fontSize: 13 }}>
+                Include www.{domain.name} in the site&apos;s certificate. Turning it on also adds a
+                www record when this server hosts the DNS.
+              </Typography.Paragraph>
+            </div>
+          </Space>
+        ) : null}
+
+        {!domain.web_disabled && !domain.name.startsWith("www.") ? (
+          <Space align="center">
+            <Switch
+              checked={!!domain.redirect_www}
+              loading={busy === "wwwredirect"}
+              onChange={toggleRedirectWWW}
+              aria-label={`Redirect www.${domain.name} to ${domain.name}`}
+            />
+            <div>
+              <Typography.Text strong>Redirect www.{domain.name} to {domain.name}</Typography.Text>
+              <Typography.Paragraph type="secondary" style={{ margin: 0, fontSize: 13 }}>
+                A permanent (301) redirect that keeps the path and query string, so search
+                engines index one name.
+              </Typography.Paragraph>
+            </div>
+          </Space>
+        ) : null}
 
         <Space align="center">
           <Switch

@@ -298,7 +298,7 @@ func TestPerUserFPMConfig(t *testing.T) {
 	os.Setenv("JABALI_FPM_CONFIG_ROOT", filepath.Join(tmpDir, "fpm"))
 	defer os.Unsetenv("JABALI_FPM_CONFIG_ROOT")
 
-	if err := writePerUserFPMConfig("testuser", "8.5"); err != nil {
+	if err := writePerUserFPMConfig("testuser", "8.5", 20); err != nil {
 		t.Fatalf("writePerUserFPMConfig failed: %v", err)
 	}
 
@@ -321,6 +321,20 @@ func TestPerUserFPMConfig(t *testing.T) {
 	}
 	if !strings.Contains(contentStr, "include=/etc/php/8.5/fpm/pool.d/jabali-testuser.conf") {
 		t.Errorf("config missing include directive")
+	}
+	// GH #2680: without it a reload (USR2) left in-flight requests hanging.
+	if !strings.Contains(contentStr, "\nprocess_control_timeout = 10s\n") {
+		t.Errorf("config missing process_control_timeout = 10s:\n%s", contentStr)
+	}
+	// GH #2680: the account total is the master-wide cap.
+	if !strings.Contains(contentStr, "\nprocess.max = 20\n") {
+		t.Errorf("config missing process.max = 20:\n%s", contentStr)
+	}
+	if err := writePerUserFPMConfig("testuser", "8.5", 0); err != nil {
+		t.Fatalf("writePerUserFPMConfig(0) failed: %v", err)
+	}
+	if b, _ := os.ReadFile(confPath); strings.Contains(string(b), "process.max") {
+		t.Errorf("process.max must be omitted when the cap is 0:\n%s", b)
 	}
 }
 
@@ -374,7 +388,7 @@ func TestPoolHelpersSlugKeyed(t *testing.T) {
 	const slug = "alice-php8.2"
 
 	// Per-master FPM config keyed by slug.
-	if err := writePerUserFPMConfig(slug, "8.2"); err != nil {
+	if err := writePerUserFPMConfig(slug, "8.2", 0); err != nil {
 		t.Fatalf("writePerUserFPMConfig: %v", err)
 	}
 	conf, err := os.ReadFile(filepath.Join(tmp, "fpm", slug+".conf"))
@@ -440,5 +454,30 @@ func TestPoolApplyRejectsControlCharInAdminValue(t *testing.T) {
 	if err := validatePoolIniOverrides([]KV{{Name: "memory_limit", Value: "256M"}, {Name: "date.timezone", Value: "Europe/Berlin"}},
 		[]KV{{Name: "log_errors", Value: "off"}}); err != nil {
 		t.Fatalf("clean overrides refused: %v", err)
+	}
+}
+
+// Decision 6 / section 1: apply accepts a dedicated slug only for its owner,
+// and accepts the widened length (32-char user + -php10.10 + -s<ULID>).
+func TestPoolApplyDedicatedSlugOwnership(t *testing.T) {
+	mk := func(user, slug string) error {
+		raw, _ := json.Marshal(phpPoolApplyParams{
+			Username: user, PHPVersion: "8.4", Slug: slug, PmMode: "ondemand",
+			PmMaxChildren: 4, ProcessIdleTimeoutSeconds: 60,
+		})
+		_, err := phpPoolApplyHandler(context.Background(), raw)
+		return err
+	}
+	if err := mk("alice", "bob-s"+dedUlid); err == nil {
+		t.Fatal("apply accepted bob's dedicated slug for alice")
+	} else if ae, ok := err.(*agentwire.AgentError); !ok || ae.Code != agentwire.CodeInvalidArgument {
+		t.Fatalf("foreign slug: want InvalidArgument, got %v", err)
+	}
+	long := "abcdefghijklmnopqrstuvwxyz012345" // 32 chars
+	if len(long) != 32 {
+		t.Fatal("fixture length")
+	}
+	if !phpPoolSlugRegex.MatchString(long + "-php10.10-s" + dedUlid) {
+		t.Fatal("69-char dedicated slug rejected by phpPoolSlugRegex")
 	}
 }

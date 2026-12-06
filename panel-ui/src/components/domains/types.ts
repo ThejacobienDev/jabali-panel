@@ -34,6 +34,14 @@ export type DomainApplicationSummary = {
   subdirectory: string;
 };
 
+// GH #1625: one web alias as the domains list carries it. The cert state and
+// the TXT record come from GET /domains/:id/aliases.
+export type DomainAliasSummary = {
+  id: string;
+  hostname: string;
+  ownership_status: string;
+};
+
 export type Domain = {
   id: string;
   user_id: string;
@@ -77,15 +85,23 @@ export type Domain = {
   // for the tenant Web Domains Application column. Absent (never null) when the
   // domain has none or the module is unwired; ordered docroot-first.
   applications?: DomainApplicationSummary[];
+  // GH #1625: the domain's web aliases, on list rows only. Absent (never null)
+  // when it has none.
+  aliases?: DomainAliasSummary[];
   // Shared across both audiences.
   bytes_30d?: number;
   temp_url_enabled?: boolean;
   temp_url?: string | null;
+  // www.<domain> goes into the certificate (switching it on also adds the www
+  // record to a zone this server hosts). The site answers on www either way.
+  create_www?: boolean;
   bot_challenge_include?: boolean;
   // The vhost refuses (403) AI crawlers that name themselves.
   block_ai_crawlers?: boolean;
+  redirect_www?: boolean; // GH #2591: www.<name> answers 301 to <name>
   // Per visitor IP; 0 = off. Admin-only to change.
   rate_limit_rps?: number;
+  php_max_children?: number | null; // GH #2680 — admin per-domain PHP worker cap; null = package default
   connection_limit?: number;
   // GH #1812: the owner lets other accounts create subdomains under this domain.
   allow_subdomain_delegation?: boolean;
@@ -106,7 +122,15 @@ export type Domain = {
   redirect_all_to?: string | null;
   redirect_all_type?: string | null;
   page_redirects?:
-    | { source: string; destination: string; type: "301" | "302" | "307" | "308" }[]
+    | {
+        source: string;
+        destination: string;
+        type: "301" | "302" | "303" | "307" | "308";
+        active?: boolean;
+        wildcard?: boolean;
+        keep_query?: boolean;
+        trailing_slash?: boolean;
+      }[]
     | null;
   index_priority?:
     | "html_first"
@@ -135,3 +159,12 @@ export const serviceBadge = (
   }
   return null;
 };
+
+// mailHostedElsewhere mirrors models.MailHostedElsewhere: mail is off, or it
+// is with another provider. Such a domain can only have send-only accounts
+// (#2491). Pass a tenant domain row: the admin list doesn't send
+// email_enabled, and a missing flag reads as mail off.
+export const mailHostedElsewhere = (
+  d: Pick<Domain, "email_enabled" | "mail_provider">,
+): boolean =>
+  !d.email_enabled || (!!d.mail_provider && d.mail_provider !== "jabali");

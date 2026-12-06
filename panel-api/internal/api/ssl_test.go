@@ -53,6 +53,10 @@ func (m *MockSSLCertificateRepository) SetIssueMethod(ctx context.Context, id, m
 	return nil
 }
 
+func (m *MockSSLCertificateRepository) UpdateInstalled(ctx context.Context, cert *models.SSLCertificate) error {
+	return nil
+}
+
 func (m *MockSSLCertificateRepository) UpdateAfterIssuance(ctx context.Context, id string, issuedAt, expiresAt time.Time, certPath, keyPath string) error {
 	args := m.Called(ctx, id, issuedAt, expiresAt, certPath, keyPath)
 	return args.Error(0)
@@ -253,6 +257,11 @@ func (m *MockDomainRepository) UpdateMailProvider(_ context.Context, _ string, _
 	return nil
 }
 
+func (m *MockDomainRepository) UpdateDKIMPublicKeys(ctx context.Context, id string, ed25519, rsa *string) error {
+	args := m.Called(ctx, id, ed25519, rsa)
+	return args.Error(0)
+}
+
 func (m *MockDomainRepository) UpdateEmailState(ctx context.Context, id string, state repository.DomainEmailState) error {
 	args := m.Called(ctx, id, state)
 	return args.Error(0)
@@ -300,6 +309,8 @@ func (m *MockDomainRepository) UpdateCacheEnabled(ctx context.Context, id string
 	args := m.Called(ctx, id, enabled)
 	return args.Error(0)
 }
+
+func (m *MockDomainRepository) UpdateCreateWWW(_ context.Context, _ string, _ bool) error { return nil }
 
 func (m *MockDomainRepository) UpdateCachePath(_ context.Context, _, _ string) error    { return nil }
 func (m *MockDomainRepository) UpdateCacheTTL(_ context.Context, _ string, _ int) error { return nil }
@@ -913,6 +924,18 @@ func (m *MockSSLCertificateRepository) ResetForRetry(ctx context.Context, id str
 func (m *MockDomainRepository) RewriteDocRootPrefix(context.Context, string, string, string) (int64, error) {
 	return 0, nil
 }
+func (*MockDomainRepository) SetReverseProxyPort(context.Context, string, int) error { return nil }
 func (r *MockDomainRepository) TransferOwner(context.Context, string, string, string) error {
 	return nil
+}
+
+func (m *MockDomainRepository) SetPHPMaxChildren(context.Context, string, *uint32) error { return nil }
+
+// SetPHPDedicated: fake for the GH #2680 phase 2 repo method.
+func (x *MockDomainRepository) SetPHPDedicated(context.Context, string, bool, *uint32) error {
+	return nil
+}
+func (*MockDomainRepository) SetWafDetect(context.Context, string, bool) error { return nil }
+func (*MockDomainRepository) ListWafDetectNames(context.Context) ([]string, error) {
+	return nil, nil
 }

@@ -38,6 +38,7 @@ import (
 // 503 instead of 404 so the caller can distinguish "feature off" from
 // "no rows".
 type AutomationConfig struct {
+	AppSecSync       func(ctx context.Context, name string) error
 	AutomationTokens repository.AutomationTokenRepository
 	Key              *ssokey.Key
 	// Redis is the M44 replay-defense store. Required in production
@@ -48,6 +49,10 @@ type AutomationConfig struct {
 	Domains      repository.DomainRepository
 	Users        repository.UserRepository
 	Applications repository.ApplicationInstallRepository
+	// DNS shares the panel DNS record operations. Nil leaves all DNS routes unmounted.
+	DNS *DNSHandlerConfig
+	// SSL shares the panel certificate operations. Nil leaves SSL routes unmounted.
+	SSL *SSLHandlerConfig
 	// Agent powers the read:status metrics endpoint (JAB-75) — reuses the
 	// M31 system.* collectors so a fleet monitor gets the same data the admin
 	// Server Status page shows. Nil → /status stays the bare healthy stub.
@@ -107,6 +112,11 @@ type AutomationConfig struct {
 	// API keys at once (mailcreds.Sweeper). Optional: nil leaves it to the
 	// reconciler's next tick.
 	MailCredentials userops.MailCredentialSweeper
+
+	// CronJobs and PythonApps: a suspension takes the account's cron timers
+	// off and stops its apps at once, as the admin API does.
+	CronJobs   repository.CronJobRepository
+	PythonApps repository.PythonAppRepository
 }
 
 // AutomationLimitsReconciler applies the limits for a single billing account.
@@ -145,27 +155,7 @@ func RegisterAutomation(rg *gin.RouterGroup, cfg AutomationConfig) {
 
 	if cfg.Domains != nil {
 		registerYPanelOrderNamespaceRead(g, cfg)
-		g.GET("/domains", middleware.RequireScope("read:domains"), func(c *gin.Context) {
-			ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
-			defer cancel()
-			rows, _, err := cfg.Domains.List(ctx, repository.ListOptions{
-				Limit: 200,
-			})
-			if err != nil {
-				c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
-				return
-			}
-			out := make([]map[string]any, 0, len(rows))
-			for _, d := range rows {
-				out = append(out, map[string]any{
-					"id":         d.ID,
-					"name":       d.Name,
-					"user_id":    d.UserID,
-					"is_enabled": d.IsEnabled,
-				})
-			}
-			c.JSON(http.StatusOK, gin.H{"data": out, "total": len(out)})
-		})
+		g.GET("/domains", middleware.RequireScope("read:domains"), automationDomainsList(cfg.Domains))
 	}
 
 	if cfg.Users != nil {
@@ -826,5 +816,34 @@ func serviceHealthStatus(active string) string {
 		return "degraded"
 	default: // inactive, dead, unknown
 		return "stopped"
+	}
+}
+
+// automationDomainsList answers GET /automation/domains. Each row carries the
+// name's ownership state, so a caller can see a pending domain and the TXT
+// record that proves it (GH #1816).
+func automationDomainsList(domains repository.DomainRepository) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
+		defer cancel()
+		rows, _, err := domains.List(ctx, repository.ListOptions{
+			Limit: 200,
+		})
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
+			return
+		}
+		out := make([]map[string]any, 0, len(rows))
+		for i := range rows {
+			d := &rows[i]
+			out = append(out, map[string]any{
+				"id":         d.ID,
+				"name":       d.Name,
+				"user_id":    d.UserID,
+				"is_enabled": d.IsEnabled,
+				"ownership":  domainOwnershipView(d),
+			})
+		}
+		c.JSON(http.StatusOK, gin.H{"data": out, "total": len(out)})
 	}
 }

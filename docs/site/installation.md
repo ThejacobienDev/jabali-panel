@@ -2,9 +2,8 @@
 
 ## Supported platforms
 
-- **Debian 13 (Trixie)** — primary, fully tested.
-- **Ubuntu 24.04 (Noble)** — supported. The installer detects Ubuntu and takes PHP from the ondrej/php PPA instead of packages.sury.org, and Docker from Docker's Ubuntu repository.
-- Other Debian and Ubuntu releases are not supported. The installer doesn't check the release number, so check it before you install; on any other Linux distribution it warns and continues.
+- **Debian 13 (Trixie)** is the only supported platform. A fresh install on anything else (Ubuntu, Debian 12, another distribution) stops before it changes anything.
+- **Ubuntu 24.04** was supported until December 2026. A server already installed on it keeps receiving updates, but it is no longer tested. Move its accounts to a Debian 13 server.
 
 ## Requirements
 
@@ -14,9 +13,11 @@
 | Disk | 20 GB | 40 GB+ SSD |
 | CPU | 1 vCPU | 2 vCPU+ |
 | Network | Public IPv4, ports 22/25/53/80/443/465/587/993/995 open | + outbound 53/udp+tcp |
-| OS | Debian 13 or Ubuntu 24.04, fresh install | — |
+| OS | Debian 13, fresh install | — |
 
-The RAM guidance matches cPanel: **2 GB is the minimum, 4 GB is recommended.** The installer builds the panel (SPA + Go binaries) on the box, so on a ≤4 GB host it provisions a swap file and caps the build's memory (RAM-aware V8 heap + serialized `go build`) so compiling doesn't get OOM-killed — on 2 GB the build is slower but completes. Baseline services (MariaDB, CrowdSec) auto-size down on small hosts; on a very tight 2 GB box you can install without the `security` module to drop CrowdSec's ~500 MB WAF engine.
+Before it changes anything, a fresh install checks the server: it stops when `/` or `/var` has less than 10 GB free, and warns when RAM is well under 2 GB.
+
+The RAM guidance matches cPanel: **2 GB is the minimum, 4 GB is recommended.** The installer builds the panel (SPA + Go binaries) on the box, so on a ≤4 GB host it provisions a swap file of up to 2 GB (smaller when the disk is tight, so 8 GB stays free; none when it can't) and caps the build's memory (RAM-aware V8 heap + serialized `go build`) so compiling doesn't get OOM-killed — on 2 GB the build is slower but completes. Baseline services (MariaDB, CrowdSec) auto-size down on small hosts; on a very tight 2 GB box you can install without the `security` module to drop CrowdSec's ~500 MB WAF engine.
 
 If outbound `:53/udp` is blocked (some labs), set `JABALI_DNS_FORWARDER=<a-reachable-resolver>` so the recursor forwards over TCP.
 
@@ -43,6 +44,8 @@ It installs the release's code at the commit the release was built from. On a se
 | `JABALI_DNS_FORWARDER=<ip>` | Force pdns-recursor to forward `.` to this resolver (use when outbound :53/udp is blocked). Installer also rewrites `/etc/resolv.conf` to point at the same IP and masks systemd-resolved. |
 | `JABALI_RELEASE_CHANNEL=development` | Install the newest main build instead of the stable release, and set the server's release channel to development. The default is `stable`. |
 | `JABALI_HOSTNAME=<fqdn>` | The server's hostname, same as `--hostname <fqdn>`; skips the prompt. The installer sets the system hostname to it and uses it for the server's own DNS zone and the panel's primary mail domain. |
+| `JABALI_ADMIN_EMAIL=<email>` | The panel admin's email; skips the prompt. Defaults to `admin@<hostname>`. |
+| `JABALI_ADMIN_USERNAME=<name>` | The panel admin's login username (lowercase letters, digits, `_` and `-`, starting with a letter or `_`, up to 32). Defaults to the admin email's part before the `@`, so `admin`. The installer's configuration screen has the same two fields. |
 | `JABALI_SKIP_*` (various) | Skip individual install steps. Generally avoid — supported only for debugging. |
 
 ## Choosing modules
@@ -91,8 +94,8 @@ If `docker`, `docker_apps` or `postgres` fails to install, the installer warns a
 
 ## What the installer does
 
-1. Verifies root, a Debian or Ubuntu system, no conflicting cPanel/Plesk/CyberPanel install.
-2. Adds Sury PHP repository (PHP 8.1–8.5+) and PackageCloud for CrowdSec.
+1. Verifies root, Debian 13, no conflicting cPanel/Plesk/CyberPanel install.
+2. Adds Sury PHP repository (PHP 8.1–8.6) and PackageCloud for CrowdSec.
 3. **Purges sury-nginx** if present — Jabali uses Debian-native nginx (Sury dropped nginx in 2026; this is defensive).
 4. Installs system packages: nginx, mariadb, php-fpm (all current Sury versions), redis, certbot, restic, ufw. The modules add their own: pdns-server and pdns-recursor for `dns`; Stalwart for `mail`; CrowdSec, Linux Malware Detect (LMD) and YARA-X for `security`, which also sets up the UFW firewall; Docker for `docker`; postgresql for `postgres`.
 5. Installs Kratos, and with `mail` Bulwark (Node SPA bridge), on Unix sockets — no TCP `:4433/:4434/:3000` exposure.

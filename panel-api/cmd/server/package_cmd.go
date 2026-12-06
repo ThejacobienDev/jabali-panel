@@ -102,6 +102,8 @@ type packageCreateFlags struct {
 	gitDeployEnabled                bool // GH #2277; defaults OFF
 	redisKeysPerCall                int  // GH #2165; defaults 500
 
+	webmailBranding bool // GH #2502; defaults OFF
+
 	// GH #1798: per-package egress allowances (default false = DENY).
 	egressSSHOut, egressICMP bool
 	egressSSHOutCIDRs        string
@@ -109,6 +111,7 @@ type packageCreateFlags struct {
 	phpDisabledFunctions     string // GH #1701; "" = flag not given
 
 	fpmMaxChildren, fpmWorkerMemMB uint32
+	fpmSiteMaxChildren             uint32 // GH #2680; 0 = default rule
 	fpmUserCanEdit, fpmAdvanced    bool
 	fpmVersionDefaults             string
 
@@ -159,11 +162,14 @@ func buildPackageFromCreateFlags(f packageCreateFlags) (*models.HostingPackage, 
 		GitDeployEnabled:  f.gitDeployEnabled, // GH #2277: off unless asked
 		RedisKeysPerCall:  f.redisKeysPerCall, // GH #2165; Validate bounds it
 
+		WebmailBrandingEnabled: f.webmailBranding, // GH #2502: off unless asked
+
 		EgressSSHOut:      f.egressSSHOut, // GH #1798
 		EgressSSHOutCIDRs: f.egressSSHOutCIDRs,
 		EgressICMP:        f.egressICMP,
 
 		FpmMaxChildrenCap:  f.fpmMaxChildren,
+		FpmSiteMaxChildren: f.fpmSiteMaxChildren,
 		FpmWorkerMemMb:     f.fpmWorkerMemMB,
 		FpmUserCanEdit:     f.fpmUserCanEdit,
 		FpmAdvancedMode:    f.fpmAdvanced,
@@ -322,9 +328,12 @@ func registerPackageCreateFlags(cmd *cobra.Command, f *packageCreateFlags) {
 	fl.BoolVar(&f.composerEnabled, "composer", false, composerFlagHelp)
 	// GH #2277: off for a new package, like the REST create.
 	fl.BoolVar(&f.gitDeployEnabled, "git-deploy", false, gitDeployFlagHelp)
+	// GH #2502: off for a new package, like the REST create.
+	fl.BoolVar(&f.webmailBranding, "webmail-branding", false, webmailBrandingFlagHelp)
 	// GH #2165: defaults to 500 like the REST create; 0 is not "unlimited".
 	fl.IntVar(&f.redisKeysPerCall, "redis-keys-per-call", models.RedisKeysPerCallDefault, redisKeysPerCallFlagHelp)
 	fl.Uint32Var(&f.fpmMaxChildren, "fpm-max-children", 0, "FPM pm.max_children cap (0=default 20)")
+	fl.Uint32Var(&f.fpmSiteMaxChildren, "fpm-site-max-children", 0, "PHP workers per site (0=default: half the account's workers, at least 2; else 1 to the cap)")
 	fl.Uint32Var(&f.fpmWorkerMemMB, "fpm-worker-mem-mb", 0, "FPM advisory per-worker memory budget in MB (0=default 64)")
 	fl.BoolVar(&f.fpmUserCanEdit, "fpm-user-can-edit", false, "let tenants pick an FPM performance mode")
 	fl.BoolVar(&f.fpmAdvanced, "fpm-advanced", false, "unlock tenant advanced FPM knobs (implies --fpm-user-can-edit)")
@@ -350,6 +359,7 @@ type packageEditFlags struct {
 	backupKinds, backupRetention   string
 
 	fpmMaxChildren, fpmWorkerMemMB                  uint32
+	fpmSiteMaxChildren                              uint32
 	fpmVersionDefaults, dockerAppSlugs, nspawnImage string
 
 	// tri-state toggles.
@@ -360,6 +370,7 @@ type packageEditFlags struct {
 	gitDeployEnabled                              string // GH #2277
 	redisKeysPerCall                              int    // GH #2165
 	scheduledBackups, fpmUserCanEdit, fpmAdvanced string
+	webmailBranding                               string // GH #2502
 	// GH #1798: per-package egress allowances. The two flags are tri-state
 	// (true/false/unset); the CIDR scope is a plain string.
 	egressSSHOut, egressICMP string
@@ -430,6 +441,7 @@ func applyPackageEditFlags(changed func(string) bool, p *models.HostingPackage, 
 	u32("max-backups", &p.MaxBackups, f.maxBackups)
 	u32("max-backup-schedules", &p.MaxBackupSchedules, f.maxBackupSchedules)
 	u32("fpm-max-children", &p.FpmMaxChildrenCap, f.fpmMaxChildren)
+	u32("fpm-site-max-children", &p.FpmSiteMaxChildren, f.fpmSiteMaxChildren)
 	u32("fpm-worker-mem-mb", &p.FpmWorkerMemMb, f.fpmWorkerMemMB)
 	str("fpm-version-defaults", &p.FpmVersionDefaults, f.fpmVersionDefaults)
 	str("docker-app-slugs", &p.DockerAppSlugs, f.dockerAppSlugs)
@@ -460,6 +472,8 @@ func applyPackageEditFlags(changed func(string) bool, p *models.HostingPackage, 
 		p.RedisKeysPerCall = f.redisKeysPerCall
 		dirty = true
 	}
+	// GH #2502
+	tri("webmail-branding", &p.WebmailBrandingEnabled, f.webmailBranding)
 	tri("egress-ssh-out", &p.EgressSSHOut, f.egressSSHOut) // GH #1798
 	tri("egress-icmp", &p.EgressICMP, f.egressICMP)        // GH #1798
 	tri("scheduled-backups", &p.ScheduledBackupsEnabled, f.scheduledBackups)
@@ -547,6 +561,7 @@ func newPackageEditCmd() *cobra.Command {
 			// package must not force a fleet-wide re-render. GH #1701: the list,
 			// not the php_exec flag, so a list edit fans out too.
 			prevDisabledFns := strings.Join(models.EffectivePHPDisabledFunctions(p), ",")
+			prevSiteMaxChildren := p.FpmSiteMaxChildren // GH #2680
 
 			didChange, err := applyPackageEditFlags(cmd.Flags().Changed, p, f)
 			if err != nil {
@@ -593,6 +608,16 @@ func newPackageEditCmd() *cobra.Command {
 					return fmt.Errorf("mark php pools pending after disabled-functions change: %w", ferr)
 				}
 			}
+			// GH #2680: the per-site cap is in each serving pool's file, so mark them pending too.
+			if p.FpmSiteMaxChildren != prevSiteMaxChildren {
+				fanCtx, fanCancel := context.WithTimeout(cmd.Context(), 2*time.Minute)
+				n, ferr := markPackagePHPPoolsPending(fanCtx, userRepo(), repository.NewPHPPoolRepository(sharedDB), p.ID)
+				fanCancel()
+				fmt.Fprintf(os.Stderr, "PHP workers per site set to %d: marked %d serving PHP pool(s) pending; the reconciler re-renders them on its next sweep(s)\n", p.FpmSiteMaxChildren, n)
+				if ferr != nil {
+					return fmt.Errorf("mark php pools pending after site cap change: %w", ferr)
+				}
+			}
 			if jsonOutput {
 				return printJSON(p)
 			}
@@ -633,6 +658,7 @@ func registerPackageEditFlags(cmd *cobra.Command, f *packageEditFlags) {
 	fl.StringVar(&f.backupKinds, "backup-kinds", "", "CSV of allowed backup destination kinds")
 	fl.StringVar(&f.backupRetention, "backup-retention", "", "retention policy at the cap: reject or prune")
 	fl.Uint32Var(&f.fpmMaxChildren, "fpm-max-children", 0, "FPM pm.max_children cap")
+	fl.Uint32Var(&f.fpmSiteMaxChildren, "fpm-site-max-children", 0, "PHP workers per site (0=default rule; else 1 to the cap)")
 	fl.Uint32Var(&f.fpmWorkerMemMB, "fpm-worker-mem-mb", 0, "FPM advisory per-worker memory budget MB")
 	fl.StringVar(&f.fpmVersionDefaults, "fpm-version-defaults", "", "JSON map of per-version FPM defaults")
 	fl.StringVar(&f.dockerAppSlugs, "docker-app-slugs", "", "CSV allowlist of catalog slugs tenants may install")
@@ -645,6 +671,7 @@ func registerPackageEditFlags(cmd *cobra.Command, f *packageEditFlags) {
 	fl.StringVar(&f.websiteSendsEmail, "website-mail", "", "sites may send email with PHP mail() (true/false)") // GH #2056
 	fl.StringVar(&f.composerEnabled, "composer", "", composerFlagHelp+" (true/false)")                          // GH #2276
 	fl.StringVar(&f.gitDeployEnabled, "git-deploy", "", gitDeployFlagHelp+" (true/false)")                      // GH #2277
+	fl.StringVar(&f.webmailBranding, "webmail-branding", "", webmailBrandingFlagHelp+" (true/false)")           // GH #2502
 	fl.IntVar(&f.redisKeysPerCall, "redis-keys-per-call", 0, redisKeysPerCallEditFlagHelp)                      // GH #2165
 	fl.StringVar(&f.egressSSHOut, "egress-ssh-out", "", "allow outbound SSH :22 for enforced tenants (true/false)")
 	fl.StringVar(&f.egressICMP, "egress-icmp", "", "allow outbound ICMP ping for enforced tenants (true/false)")
@@ -822,3 +849,7 @@ const composerFlagHelp = "let users on this package run Composer for their domai
 // gitDeployFlagHelp (GH #2277, ADR-0178): a deployment runs the user's
 // composer.json scripts and deploy hooks in their SSH sandbox.
 const gitDeployFlagHelp = "let users on this package deploy their domains from a Git repository; a deployment runs their own commands in their SSH sandbox, so grant it as you would SSH"
+
+// webmailBrandingFlagHelp (GH #2502): the owner sets the name, logos,
+// favicon and links webmail shows on mail.<domain>.
+const webmailBrandingFlagHelp = "let users on this package brand the webmail of their domains (mail.<domain>): its name, logos, favicon and links"

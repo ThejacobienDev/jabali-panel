@@ -40,3 +40,25 @@ func TestUserLimitsApplyActiveCgroup(t *testing.T) {
 	}
 	check("memory.max", "1073741824")
 }
+
+func TestFallbackVerifiedCgroupRetainsIOFailure(t *testing.T) {
+	dir := t.TempDir()
+	want := limits.EffectiveLimits{IOReadMbps: 20}
+	mismatch := "set-property io: permission denied"
+	if got := fallbackVerifiedCgroup(context.Background(), dir, want, mismatch); got != mismatch {
+		t.Fatalf("IO failure must not be acknowledged or hidden, got %q", got)
+	}
+}
+
+func TestCgroupMismatchDetailsRejectsMissingAndMalformedControllers(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "cpu.max"), []byte("max invalid\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	got := cgroupMismatchDetails(dir, limits.EffectiveLimits{})
+	for _, part := range []string{"cpu.max=", "could not read memory.max", "could not read pids.max"} {
+		if !strings.Contains(got, part) {
+			t.Fatalf("missing diagnostic %q in %q", part, got)
+		}
+	}
+}

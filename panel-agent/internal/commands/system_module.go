@@ -111,7 +111,7 @@ type moduleProbe struct {
 //     from a UI switch is a posture regression with no availability benefit).
 //
 // Disable never purges packages or data (mailbox rows, zones, DBs are kept);
-// re-enabling the module re-starts these units via the idempotent install path.
+// a successful install enables again the ones it left running (enableModuleUnits).
 var moduleDisableUnits = map[string][]string{
 	"mail":     {"jabali-stalwart", "jabali-webmail", "jabali-mailhook"},
 	"security": {"crowdsec", "crowdsec-firewall-bouncer"},
@@ -119,6 +119,14 @@ var moduleDisableUnits = map[string][]string{
 	"quota":    {},       // filesystem feature — no service to stop
 	"ftp":      {"vsftpd"},
 }
+
+// maskOnDisable units are masked as well as disabled when their module is
+// turned off. install.sh and the agent reload or restart crowdsec in many
+// places (every update, every WAF config change), so only a mask keeps
+// Security off (GH #2640); install_module_security unmasks it. The firewall
+// bouncer can't be masked (its unit file is in /etc/systemd/system) and needs
+// crowdsec's API, so its restarts check crowdsec's mask.
+var maskOnDisable = map[string]bool{"crowdsec": true}
 
 var moduleProbes = map[string]moduleProbe{
 	"dns":      {bins: []string{"pdns_server"}, binGlob: []string{"/usr/sbin/pdns_server"}, service: "pdns"},
@@ -252,7 +260,26 @@ func systemModuleInstallHandler(ctx context.Context, raw json.RawMessage) (any, 
 		}
 	}
 	writeModuleInstallRecord(req.Key, moduleInstallRecord{OK: true, FinishedAt: time.Now().UTC().Format(time.RFC3339)})
+	enableModuleUnits(ctx, req.Key)
 	return probeModule(ctx, req.Key), nil
+}
+
+// enableModuleUnits enables for boot the module units the install left
+// running. install.sh restarts some of these units but never re-enables one
+// that is already installed, so Security off then on left crowdsec running but
+// disabled, and off again after a reboot (GH #2640). It starts nothing: a unit
+// the install left stopped stays stopped (jabali-webmail while webmail is off
+// server-wide). Best-effort per unit, as disable is.
+func enableModuleUnits(ctx context.Context, key string) {
+	for _, unit := range moduleDisableUnits[key] {
+		if execCommandContext(ctx, "systemctl", "is-active", "--quiet", unit).Run() != nil {
+			continue
+		}
+		if out, err := execCommandContext(ctx, "systemctl", "enable", unit).CombinedOutput(); err != nil {
+			slog.Warn("system.module.install: unit enable failed",
+				"module", key, "unit", unit, "err", err, "output", strings.TrimSpace(string(out)))
+		}
+	}
 }
 
 // systemModuleDisableHandler stops + disables a module's services when the
@@ -284,6 +311,12 @@ func systemModuleDisableHandler(ctx context.Context, raw json.RawMessage) (any, 
 			// single stubborn unit shouldn't strand the others already stopped.
 			slog.Warn("system.module.disable: unit stop failed",
 				"module", req.Key, "unit", unit, "err", err, "output", strings.TrimSpace(string(out)))
+		}
+		if maskOnDisable[unit] {
+			if out, err := execCommandContext(ctx, "systemctl", "mask", unit).CombinedOutput(); err != nil {
+				slog.Warn("system.module.disable: unit mask failed",
+					"module", req.Key, "unit", unit, "err", err, "output", strings.TrimSpace(string(out)))
+			}
 		}
 	}
 	return probeModule(ctx, req.Key), nil
