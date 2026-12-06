@@ -104,6 +104,14 @@ describe("Automatic Updates applies each change (GH #2221)", () => {
     fireEvent.click(sw);
     await waitFor(() => expect(put).toHaveBeenCalledWith("/admin/updates/autoupdate", expect.objectContaining({ jabali_enabled: false })));
   });
+
+  it("disables an old schedule when saving another managed setting", async () => {
+    store.cfg = { ...initial, self_update_managed: true, jabali_enabled: true };
+    renderPage();
+    expect(await screen.findByText(/saving any setting will switch it off/)).toBeInTheDocument();
+    fireEvent.click(await rowSwitch("Security advisories"));
+    await waitFor(() => expect(put).toHaveBeenCalledWith("/admin/updates/autoupdate", expect.objectContaining({ jabali_enabled: false, security_enabled: false })));
+  });
   it("turning OS security updates off saves it once the risk is confirmed", async () => {
     renderPage();
     fireEvent.click(await rowSwitch("OS security updates"));

@@ -400,15 +400,10 @@ func (h *adminUpdatesHandler) autoupdatePut(c *gin.Context) {
 		return
 	}
 	if yaseirbuild.Managed && body.JabaliEnabled {
-		current, err := h.cfg.Autoupdate.EnsureDefault(c.Request.Context())
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "autoupdate_read"})
-			return
-		}
-		if !current.JabaliEnabled {
-			c.JSON(http.StatusConflict, gin.H{"error": "self_update_managed", "details": "Panel updates require a tested Yaseir release"})
-			return
-		}
+		// Never persist true, including stale concurrent requests after the
+		// schedule was disabled. This check cannot race with another writer.
+		c.JSON(http.StatusConflict, gin.H{"error": "self_update_managed", "details": "Panel updates require a tested Yaseir release"})
+		return
 	}
 	// JAB-353: disabling OS security auto-updates is an intentional, recorded
 	// decision — reject a disable that doesn't carry the acknowledgement so the
@@ -441,6 +436,10 @@ func (h *adminUpdatesHandler) autoupdatePut(c *gin.Context) {
 		return
 	}
 	// The autoupdate reconciler converges this onto the host on its next tick.
-	saved, _ := h.cfg.Autoupdate.Get(c.Request.Context())
+	saved, err := h.cfg.Autoupdate.Get(c.Request.Context())
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "autoupdate_saved_read_failed", "details": "Settings were saved but could not be read back; reload to confirm."})
+		return
+	}
 	c.JSON(http.StatusOK, autoupdateResponse(saved))
 }

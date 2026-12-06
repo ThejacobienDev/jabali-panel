@@ -901,7 +901,7 @@ function AutomaticUpdatesCard() {
   const patch = (p: Partial<AutoupdateConfig>) => {
     if (!cfg) return;
     save.mutate(
-      { ...cfg, ...p },
+      { ...cfg, ...p, ...(cfg.self_update_managed ? { jabali_enabled: false } : {}) },
       {
         onSuccess: () => feedback.message.success("Automatic updates saved"),
         onError: (e) => feedback.message.error(e.message || "save failed"),
@@ -1059,7 +1059,7 @@ function AutomaticUpdatesCard() {
               <div>
                 <Text type="secondary" style={{ fontSize: 12 }}>
                   {cfg.self_update_managed
-                    ? "Yaseir manages panel updates through tested releases. Automatic Jabali self-update cannot run; OS updates remain separate."
+                    ? `Yaseir manages panel updates through tested releases. Automatic Jabali self-update cannot run; OS updates remain separate.${cfg.jabali_enabled ? " A previously configured schedule remains set; saving any setting will switch it off." : ""}`
                     : <>Run <code>jabali update</code> automatically on a schedule.</>}
                 </Text>
               </div>
