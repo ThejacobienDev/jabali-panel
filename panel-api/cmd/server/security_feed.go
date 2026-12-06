@@ -246,6 +246,13 @@ type securityFeedHost struct {
 // processAdvisory takes the actions an advisory still needs and returns the
 // lines to tell the admins. It records what it did in st.
 func processAdvisory(h securityFeedHost, adv securityAdvisory, st *advisoryState) []string {
+	if h.YaseirManaged && adv.Jabali != nil {
+		if pub, err := time.Parse("2006-01-02", adv.Published); err == nil && h.Now().Sub(pub) > securityAdvisoryMaxAge {
+			// Keep the upstream policy of not replaying old OS actions,
+			// including when the state was inherited from another build.
+			st.AptDone = true
+		}
+	}
 	if st.FirstSeen.IsZero() {
 		st.FirstSeen = h.Now()
 		if pub, err := time.Parse("2006-01-02", adv.Published); err == nil && st.FirstSeen.Sub(pub) > securityAdvisoryMaxAge {
