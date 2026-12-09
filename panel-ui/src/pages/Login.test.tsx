@@ -10,6 +10,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { apiClient } from "../apiClient";
+import i18n from "../i18n";
 import * as kratos from "../kratos";
 import { ThemeModeProvider } from "../theme/ThemeModeContext";
 import { LoginPage } from "./Login";
@@ -388,8 +389,9 @@ describe("LoginPage", () => {
 
 // Custom operator branding takes precedence over the default cloud lockup.
 describe("LoginPage branding", () => {
-  afterEach(() => {
+  afterEach(async () => {
     vi.restoreAllMocks();
+    await i18n.changeLanguage("en");
   });
 
   function stubBranding(data: Record<string, unknown>) {
@@ -406,13 +408,16 @@ describe("LoginPage branding", () => {
     expect(screen.getByAltText("Acme").getAttribute("src")).toMatch(/^\/api\/v1\/branding\/logo\/(light|dark)$/);
   });
 
-  it("shows the full Yaseir Cloud logo for the default brand", async () => {
+  it.each([
+    ["en", "yaseir-cloud-logo-en.svg"],
+    ["ar", "yaseir-cloud-logo-ar-v2.svg"],
+  ])("shows the animated Yaseir logo in %s", async (language, filename) => {
+    await i18n.changeLanguage(language);
     stubBranding({ panel_brand_text: "", has_logo_light: false, has_logo_dark: false, panel_hostname: "" });
     renderLogin();
-    expect(await screen.findByRole("heading", { name: "Welcome" })).toBeInTheDocument();
-    expect(screen.getByRole("img", { name: "Yaseir Cloud" })).toHaveAttribute(
+    expect(await screen.findByRole("img", { name: i18n.t("login.cloudBrand") })).toHaveAttribute(
       "src",
-      expect.stringContaining("yaseir-cloud-en.webp"),
+      expect.stringContaining(filename),
     );
   });
 });

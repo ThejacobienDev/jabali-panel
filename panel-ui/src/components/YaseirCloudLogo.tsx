@@ -1,6 +1,6 @@
 import { useTranslation } from "react-i18next";
-import arabicLogo from "../assets/yaseir-cloud-ar.webp";
-import englishLogo from "../assets/yaseir-cloud-en.webp";
+import arabicLogo from "../assets/yaseir-cloud-logo-ar-v2.svg";
+import englishLogo from "../assets/yaseir-cloud-logo-en.svg";
 
 export function isYaseirBrand(name: string) {
   return /^(?:Yaseir(?: Panel| Cloud)?|يسير(?: كلاود)?)?$/i.test(name.trim());

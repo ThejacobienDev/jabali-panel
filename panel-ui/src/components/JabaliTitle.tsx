@@ -12,16 +12,14 @@ import { YaseirCloudLogo, isYaseirBrand } from "./YaseirCloudLogo";
 interface JabaliTitleProps {
   collapsed?: boolean;
   text?: string;
-  /** Show the wordmark next to the logo. Defaults to true.
-   * JabaliHeader passes false below sm so the logo alone keeps the
-   * header readable on xs phones. */
-  showWordmark?: boolean;
+  /** Fit the Yaseir logo next to the navigation button on smaller screens. */
+  compact?: boolean;
 }
 
 export function JabaliTitle({
   collapsed = false,
   text,
-  showWordmark = true,
+  compact = false,
 }: JabaliTitleProps) {
   const { mode } = useThemeMode();
   const { brandText, hasLogoLight, hasLogoDark } = useBranding();
@@ -29,22 +27,30 @@ export function JabaliTitle({
   const src = logoURL(variant, variant === "dark" ? hasLogoDark : hasLogoLight);
   const label = text ?? brandText ?? "Yaseir";
 
-  if (showWordmark && !collapsed && isYaseirBrand(label)) {
+  if (!collapsed && isYaseirBrand(label)) {
     return (
-      <div style={mode === "dark" ? { borderRadius: 6, background: "#fff", padding: "4px 6px" } : undefined}>
-        <YaseirCloudLogo height={36} />
+      <div
+        style={{
+          flexShrink: compact ? 1 : 0,
+          minWidth: 0,
+          ...(mode === "dark" && { borderRadius: 6, background: "#fff", padding: "4px 6px" }),
+        }}
+      >
+        <YaseirCloudLogo height={compact ? 24 : 36} />
       </div>
     );
   }
 
+  if (compact) return null;
+
   return (
-    <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+    <div style={{ display: "flex", alignItems: "center", gap: 12, flexShrink: 0 }}>
       <img
         src={src}
         alt={label || "Yaseir"}
         style={{ height: 32, width: "auto", flexShrink: 0 }}
       />
-      {!collapsed && showWordmark && (
+      {!collapsed && (
         <Typography.Title level={2} style={{ margin: 0 }}>
           {label || "Yaseir"}
         </Typography.Title>
