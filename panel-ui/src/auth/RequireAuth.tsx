@@ -6,7 +6,7 @@
 // the protected layout for ~100ms before the redirect fires.
 import type { ReactNode } from "react";
 import { Navigate, useLocation } from "react-router";
-import { Spin } from "antd";
+import { PageLoader } from "../components/PageLoader";
 
 import { useAuth } from "./AuthContext";
 
@@ -15,18 +15,7 @@ export const RequireAuth = ({ children }: { children: ReactNode }) => {
   const location = useLocation();
 
   if (isLoading) {
-    return (
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          minHeight: "100vh",
-        }}
-      >
-        <Spin size="large" />
-      </div>
-    );
+    return <PageLoader />;
   }
 
   if (!user) {

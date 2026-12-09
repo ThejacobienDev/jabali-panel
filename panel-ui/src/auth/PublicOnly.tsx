@@ -12,25 +12,14 @@
 // honours `post_login_return_to` back to the originating page.
 import type { ReactNode } from "react";
 import { Navigate } from "react-router";
-import { Spin } from "antd";
+import { PageLoader } from "../components/PageLoader";
 
 import { useAuth } from "./AuthContext";
 
 export function PublicOnly({ children }: { children: ReactNode }) {
   const { user, isAdmin, isLoading } = useAuth();
   if (isLoading) {
-    return (
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          minHeight: "100vh",
-        }}
-      >
-        <Spin size="large" />
-      </div>
-    );
+    return <PageLoader />;
   }
   if (user) {
     const hasFlow = new URLSearchParams(window.location.search).has("flow");

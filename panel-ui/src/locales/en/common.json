@@ -1,4 +1,5 @@
 {
+  "pageLoading": "Loading",
   "nav": {
     "admin": {
       "dashboard": "Dashboard",
