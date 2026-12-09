@@ -24,7 +24,6 @@ import { useThemeMode } from "../theme/ThemeModeContext";
 import { useServerCapabilities } from "../hooks/useServerCapabilities";
 import { useNavCounts, navCountForKey } from "../hooks/useNavCounts";
 import { navLabelWithBadge } from "./navBadge";
-import { QuickStartModal } from "./user/QuickStartModal";
 
 const { Sider, Content } = Layout;
 
@@ -292,7 +291,6 @@ export function UserLayout() {
               <RouteBreadcrumb nav={navForCaps} homePath="/jabali-panel/dashboard" homeLabel="Dashboard" />
               <Outlet />
             </BreadcrumbProvider>
-            <QuickStartModal />
           </Content>
           <JabaliFooter />
         </Layout>
