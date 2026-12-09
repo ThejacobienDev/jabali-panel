@@ -111,6 +111,7 @@
   "menu": {
     "profile": "Profile",
     "language": "Language",
+    "source_and_license": "Source and license",
     "sign_out": "Sign out",
     "dark_mode": "Dark mode"
   },

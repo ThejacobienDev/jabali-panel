@@ -344,6 +344,18 @@ export function JabaliHeader({ showMenuButton = false, onMenuClick, searchNav }:
         </div>
       ),
     },
+    {
+      key: "source-and-license",
+      label: (
+        <a
+          href="https://github.com/ThejacobienDev/jabali-panel/tree/codex/yaseir-branding-74"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          {t("menu.source_and_license")}
+        </a>
+      ),
+    },
     { type: "divider" },
     {
       key: "logout",

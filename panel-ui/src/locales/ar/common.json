@@ -95,6 +95,7 @@
   "menu": {
     "profile": "الملف الشخصي",
     "language": "اللغة",
+    "source_and_license": "المصدر والرخصة",
     "sign_out": "تسجيل الخروج"
   },
   "dashboard": {
