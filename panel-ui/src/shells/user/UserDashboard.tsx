@@ -119,7 +119,7 @@ export function UserDashboard() {
           title={t("userdashboard.recent_domains")}
           size="small"
           extra={
-            <Link to="/jabali-panel/domains">
+            <Link to="/yaseir-panel/domains">
               <Button type="primary" size="small">
                 View all
               </Button>
@@ -146,7 +146,7 @@ export function UserDashboard() {
           title={t("userdashboard.recent_mailboxes")}
           size="small"
           extra={
-            <Link to="/jabali-panel/mail/mailboxes">
+            <Link to="/yaseir-panel/mail/mailboxes">
               <Button type="primary" size="small">
                 View all
               </Button>
@@ -179,7 +179,7 @@ export function UserDashboard() {
           title={t("userdashboard.recent_applications")}
           size="small"
           extra={
-            <Link to="/jabali-panel/applications">
+            <Link to="/yaseir-panel/applications">
               <Button type="primary" size="small">
                 View all
               </Button>
@@ -219,7 +219,7 @@ export function UserDashboard() {
           title={t("userdashboard.recent_databases")}
           size="small"
           extra={
-            <Link to="/jabali-panel/databases">
+            <Link to="/yaseir-panel/databases">
               <Button type="primary" size="small">
                 View all
               </Button>
@@ -267,7 +267,7 @@ export function UserDashboard() {
             icon={<GlobalOutlined />}
             iconBg="rgba(146, 84, 222, 0.14)"
             iconColor="#9254de"
-            to="/jabali-panel/domains"
+            to="/yaseir-panel/domains"
           />
         </Col>
         {mailEnabled && (
@@ -278,7 +278,7 @@ export function UserDashboard() {
               icon={<MailOutlined />}
               iconBg="rgba(250, 140, 22, 0.14)"
               iconColor="#fa8c16"
-              to="/jabali-panel/mail/mailboxes"
+              to="/yaseir-panel/mail/mailboxes"
             />
           </Col>
         )}
@@ -289,7 +289,7 @@ export function UserDashboard() {
             icon={<AppstoreOutlined />}
             iconBg="rgba(22, 119, 255, 0.12)"
             iconColor="#1677ff"
-            to="/jabali-panel/applications"
+            to="/yaseir-panel/applications"
           />
         </Col>
         <Col xs={24} sm={12} md={6}>
@@ -299,7 +299,7 @@ export function UserDashboard() {
             icon={<DatabaseOutlined />}
             iconBg="rgba(82, 196, 26, 0.14)"
             iconColor="#52c41a"
-            to="/jabali-panel/databases"
+            to="/yaseir-panel/databases"
           />
         </Col>
       </Row>

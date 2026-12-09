@@ -61,13 +61,13 @@ describe("admin DNSZonesOverviewPage Add DNS Zone (GH #1540)", () => {
 // GH #1920 (johnnyq): a zone's records open inside the DNS section, not on the
 // domain's pages.
 describe("DNSZonesOverviewPage zone links (GH #1920)", () => {
-  it("links a zone to its records under /jabali-admin/dns", () => {
+  it("links a zone to its records under /yaseir-admin/dns", () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={qc}>
         <DNSZonesOverviewPage />
       </QueryClientProvider>,
     );
-    expect(screen.getByText("route:/jabali-admin/dns/d1")).toBeInTheDocument();
+    expect(screen.getByText("route:/yaseir-admin/dns/d1")).toBeInTheDocument();
   });
 });

@@ -1,4 +1,4 @@
-// FileManagerPage — AntD-native file manager for /jabali-panel/files (M11).
+// FileManagerPage — AntD-native file manager for /yaseir-panel/files (M11).
 //
 // Layout:
 //   Breadcrumb + action buttons (top)
@@ -120,6 +120,12 @@ function formatModTime(raw: string): string {
 
 function joinPath(dir: string, name: string): string {
   return dir.endsWith("/") ? dir + name : dir + "/" + name;
+}
+
+// Only the tenant's managed home folder has a branded display name.
+// All keys, API paths, and file operations keep the actual filesystem name.
+function displayFolderName(name: string, parent: string | null, tenantHome: string | null) {
+  return tenantHome && parent === tenantHome && name === ".jabali" ? ".yaseir" : name;
 }
 
 // isImagePath returns true for extensions the browser can render inline
@@ -490,7 +496,7 @@ export const FileManagerPage = ({ api = tenantFilesApi, rootPath: rootPathProp }
       // it's empty" round trip.
       const children: TreeNode[] = resp.entries.map((e) => ({
         key: joinPath(node.path, e.name),
-        title: e.name,
+        title: displayFolderName(e.name, node.path, rootPathProp ? null : rootPath),
         path: joinPath(node.path, e.name),
         isLeaf: !e.has_subdirs,
         icon: <FolderAddOutlined style={{ color: '#faad14', fontSize: 18 }} />,
@@ -499,7 +505,7 @@ export const FileManagerPage = ({ api = tenantFilesApi, rootPath: rootPathProp }
     } catch (err) {
       feedback.message.error(`Tree load failed: ${errMessage(err)}`);
     }
-  }, []);
+  }, [api, rootPathProp, rootPath]);
 
   // GH #2669: a folder created, deleted, renamed or moved must show in the
   // folder tree (and the Move dialog, which shares it) without a page reload.
@@ -1130,11 +1136,12 @@ export const FileManagerPage = ({ api = tenantFilesApi, rootPath: rootPathProp }
     ];
     let acc = rootPath;
     for (const part of parts) {
+      const title = displayFolderName(part, acc, rootPathProp ? null : rootPath);
       acc = joinPath(acc, part);
-      items.push({ title: part, path: acc });
+      items.push({ title, path: acc });
     }
     return items;
-  }, [currentPath, rootPath]);
+  }, [currentPath, rootPath, rootPathProp]);
 
   const EXTRACTABLE_EXTS = [
     ".zip",
@@ -1423,7 +1430,7 @@ export const FileManagerPage = ({ api = tenantFilesApi, rootPath: rootPathProp }
             }}
           >
             {renderEntryIcon(entry)}
-            <Text>{entry.name}</Text>
+            <Text>{entry.is_dir ? displayFolderName(entry.name, currentPath, rootPathProp ? null : rootPath) : entry.name}</Text>
             {entry.is_symlink && <Text type="secondary">(link)</Text>}
           </Space>
         );

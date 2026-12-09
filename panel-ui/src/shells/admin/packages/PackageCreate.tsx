@@ -27,7 +27,7 @@ export const PackageCreate = () => {
     try {
       await createMutation.mutateAsync(docker_app_slugs ? { ...config, docker_app_slugs } : config);
       feedback.message.success("Package created");
-      navigate("/jabali-admin/packages");
+      navigate("/yaseir-admin/packages");
     } catch (err: unknown) {
       feedback.message.error(err instanceof Error ? err.message : "Failed to create package");
     }

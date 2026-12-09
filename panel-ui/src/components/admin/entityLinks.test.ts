@@ -12,28 +12,28 @@ import {
 
 describe("adminLinks", () => {
   it("builds plain list links", () => {
-    expect(adminLinks.users()).toBe("/jabali-admin/users");
-    expect(adminLinks.domains()).toBe("/jabali-admin/domains");
-    expect(adminLinks.mailboxes()).toBe("/jabali-admin/mail");
-    expect(adminLinks.dockerApps()).toBe("/jabali-admin/docker-apps");
-    expect(adminLinks.backups()).toBe("/jabali-admin/backups");
+    expect(adminLinks.users()).toBe("/yaseir-admin/users");
+    expect(adminLinks.domains()).toBe("/yaseir-admin/domains");
+    expect(adminLinks.mailboxes()).toBe("/yaseir-admin/mail");
+    expect(adminLinks.dockerApps()).toBe("/yaseir-admin/docker-apps");
+    expect(adminLinks.backups()).toBe("/yaseir-admin/backups");
   });
 
   it("appends ?user_id when owner-scoped", () => {
     expect(adminLinks.domains("01ARZ3NDEKTSV4RRFFQ69G5FAV")).toBe(
-      "/jabali-admin/domains?user_id=01ARZ3NDEKTSV4RRFFQ69G5FAV",
+      "/yaseir-admin/domains?user_id=01ARZ3NDEKTSV4RRFFQ69G5FAV",
     );
-    expect(adminLinks.mailboxes("u1")).toBe("/jabali-admin/mail?user_id=u1");
+    expect(adminLinks.mailboxes("u1")).toBe("/yaseir-admin/mail?user_id=u1");
   });
 
   it("builds detail links", () => {
-    expect(adminLinks.user("u1")).toBe("/jabali-admin/users/u1");
-    expect(adminLinks.domainEdit("d1")).toBe("/jabali-admin/domains/edit/d1");
-    expect(adminLinks.packageEdit("p1")).toBe("/jabali-admin/packages/edit/p1");
+    expect(adminLinks.user("u1")).toBe("/yaseir-admin/users/u1");
+    expect(adminLinks.domainEdit("d1")).toBe("/yaseir-admin/domains/edit/d1");
+    expect(adminLinks.packageEdit("p1")).toBe("/yaseir-admin/packages/edit/p1");
   });
 
   it("url-encodes ids", () => {
-    expect(adminLinks.user("a/b")).toBe("/jabali-admin/users/a%2Fb");
+    expect(adminLinks.user("a/b")).toBe("/yaseir-admin/users/a%2Fb");
   });
 });
 
@@ -64,17 +64,17 @@ describe("crumb builders", () => {
   it("ownerCrumbs links Users, leaves the name as the leaf", () => {
     const c = ownerCrumbs(user);
     expect(c).toEqual([
-      { title: "Users", href: "/jabali-admin/users" },
+      { title: "Users", href: "/yaseir-admin/users" },
       { title: "alice" },
     ]);
   });
 
   it("ownerResourceCrumbs links Users + name and adds a sibling menu on the resource", () => {
     const c = ownerResourceCrumbs(user, { key: "domains", label: "Domains" });
-    expect(c[0]).toEqual({ title: "Users", href: "/jabali-admin/users" });
-    expect(c[1]).toEqual({ title: "alice", href: "/jabali-admin/users/u1" });
+    expect(c[0]).toEqual({ title: "Users", href: "/yaseir-admin/users" });
+    expect(c[1]).toEqual({ title: "alice", href: "/yaseir-admin/users/u1" });
     expect(c[2].title).toBe("Domains");
-    expect(c[2].href).toBe("/jabali-admin/domains?user_id=u1");
+    expect(c[2].href).toBe("/yaseir-admin/domains?user_id=u1");
     expect(c[2].menu?.map((m) => m.key)).toEqual(["mailboxes", "docker-apps", "backups"]);
   });
 
@@ -102,8 +102,8 @@ describe("crumbsToMenuItems (mobile collapse)", () => {
       "Docker Apps",
       "Backups",
     ]);
-    expect(menu.find((m) => m.label === "Users")?.href).toBe("/jabali-admin/users");
-    expect(menu.find((m) => m.label === "alice")?.href).toBe("/jabali-admin/users/u1");
+    expect(menu.find((m) => m.label === "Users")?.href).toBe("/yaseir-admin/users");
+    expect(menu.find((m) => m.label === "alice")?.href).toBe("/yaseir-admin/users/u1");
   });
 
   it("omits leaf-only crumbs that have no href", () => {

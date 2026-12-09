@@ -221,7 +221,7 @@ export function DockerMarketplaceCard() {
             description={
               <>
                 Click <b>Enable</b> below to install Docker and unlock the marketplace at{" "}
-                <code>/jabali-admin/docker-apps</code>. You can disable any time; app data
+                <code>/yaseir-admin/docker-apps</code>. You can disable any time; app data
                 under <code>/var/lib/jabali/docker-apps/</code> survives the flip.
               </>
             }
@@ -235,7 +235,7 @@ export function DockerMarketplaceCard() {
             message={t("dockermarketplacecard.marketplace_live")}
             description={
               <>
-                Open <a href="/jabali-admin/docker-apps">/jabali-admin/docker-apps</a> to
+                Open <a href="/yaseir-admin/docker-apps">/yaseir-admin/docker-apps</a> to
                 install apps from the catalog.
               </>
             }

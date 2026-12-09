@@ -86,7 +86,7 @@ describe("buildDomainMenuItems — admin audience", () => {
     const navigate = vi.fn();
     const items = buildDomainMenuItems(row(), ctx({ audience: admin, caps: { dns_enabled: true }, navigate }));
     byKey(items, "edit")?.onClick?.();
-    expect(navigate).toHaveBeenCalledWith("/jabali-admin/domains/edit/d1");
+    expect(navigate).toHaveBeenCalledWith("/yaseir-admin/domains/edit/d1");
   });
 });
 

@@ -53,13 +53,13 @@ const elsewhere = [
 
 describe("sw-push notificationclick", () => {
   it("opens a panel path as given", async () => {
-    const openWindow = await click("/jabali-admin/backups?tab=jobs#last");
-    expect(openWindow).toHaveBeenCalledWith("/jabali-admin/backups?tab=jobs#last");
+    const openWindow = await click("/yaseir-admin/backups?tab=jobs#last");
+    expect(openWindow).toHaveBeenCalledWith("/yaseir-admin/backups?tab=jobs#last");
   });
 
   it("opens a same-origin absolute link as its path", async () => {
-    const openWindow = await click(`${ORIGIN}/jabali-admin/updates`);
-    expect(openWindow).toHaveBeenCalledWith("/jabali-admin/updates");
+    const openWindow = await click(`${ORIGIN}/yaseir-admin/updates`);
+    expect(openWindow).toHaveBeenCalledWith("/yaseir-admin/updates");
   });
 
   it.each(elsewhere)("opens / instead of %s", async (link) => {

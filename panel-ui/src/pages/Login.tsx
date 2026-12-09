@@ -37,8 +37,8 @@ import i18n from "../i18n";
 // Post-M21 inline: authProvider.ts used to export this. It's a
 // trivial two-branch map, not worth its own module now that no
 // provider context depends on it.
-const ADMIN_HOME = "/jabali-admin";
-const USER_HOME = "/jabali-panel";
+const ADMIN_HOME = "/yaseir-admin";
+const USER_HOME = "/yaseir-panel";
 function homeForRole(isAdmin: boolean): string {
   return isAdmin ? ADMIN_HOME : USER_HOME;
 }
@@ -184,7 +184,7 @@ export const LoginPage = () => {
       // useAuth(), the query observer can still be holding the stale
       // pre-login null — and the guard bounces the just-logged-in user
       // right back to /login. E2E run 53 captured this as the
-      // "admin lands on /jabali-admin after signing in" flake that
+      // "admin lands on /yaseir-admin after signing in" flake that
       // failed once then passed on retry. setQueryData is a synchronous
       // cache write that notifies observers in the same tick, so the
       // next render sees the authoritative user.

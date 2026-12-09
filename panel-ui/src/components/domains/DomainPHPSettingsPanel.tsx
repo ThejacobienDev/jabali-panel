@@ -982,7 +982,7 @@ export function DomainPHPSettingsPanel({ domainId, onDirtyChange }: DomainPHPSet
                 <Button
                   type="link"
                   style={{ paddingInline: 0 }}
-                  onClick={() => navigate("/jabali-panel/cron")}
+                  onClick={() => navigate("/yaseir-panel/cron")}
                 >
                   Scheduled tasks (Cron)
                 </Button>

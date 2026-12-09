@@ -1,6 +1,6 @@
 // AdminIPDrawer — create + edit drawer for managed IPs (M24).
 //
-// Replaces /jabali-admin/ips/create and /jabali-admin/ips/edit/:id
+// Replaces /yaseir-admin/ips/create and /yaseir-admin/ips/edit/:id
 // page routes with a Drawer. Per docs/CONVENTIONS.md, create + edit
 // share a single Drawer surface; address is read-only on edit (delete
 // + re-add to change).

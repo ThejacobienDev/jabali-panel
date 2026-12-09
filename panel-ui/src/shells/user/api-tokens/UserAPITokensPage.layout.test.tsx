@@ -51,7 +51,7 @@ beforeEach(() => {
     Promise.resolve({ data: url === "/_meta/openapi.json" ? SPEC : { items: [] } }),
   );
   setDesktop();
-  window.history.replaceState(null, "", "/jabali-panel/api-tokens");
+  window.history.replaceState(null, "", "/yaseir-panel/api-tokens");
 });
 
 afterEach(() => {
@@ -121,7 +121,7 @@ describe("Personal API Tokens page layout (GH #2244)", () => {
   });
 
   it("a link to a docs section opens the Automation API tab on that section", async () => {
-    window.history.replaceState(null, "", "/jabali-panel/api-tokens#tag-dns");
+    window.history.replaceState(null, "", "/yaseir-panel/api-tokens#tag-dns");
     renderPage();
 
     expect(await screen.findByText("/dns/zones")).toBeInTheDocument();

@@ -301,7 +301,7 @@ export const ComposerTab = ({ domain }: { domain: Domain }) => {
         message="Back up before Update or Remove"
         description="Update and Remove change the packages your site runs and rewrite composer.json and composer.lock. Take a backup first, so you can go back if the site breaks. Cancelling a run stops Composer but does not undo what it has already changed."
         action={
-          <Button size="small" onClick={() => navigate("/jabali-panel/backups")}>
+          <Button size="small" onClick={() => navigate("/yaseir-panel/backups")}>
             Backups
           </Button>
         }

@@ -65,7 +65,7 @@ export const FPMPoolsTab = () => {
           {
             title: "",
             key: "edit",
-            render: (_: unknown, r: Pool) => <Link to={`/jabali-admin/php-pools/edit/${r.id}`}>Edit</Link>,
+            render: (_: unknown, r: Pool) => <Link to={`/yaseir-admin/php-pools/edit/${r.id}`}>Edit</Link>,
           },
         ]}
       />

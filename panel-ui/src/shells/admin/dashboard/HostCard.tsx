@@ -121,7 +121,7 @@ export function HostCard({ env, caps, currentSha }: Props) {
           </Row>
         </Col>
         <Col xs={24} md={8} xl={5} style={{ textAlign: "right" }}>
-          <Link to="/jabali-admin/server-status">
+          <Link to="/yaseir-admin/server-status">
             <Button type="primary" icon={<ServerOutlined />}>
               {t("dashboard.view_server_status")}
             </Button>

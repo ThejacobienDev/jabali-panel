@@ -52,7 +52,7 @@ import { OverviewTab } from "./tabs/OverviewTab";
 import { SSLTab } from "./tabs/SSLTab";
 
 const DEFAULT_TAB = "overview";
-const LIST_PATH = "/jabali-panel/domains";
+const LIST_PATH = "/yaseir-panel/domains";
 
 export const WebDomainPage = () => {
   const { id, tab } = useParams<{ id: string; tab?: string }>();
@@ -76,7 +76,7 @@ export const WebDomainPage = () => {
   useSetBreadcrumbs(
     domainName
       ? [
-          { title: "Dashboard", href: "/jabali-panel/dashboard" },
+          { title: "Dashboard", href: "/yaseir-panel/dashboard" },
           { title: "Web Domains", href: LIST_PATH },
           { title: domainName },
         ]
@@ -124,7 +124,7 @@ export const WebDomainPage = () => {
   // capabilities are still loading.
   const showOptionsHint = caps?.tenant_domain_options_enabled === false;
   // GH #1920 (johnnyq): no DNS tab. A domain's records are managed under
-  // DNS > Zones (/jabali-panel/dns/:id); the old /domains/:id/dns tab URL
+  // DNS > Zones (/yaseir-panel/dns/:id); the old /domains/:id/dns tab URL
   // redirects there from its own route.
 
   const tabs: { key: string; label: string; node: ReactNode }[] = [

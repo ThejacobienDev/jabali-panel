@@ -2,7 +2,7 @@
 // (Option 7): Option 1's host banner and always-visible services rail, a row
 // of count cards, and Option 6's tabbed surface carrying Option 3's inventory
 // (Activity / Domains-Users-Databases / Hosting Packages / Backups / Alerts).
-// Deep host metrics stay on /jabali-admin/server-status (M31, ADR-0065); the
+// Deep host metrics stay on /yaseir-admin/server-status (M31, ADR-0065); the
 // banner shows only the three meters an operator checks first.
 import { Col, Row } from "antd";
 import { useTranslation } from "react-i18next";
@@ -54,7 +54,7 @@ export const Dashboard = () => {
       value: counts.data?.users,
       icon: <TeamOutlined />,
       color: "#1677ff",
-      to: "/jabali-admin/users",
+      to: "/yaseir-admin/users",
     },
     {
       key: "domains",
@@ -62,7 +62,7 @@ export const Dashboard = () => {
       value: counts.data?.domains,
       icon: <GlobalOutlined />,
       color: "#9254de",
-      to: "/jabali-admin/domains",
+      to: "/yaseir-admin/domains",
     },
     ...(showMail
       ? [
@@ -72,7 +72,7 @@ export const Dashboard = () => {
             value: counts.data?.mailboxes,
             icon: <MailOutlined />,
             color: "#fa8c16",
-            to: "/jabali-admin/mail",
+            to: "/yaseir-admin/mail",
           },
         ]
       : []),
@@ -82,7 +82,7 @@ export const Dashboard = () => {
       value: counts.data?.applications,
       icon: <AppstoreOutlined />,
       color: "#13c2c2",
-      to: "/jabali-admin/applications",
+      to: "/yaseir-admin/applications",
     },
   ];
 

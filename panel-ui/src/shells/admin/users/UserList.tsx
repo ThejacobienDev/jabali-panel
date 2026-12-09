@@ -109,7 +109,7 @@ function UserRowActions({
   const handleLoginAs = async () => {
     try {
       await startImpersonation(user.id);
-      window.location.assign("/jabali-panel");
+      window.location.assign("/yaseir-panel");
     } catch {
       feedback.message.error(t("users.error.login_as"));
     }

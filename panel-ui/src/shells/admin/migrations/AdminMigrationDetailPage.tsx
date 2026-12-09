@@ -176,7 +176,7 @@ export const AdminMigrationDetailPage = () => {
           <Tag color={STATE_TAG[job.state]?.color ?? "default"}>
             {STATE_TAG[job.state]?.label ?? job.state}
           </Tag>
-          <Typography.Link onClick={() => navigate("/jabali-admin/migrations")}>
+          <Typography.Link onClick={() => navigate("/yaseir-admin/migrations")}>
             ← back to list
           </Typography.Link>
         </Space>
@@ -304,7 +304,7 @@ export const AdminMigrationDetailPage = () => {
       {job.manifest_json && <RestoreSummary manifestJSON={job.manifest_json} />}
 
       {job.state === "failed" && (
-        <FailedCard jobId={job.id} onDestroyed={() => navigate("/jabali-admin/migrations")} />
+        <FailedCard jobId={job.id} onDestroyed={() => navigate("/yaseir-admin/migrations")} />
       )}
     </Space>
   );

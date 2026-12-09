@@ -5,10 +5,12 @@
 // used to dead-end on the dashboard when clicked. Fall back to the admin
 // Notifications > History tab, focused on this row, so the click always lands
 // somewhere useful.
+import { canonicalPanelPath } from "./canonicalPanelPath";
+
 export function notificationTarget(id: string, deeplink?: string | null): string {
   const link = panelPath(deeplink);
   if (link) return link;
-  return `/jabali-admin/notifications/history?focus=${encodeURIComponent(id)}`;
+  return `/yaseir-admin/notifications/history?focus=${encodeURIComponent(id)}`;
 }
 
 // Same rule as the server's notifications.PanelPath: a "/"-rooted path inside
@@ -20,5 +22,5 @@ const PANEL_PATH = /^\/(?![/\\])[A-Za-z0-9/\-._~?&=%+:@#!$()*,;]*$/;
 // this also covers rows stored before it did.
 export function panelPath(link?: string | null): string | null {
   if (!link || link.length > 500 || !PANEL_PATH.test(link)) return null;
-  return link;
+  return canonicalPanelPath(link);
 }

@@ -17,12 +17,12 @@ describe("AdminBreadcrumb", () => {
     );
     // Users + alice are links; Domains is the leaf.
     const users = getByText("Users").closest("a");
-    expect(users?.getAttribute("href")).toBe("/jabali-admin/users");
+    expect(users?.getAttribute("href")).toBe("/yaseir-admin/users");
     const alice = getByText("alice").closest("a");
-    expect(alice?.getAttribute("href")).toBe("/jabali-admin/users/u1");
+    expect(alice?.getAttribute("href")).toBe("/yaseir-admin/users/u1");
     // Domains crumb is now a link to its owner-scoped list.
     expect(getByText("Domains").closest("a")?.getAttribute("href")).toBe(
-      "/jabali-admin/domains?user_id=u1",
+      "/yaseir-admin/domains?user_id=u1",
     );
   });
 

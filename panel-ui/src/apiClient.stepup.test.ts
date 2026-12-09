@@ -16,7 +16,7 @@ describe("stepUpRedirect (JAB-380)", () => {
       configurable: true,
       value: {
         href: "https://panel.example.com/jabali-admin/files?path=/etc",
-        pathname: "/jabali-admin/files",
+        pathname: "/yaseir-admin/files",
         search: "?path=/etc",
         assign,
       },
@@ -29,7 +29,7 @@ describe("stepUpRedirect (JAB-380)", () => {
     // on the login-browser → /login hop), and it must be a path so Login.tsx's
     // same-origin guard (startsWith "/" && !"//") accepts it.
     const stashed = sessionStorage.getItem("post_login_return_to");
-    expect(stashed).toBe("/jabali-admin/files?path=/etc");
+    expect(stashed).toBe("/yaseir-admin/files?path=/etc");
     expect(stashed?.startsWith("/")).toBe(true);
     expect(stashed?.startsWith("//")).toBe(false);
 
@@ -38,7 +38,7 @@ describe("stepUpRedirect (JAB-380)", () => {
     expect(target).toContain("/.ory/self-service/login/browser");
     expect(target).toContain("refresh=true");
     expect(target).toContain(
-      "return_to=" + encodeURIComponent("/jabali-admin/files?path=/etc"),
+      "return_to=" + encodeURIComponent("/yaseir-admin/files?path=/etc"),
     );
   });
 });

@@ -204,7 +204,7 @@ export function MigrateRemoteDrawer({ open, onClose, onSuccess }: Props) {
                 <Typography.Text strong>SSH</Typography.Text>
                 <div>
                   <Typography.Text type="secondary">
-                    Cloudways / VPS / generic host — Jabali connects by SSH.
+                    Cloudways / VPS / generic host — Yaseir connects by SSH.
                   </Typography.Text>
                 </div>
               </div>

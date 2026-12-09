@@ -1,4 +1,4 @@
-// DatabaseList — admin view. Currently unrouted (no /jabali-admin/
+// DatabaseList — admin view. Currently unrouted (no /yaseir-admin/
 // databases mount in App.tsx) but kept Refine-free so a future route
 // wire-up doesn't have to touch this file again.
 import { useState } from "react";
@@ -75,7 +75,7 @@ export const DatabaseList = () => {
         <Button
           type="primary"
           icon={<PlusOutlined />}
-          onClick={() => navigate("/jabali-admin/databases/create")}
+          onClick={() => navigate("/yaseir-admin/databases/create")}
         >
           Create
         </Button>
@@ -100,7 +100,7 @@ export const DatabaseList = () => {
               <EmptyWithCTA
                 description={t("databaselist.no_databases_yet")}
                 ctaLabel="Create database"
-                onCta={() => navigate("/jabali-admin/databases/create")}
+                onCta={() => navigate("/yaseir-admin/databases/create")}
               />
             ),
           }}

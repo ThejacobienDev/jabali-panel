@@ -10,7 +10,7 @@ import { Spin } from "antd";
 
 import { useAuth } from "./AuthContext";
 
-const USER_HOME = "/jabali-panel";
+const USER_HOME = "/yaseir-panel";
 
 export const RequireAdmin = ({ children }: { children: ReactNode }) => {
   const { user, isAdmin, isLoading } = useAuth();

@@ -6,10 +6,10 @@ import { notificationTarget, panelPath } from "./notificationTarget";
 
 const panelLinks = [
   "/",
-  "/jabali-admin/backups",
+  "/yaseir-admin/backups",
   "/admin/security?tab=malware&sub=exec_audit",
-  "/jabali-admin/users/5b0e8c1e-3f7a-4c1d-9f8e-2a6b7c8d9e0f",
-  "/jabali-admin/notifications/history?focus=01ABC#row",
+  "/yaseir-admin/users/5b0e8c1e-3f7a-4c1d-9f8e-2a6b7c8d9e0f",
+  "/yaseir-admin/notifications/history?focus=01ABC#row",
 ];
 
 const notPanelLinks = [
@@ -36,28 +36,38 @@ describe("panelPath", () => {
     expect(panelPath("/" + "a".repeat(499))).toBe("/" + "a".repeat(499));
     expect(panelPath("/" + "a".repeat(500))).toBeNull();
   });
+
+  it("updates legacy panel paths while preserving the rest of the link", () => {
+    expect(panelPath("/jabali-admin/users?tab=sessions#active")).toBe(
+      "/yaseir-admin/users?tab=sessions#active",
+    );
+    expect(panelPath("/jabali-panel/files?path=%2Fhome%2Fdemo")).toBe(
+      "/yaseir-panel/files?path=%2Fhome%2Fdemo",
+    );
+    expect(panelPath("/jabali-adminer/")).toBe("/jabali-adminer/");
+  });
 });
 
 describe("notificationTarget with a link outside the panel", () => {
   it.each(notPanelLinks)("falls back to focused History for %s", (link) => {
-    expect(notificationTarget("01ABC", link)).toBe("/jabali-admin/notifications/history?focus=01ABC");
+    expect(notificationTarget("01ABC", link)).toBe("/yaseir-admin/notifications/history?focus=01ABC");
   });
 });
 
 describe("notificationTarget (GH #726)", () => {
   it("uses the dedicated deeplink when present", () => {
-    expect(notificationTarget("01ABC", "/jabali-admin/updates")).toBe("/jabali-admin/updates");
+    expect(notificationTarget("01ABC", "/yaseir-admin/updates")).toBe("/yaseir-admin/updates");
   });
 
   it("falls back to focused History when deeplink is missing", () => {
-    expect(notificationTarget("01ABC")).toBe("/jabali-admin/notifications/history?focus=01ABC");
+    expect(notificationTarget("01ABC")).toBe("/yaseir-admin/notifications/history?focus=01ABC");
   });
 
   it("treats an empty-string deeplink as missing", () => {
-    expect(notificationTarget("01ABC", "")).toBe("/jabali-admin/notifications/history?focus=01ABC");
+    expect(notificationTarget("01ABC", "")).toBe("/yaseir-admin/notifications/history?focus=01ABC");
   });
 
   it("treats null (server-omitted) deeplink as missing", () => {
-    expect(notificationTarget("01ABC", null)).toBe("/jabali-admin/notifications/history?focus=01ABC");
+    expect(notificationTarget("01ABC", null)).toBe("/yaseir-admin/notifications/history?focus=01ABC");
   });
 });

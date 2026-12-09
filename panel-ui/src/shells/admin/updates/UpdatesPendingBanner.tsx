@@ -69,7 +69,7 @@ export const UpdatesPendingBanner = () => {
         </Typography.Text>
       }
       action={
-        <Link to="/jabali-admin/updates">
+        <Link to="/yaseir-admin/updates">
           <Button size="small" type={enabled ? "default" : "primary"}>
             {enabled
               ? t("dashboard.updates_pending.action_auto")
@@ -135,7 +135,7 @@ export const OsSecurityUpdatesBanner = () => {
         </Typography.Text>
       }
       action={
-        <Link to="/jabali-admin/updates">
+        <Link to="/yaseir-admin/updates">
           <Button size="small" type="primary" danger={disabled}>
             Review OS updates
           </Button>

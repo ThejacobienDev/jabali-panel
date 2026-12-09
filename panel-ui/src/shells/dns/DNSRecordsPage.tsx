@@ -168,8 +168,8 @@ interface DNSRecordsPanelProps {
 }
 
 // The DNS records manager for one zone. GH #1920 (johnnyq): records are
-// managed only under DNS > Zones — /jabali-admin/dns/:id and
-// /jabali-panel/dns/:id. The Web Domain page no longer embeds it as a tab.
+// managed only under DNS > Zones — /yaseir-admin/dns/:id and
+// /yaseir-panel/dns/:id. The Web Domain page no longer embeds it as a tab.
 export const DNSRecordsPanel = ({ domainId }: DNSRecordsPanelProps) => {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -179,10 +179,10 @@ export const DNSRecordsPanel = ({ domainId }: DNSRecordsPanelProps) => {
   const isCompact = !screens.md;
 
   // Back-link target: DNS list in the same shell we're currently in.
-  // Admin path prefix is /jabali-admin; user path prefix is /jabali-panel.
-  const dnsListPath = location.pathname.startsWith("/jabali-admin")
-    ? "/jabali-admin/dns"
-    : "/jabali-panel/dns";
+  // Admin path prefix is /yaseir-admin; user path prefix is /jabali-panel.
+  const dnsListPath = location.pathname.startsWith("/yaseir-admin")
+    ? "/yaseir-admin/dns"
+    : "/yaseir-panel/dns";
 
   // State
   const [domain, setDomain] = useState<Domain | null>(null);
@@ -967,7 +967,7 @@ export const DNSRecordsPanel = ({ domainId }: DNSRecordsPanelProps) => {
   );
 };
 
-// Page wrapper for /jabali-admin/dns/:id and /jabali-panel/dns/:id: reads the
+// Page wrapper for /yaseir-admin/dns/:id and /yaseir-panel/dns/:id: reads the
 // domain id from the URL.
 export const DNSRecordsPage = () => {
   const { id } = useParams<{ id: string }>();

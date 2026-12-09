@@ -180,7 +180,7 @@ export function MailDomainsPage() {
       defaultSortOrder: "ascend",
       render: (name: string, row) => (
         <Space size="small">
-          <a onClick={() => navigate(`/jabali-panel/mail-domains/${row.id}`)}>{name}</a>
+          <a onClick={() => navigate(`/yaseir-panel/mail-domains/${row.id}`)}>{name}</a>
           {isExternalDNS(row) && (
             <Tag icon={<GlobalOutlined />} color="blue">
               External DNS

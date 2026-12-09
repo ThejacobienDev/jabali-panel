@@ -65,7 +65,7 @@ export const SupportChatBanner = () => {
               "You can add an AI support chat to the admin panel, the client panels, or both. It answers questions about using Yaseir Panel and stays off until you turn it on.",
             )}
           </Typography.Text>
-          <Link to="/jabali-admin/settings">
+          <Link to="/yaseir-admin/settings">
             <Button size="small">{t("dashboard.support_chat_notice.action", "Open settings")}</Button>
           </Link>
         </Space>

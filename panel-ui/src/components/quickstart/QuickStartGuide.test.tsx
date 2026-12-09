@@ -172,11 +172,11 @@ describe("shell adapters preserve their audience (AC4)", () => {
     await screen.findByText(/Welcome to Jabali Panel/);
     expect(screen.getByText("Server Settings").closest("a")).toHaveAttribute(
       "href",
-      "/jabali-admin/settings",
+      "/yaseir-admin/settings",
     );
     expect(screen.getByText("Support").closest("a")).toHaveAttribute(
       "href",
-      "/jabali-admin/support",
+      "/yaseir-admin/support",
     );
     expect(screen.getByLabelText("docs")).toBeInTheDocument();
   });
@@ -191,7 +191,7 @@ describe("shell adapters preserve their audience (AC4)", () => {
     await screen.findByText(/Welcome to Jabali Panel/);
     expect(
       screen.getByText("Personal API Tokens").closest("a"),
-    ).toHaveAttribute("href", "/jabali-panel/api-tokens");
+    ).toHaveAttribute("href", "/yaseir-panel/api-tokens");
     // No admin-style Support link, no 📖 emoji — docs-only.
     expect(screen.queryByText("Support")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("docs")).not.toBeInTheDocument();

@@ -35,7 +35,7 @@ export function PublicOnly({ children }: { children: ReactNode }) {
   if (user) {
     const hasFlow = new URLSearchParams(window.location.search).has("flow");
     if (!hasFlow) {
-      return <Navigate to={isAdmin ? "/jabali-admin" : "/jabali-panel"} replace />;
+      return <Navigate to={isAdmin ? "/yaseir-admin" : "/yaseir-panel"} replace />;
     }
   }
   return <>{children}</>;

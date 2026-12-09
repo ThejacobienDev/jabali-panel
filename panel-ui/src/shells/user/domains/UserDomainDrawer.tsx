@@ -1,5 +1,5 @@
 // UserDomainDrawer — tenant Add-domain Drawer (replaces the
-// /jabali-panel/domains/create page route).
+// /yaseir-panel/domains/create page route).
 import { useTranslation } from "react-i18next";
 import {
   Button,
@@ -353,7 +353,7 @@ export const UserDomainDrawer = ({ open, onClose, mode = "web" }: UserDomainDraw
             name="enable_webmail"
             valuePropName="checked"
             initialValue={true}
-            tooltip="Serve the Jabali webmail app at this domain (webmail.<domain>). Uncheck if your users only use their own mail clients."
+            tooltip="Serve the Yaseir webmail app at this domain (webmail.<domain>). Uncheck if your users only use their own mail clients."
           >
             <Checkbox>Enable webmail</Checkbox>
           </Form.Item>

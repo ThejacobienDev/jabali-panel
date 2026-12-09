@@ -67,7 +67,7 @@ export function ServicesRail({ services }: Props) {
         <Typography.Text type="secondary">{t("dashboard.services.empty")}</Typography.Text>
       )}
       <div style={{ textAlign: "right", marginTop: 8 }}>
-        <Link to="/jabali-admin/server-status">{t("dashboard.services.manage")}</Link>
+        <Link to="/yaseir-admin/server-status">{t("dashboard.services.manage")}</Link>
       </div>
     </Card>
   );

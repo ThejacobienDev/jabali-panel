@@ -1,5 +1,5 @@
 // sslHealth — pure helpers behind the admin "Certificate console"
-// (/jabali-admin/ssl): health buckets for the summary tiles + filters,
+// (/yaseir-admin/ssl): health buckets for the summary tiles + filters,
 // days-left math for the expiry meter, and the Mode-tag mapping.
 //
 // The four buckets are DISJOINT so the tile counts never double-count a

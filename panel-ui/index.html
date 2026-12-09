@@ -20,16 +20,15 @@
     </style>
     <script>
       (function () {
+        var mode = "light";
         try {
           var stored = localStorage.getItem("jabali.themeMode");
-          var mode = stored === "light" || stored === "dark"
-            ? stored
-            : (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
-          document.documentElement.setAttribute("data-theme", mode);
-          document.addEventListener("DOMContentLoaded", function () {
-            document.body.setAttribute("data-theme", mode);
-          });
+          if (stored === "dark") mode = "dark";
         } catch (e) { /* storage blocked — default light */ }
+        document.documentElement.setAttribute("data-theme", mode);
+        document.addEventListener("DOMContentLoaded", function () {
+          document.body.setAttribute("data-theme", mode);
+        });
       })();
     </script>
   </head>

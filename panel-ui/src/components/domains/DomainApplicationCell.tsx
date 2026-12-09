@@ -99,7 +99,7 @@ export const DomainApplicationCell = ({
         </Tooltip>
       )}
       {extra > 0 && (
-        <Link to="/jabali-panel/applications" style={{ fontSize: 12 }}>
+        <Link to="/yaseir-panel/applications" style={{ fontSize: 12 }}>
           +{extra} more
         </Link>
       )}

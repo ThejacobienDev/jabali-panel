@@ -31,8 +31,8 @@ function renderAt(path: string) {
             </PublicOnly>
           }
         />
-        <Route path="/jabali-admin" element={<div>ADMIN_HOME</div>} />
-        <Route path="/jabali-panel" element={<div>USER_HOME</div>} />
+        <Route path="/yaseir-admin" element={<div>ADMIN_HOME</div>} />
+        <Route path="/yaseir-panel" element={<div>USER_HOME</div>} />
       </Routes>
     </BrowserRouter>,
   );

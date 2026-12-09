@@ -91,7 +91,7 @@ export function buildDomainMenuItems(r: Domain, ctx: DomainMenuCtx): MenuProps["
         key: "edit",
         icon: <EditOutlined />,
         label: "Edit",
-        onClick: () => navigate(`/jabali-admin/domains/edit/${r.id}`),
+        onClick: () => navigate(`/yaseir-admin/domains/edit/${r.id}`),
       },
       {
         key: "info",

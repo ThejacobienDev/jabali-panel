@@ -8,7 +8,7 @@
 // python apps are user-shell only — no admin page — so they are intentionally
 // absent here.
 
-const ADMIN = "/jabali-admin";
+const ADMIN = "/yaseir-admin";
 
 const withOwner = (base: string, userId?: string): string =>
   userId ? `${base}?user_id=${encodeURIComponent(userId)}` : base;

@@ -24,7 +24,7 @@ export const PackageEdit = () => {
     try {
       await updateMutation.mutateAsync({ id, input: payload });
       feedback.message.success("Package updated");
-      navigate("/jabali-admin/packages");
+      navigate("/yaseir-admin/packages");
     } catch (err: unknown) {
       feedback.message.error(err instanceof Error ? err.message : "Failed to update package");
     }

@@ -120,7 +120,7 @@ export function JabaliHeader({ showMenuButton = false, onMenuClick, searchNav }:
   const isWide = screens.sm !== false;
 
   const email = user?.email ?? "";
-  const isAdminShell = location.pathname.startsWith("/jabali-admin/");
+  const isAdminShell = location.pathname.startsWith("/yaseir-admin/");
 
   // Keyboard shortcut: "/" focuses the search unless the user is
   // already typing in another form field.
@@ -237,12 +237,12 @@ export function JabaliHeader({ showMenuButton = false, onMenuClick, searchNav }:
     let targetPath: string;
     if (q.includes("@")) {
       targetPath = isAdminShell
-        ? "/jabali-admin/users"
-        : "/jabali-panel/domains";
+        ? "/yaseir-admin/users"
+        : "/yaseir-panel/domains";
     } else {
       targetPath = isAdminShell
-        ? "/jabali-admin/domains"
-        : "/jabali-panel/domains";
+        ? "/yaseir-admin/domains"
+        : "/yaseir-panel/domains";
     }
     navigate(`${targetPath}?q=${encoded}`);
     setQuery("");
@@ -263,14 +263,14 @@ export function JabaliHeader({ showMenuButton = false, onMenuClick, searchNav }:
     if (kind === "page") {
       navigate(id);
     } else if (kind === "user") {
-      navigate(`/jabali-admin/users/edit/${id}`);
+      navigate(`/yaseir-admin/users/edit/${id}`);
     } else if (kind === "domain") {
       // User shell has no dedicated edit route — fall back to the
       // filtered list view so the user still lands near the record.
       if (isAdminShell) {
-        navigate(`/jabali-admin/domains/edit/${id}`);
+        navigate(`/yaseir-admin/domains/edit/${id}`);
       } else {
-        navigate(`/jabali-panel/domains`);
+        navigate(`/yaseir-panel/domains`);
       }
     }
     setQuery("");
@@ -296,8 +296,8 @@ export function JabaliHeader({ showMenuButton = false, onMenuClick, searchNav }:
       onClick: () => {
         // Each shell has its own /profile route mounted on the same
         // MyProfile component. RequireUser bounces admins out of the
-        // user shell, so admin clicks must stay in /jabali-admin/.
-        navigate(isAdminShell ? "/jabali-admin/profile" : "/jabali-panel/profile");
+        // user shell, so admin clicks must stay in /yaseir-admin/.
+        navigate(isAdminShell ? "/yaseir-admin/profile" : "/yaseir-panel/profile");
       },
     },
     {

@@ -1,5 +1,5 @@
 // UserDatabaseDrawer — tenant Create-database Drawer (replaces the
-// /jabali-panel/databases/create page route). Backend prepends the
+// /yaseir-panel/databases/create page route). Backend prepends the
 // caller's username to the final database name.
 import { useTranslation } from "react-i18next";
 import { Button, Drawer, Form, Grid, Input, Segmented, Space } from "antd";

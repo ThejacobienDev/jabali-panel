@@ -48,7 +48,7 @@ self.addEventListener("push", (event) => {
     icon: "/favicon.svg",
     badge: "/favicon.svg",
     data: {
-      deeplink: payload.deeplink || "/jabali-admin/notifications/channels",
+      deeplink: payload.deeplink || "/yaseir-admin/notifications/channels",
       severity: payload.severity || "info",
     },
   };
@@ -76,7 +76,11 @@ function panelTarget(link) {
   try {
     const url = new URL(link, self.location.origin);
     if (url.origin === self.location.origin) {
-      return url.pathname + url.search + url.hash;
+      const path = url.pathname.replace(
+        /^\/jabali-(admin|panel)(?=\/|$)/i,
+        (_, shell) => `/yaseir-${shell.toLowerCase()}`,
+      );
+      return path + url.search + url.hash;
     }
   } catch (_err) {
     // Not a URL at all: fall through.

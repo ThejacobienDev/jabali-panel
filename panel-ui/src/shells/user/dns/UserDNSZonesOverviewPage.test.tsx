@@ -55,13 +55,13 @@ describe("UserDNSZonesOverviewPage Add DNS Zone (GH #1541)", () => {
 // GH #1920 (johnnyq): a zone's records open inside the DNS section, not on the
 // domain's pages.
 describe("UserDNSZonesOverviewPage zone links (GH #1920)", () => {
-  it("links a zone to its records under /jabali-panel/dns", () => {
+  it("links a zone to its records under /yaseir-panel/dns", () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={qc}>
         <UserDNSZonesOverviewPage />
       </QueryClientProvider>,
     );
-    expect(screen.getByText("route:/jabali-panel/dns/d1")).toBeInTheDocument();
+    expect(screen.getByText("route:/yaseir-panel/dns/d1")).toBeInTheDocument();
   });
 });
