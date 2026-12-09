@@ -8,6 +8,7 @@ import { useState } from "react";
 import { Alert, Card, Space, Switch, Table, Tag, Tooltip, Typography } from "antd";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
+import { useTranslation } from "react-i18next";
 import { CheckOutlined, ReloadOutlined, SafetyCertificateOutlined } from "@icons";
 
 import { apiClient } from "../../../apiClient";
@@ -64,11 +65,12 @@ const ownerCell = (userID: string, username?: string) =>
   userID ? <Link to={adminLinks.user(userID)}>{username || userID.substring(0, 8)}</Link> : "—";
 
 export const DomainOwnershipPage = () => {
+  const { t } = useTranslation();
   const qc = useQueryClient();
   const [busy, setBusy] = useState<string | null>(null);
 
   useSetBreadcrumbs([
-    { title: "Web Domains", href: "/yaseir-admin/domains" },
+    { title: t("nav.admin.domains"), href: "/yaseir-admin/domains" },
     { title: "Ownership proof" },
   ]);
 

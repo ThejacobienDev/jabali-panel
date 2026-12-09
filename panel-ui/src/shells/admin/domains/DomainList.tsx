@@ -6,6 +6,7 @@
 import { Button, Card, Space, Tag, Typography } from "antd";
 import { GlobalOutlined, PlusOutlined, SafetyCertificateOutlined } from "@icons";
 import { useNavigate, useSearchParams } from "react-router";
+import { useTranslation } from "react-i18next";
 
 import { useOneQuery } from "../../../hooks/useQueries";
 import { useSetBreadcrumbs } from "../../../components/admin/BreadcrumbContext";
@@ -13,6 +14,7 @@ import { ownerResourceCrumbs, ownerLabel } from "../../../components/admin/entit
 import { DomainInventory } from "../../../components/domains/DomainInventory";
 
 export const DomainList = () => {
+  const { t } = useTranslation();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const ownerId = searchParams.get("user_id") ?? undefined;
@@ -32,7 +34,7 @@ export const DomainList = () => {
 
   useSetBreadcrumbs(
     ownerId
-      ? ownerResourceCrumbs({ id: ownerId, username: ownerQ.data?.username }, { key: "domains", label: "Web Domains" })
+      ? ownerResourceCrumbs({ id: ownerId, username: ownerQ.data?.username }, { key: "domains", label: t("nav.admin.domains") })
       : null,
   );
 
@@ -47,7 +49,7 @@ export const DomainList = () => {
       >
         <Space wrap align="center">
           <Typography.Title level={3} style={{ margin: 0 }}>
-            <GlobalOutlined /> Web Domains
+            <GlobalOutlined /> {t("nav.admin.domains")}
           </Typography.Title>
           {ownerRef && (
             <Tag closable onClose={clearOwner} color="blue">

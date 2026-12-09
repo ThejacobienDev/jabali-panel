@@ -1,6 +1,6 @@
 // UserDomainList — tenant view of the domains they own. JAB-300: a thin
 // adapter over the shared <DomainInventory> module. This shell owns only the
-// tenant-specific header: the title and the "Add Web Domain" button that opens
+// tenant-specific header: the title and the "Add Website" button that opens
 // the UserDomainDrawer. The table, columns, row actions and lifecycle live in
 // the module, shared byte-for-byte with the admin list.
 //
@@ -39,7 +39,7 @@ export const UserDomainList = () => {
           icon={<PlusSquareOutlined />}
           onClick={() => setDrawerOpen(true)}
         >
-          {t("nav.user.addWebsite", "Add Web Domain")}
+          {t("nav.user.addWebsite", "Add Website")}
         </Button>
       </Space>
 

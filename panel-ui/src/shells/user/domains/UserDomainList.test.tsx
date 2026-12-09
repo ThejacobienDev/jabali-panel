@@ -1,5 +1,5 @@
 // UserDomainList.test.tsx — GH #1543 + #1541. The tenant Domains list: the
-// domain name links to its own Web Domain page, and a single "Add Web Domain"
+// domain name links to its own website page, and a single "Add Website"
 // button opens the create drawer. DNS gating moved off the row menu (which is
 // now just Enable/Delete) onto the Web Domain page's DNS tab — see
 // WebDomainPage.test for the relocated GH #1419 coverage.
@@ -75,9 +75,9 @@ describe("UserDomainList domain name link (GH #1543)", () => {
 });
 
 // GH #1541: the old "Add" split (Web / DNS / Mail) is replaced by a single
-// "Add Web Domain" button that opens the drawer in web mode.
-describe("UserDomainList Add Web Domain button (GH #1541)", () => {
-  it("shows a single Add Web Domain button that opens the web drawer", async () => {
+// "Add Website" button that opens the drawer in web mode.
+describe("UserDomainList Add Website button (GH #1541)", () => {
+  it("shows a single Add Website button that opens the web drawer", async () => {
     render(
       <MemoryRouter>
         <App>
@@ -85,7 +85,7 @@ describe("UserDomainList Add Web Domain button (GH #1541)", () => {
         </App>
       </MemoryRouter>,
     );
-    const btn = await screen.findByRole("button", { name: /add web domain/i });
+    const btn = await screen.findByRole("button", { name: /add website/i });
     fireEvent.click(btn);
     // The drawer opened in web mode — its domain-name input appears.
     expect(await screen.findByPlaceholderText("e.g., example.com")).toBeInTheDocument();

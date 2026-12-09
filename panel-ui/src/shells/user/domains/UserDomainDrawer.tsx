@@ -218,7 +218,7 @@ export const UserDomainDrawer = ({ open, onClose, mode = "web" }: UserDomainDraw
 
   return (
     <Drawer
-      title={isDNS ? "Add DNS Zone" : isMail ? "Add Mail Domain" : "Add Web Domain"}
+      title={isDNS ? "Add DNS Zone" : isMail ? "Add Mail Domain" : t("nav.user.addWebsite", "Add Website")}
       open={open}
       onClose={onClose}
       width={isDesktop ? 480 : undefined}

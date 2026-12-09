@@ -104,7 +104,7 @@ export const WebDomainPage = () => {
           showIcon
           message="Domain not available"
           description="This domain doesn't exist or you don't have access to it."
-          action={<Button onClick={back}>{t("nav.user.backToWebsites", "Back to Web Domains")}</Button>}
+          action={<Button onClick={back}>{t("nav.user.backToWebsites", "Back to Websites")}</Button>}
         />
       </div>
     );

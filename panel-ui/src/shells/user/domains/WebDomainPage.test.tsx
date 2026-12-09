@@ -220,7 +220,7 @@ describe("WebDomainPage (GH #1543)", () => {
     renderAt("/yaseir-panel/domains/d1");
     await screen.findByText("Preview URL");
     const crumbs = setBreadcrumbs.mock.calls.at(-1)?.[0] as { title: string }[];
-    expect(crumbs.map((c) => c.title)).toEqual(["Dashboard", "Web Domains", "site.tld"]);
+    expect(crumbs.map((c) => c.title)).toEqual(["Dashboard", "Websites", "site.tld"]);
   });
 
   it("navigates to the tab URL when a tab is clicked", async () => {

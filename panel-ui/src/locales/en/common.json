@@ -5,8 +5,8 @@
       "dashboard_desc": "Server overview and quick stats",
       "users": "Users",
       "users_desc": "Manage panel users, sessions, and impersonation",
-      "domains": "Web Domains",
-      "domains_desc": "All web domains across every user",
+      "domains": "Websites",
+      "domains_desc": "All websites across every user",
       "databases": "Databases",
       "databases_desc": "Browse all databases and reassign their owner",
       "mail": "Mail",
@@ -58,7 +58,7 @@
     },
     "user": {
       "dashboard": "Dashboard",
-      "domains": "Web Domains",
+      "domains": "Websites",
       "mail": "Mail",
       "applications": "Applications",
       "python-apps": "Python Apps",
@@ -125,7 +125,7 @@
   "dashboard": {
     "stats": {
       "users": "Total Users",
-      "domains": "Active Web Domains",
+      "domains": "Active Websites",
       "mailboxes": "Mailboxes",
       "applications": "Applications"
     },
@@ -140,12 +140,12 @@
     "view_server_status": "View server status →",
     "view_all": "View all",
     "recent_users": "Recent Users",
-    "recent_domains": "Recent Web Domains",
+    "recent_domains": "Recent Websites",
     "recent_apps": "Recent Applications",
     "packages": "Hosting Packages",
     "empty": {
       "users": "No users yet",
-      "domains": "No web domains yet",
+      "domains": "No websites yet",
       "apps": "No applications yet",
       "packages": "No packages yet",
       "databases": "No databases yet"
@@ -273,7 +273,7 @@
       "actions": "Actions"
     },
     "res": {
-      "domains": "Web Domains",
+      "domains": "Websites",
       "mailboxes": "Mailboxes",
       "databases": "Databases",
       "docker": "Docker apps",
@@ -599,7 +599,7 @@
     "bw_30d": "BW (30d)",
     "domain": "Domain",
     "more_actions": "More actions",
-    "no_domains_yet": "No web domains yet",
+    "no_domains_yet": "No websites yet",
     "redirect": "Redirect",
     "ssl": "SSL",
     "status": "Status",
@@ -1579,11 +1579,11 @@
   "userdashboard": {
     "applications": "Applications",
     "databases": "Databases",
-    "domains": "Web Domains",
+    "domains": "Websites",
     "mailboxes": "Mailboxes",
     "recent_applications": "Recent Applications",
     "recent_databases": "Recent Databases",
-    "recent_domains": "Recent Web Domains",
+    "recent_domains": "Recent Websites",
     "recent_mailboxes": "Recent Mailboxes"
   },
   "accountactivity": {
