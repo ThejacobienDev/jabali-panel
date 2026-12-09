@@ -11,6 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/authz"
 	ginctx "git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/middleware"
@@ -101,8 +102,8 @@ func (h *domainPHPPoolHandler) bind(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
 		return
 	}
-	if !claims.IsAdmin && dom.UserID != claims.UserID {
-		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+	if !authz.CanActOnResource(authz.FromClaims(claims), dom.UserID) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "domain_not_found"})
 		return
 	}
 
@@ -133,6 +134,10 @@ func (h *domainPHPPoolHandler) bind(c *gin.Context) {
 			}
 			slog.ErrorContext(ctx, "bind php-pool: load pool", "error", err)
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
+			return
+		}
+		if !authz.CanActOnResource(authz.FromClaims(claims), pool.UserID) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "pool_not_found"})
 			return
 		}
 		// Cross-user binding is refused even for admins — an admin who wants
@@ -261,8 +266,8 @@ func (h *domainPHPPoolHandler) unbind(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
 		return
 	}
-	if !claims.IsAdmin && dom.UserID != claims.UserID {
-		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+	if !authz.CanActOnResource(authz.FromClaims(claims), dom.UserID) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "domain_not_found"})
 		return
 	}
 

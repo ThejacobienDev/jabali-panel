@@ -33,7 +33,7 @@ Slice 0 changes no behavior. It moves the decision to one place and adds
 the tests that keep it there.
 
 1. **Package `authz`.** `FromClaims` builds a `Caller` (user id, admin,
-   impersonated-by, source). Four questions:
+   impersonated-by, source). Five questions:
    - `CanActOnUser(caller, userID)`: may the caller manage that account?
    - `CanActOnResource(caller, ownerID)`: may it touch a resource that
      account owns?
@@ -44,6 +44,9 @@ the tests that keep it there.
      raw nginx directives, for example), and the limits and policies the
      admin sets for tenants (the DNS record-type policy, the ownership proof
      of a new name) do not apply to it.
+   - `CanBypassTenantPHPPolicy(caller)`: may the caller set a domain's PHP
+     directives that the owner's package keeps for admins? An admin, or an
+     act-as session (ADR-0128's exception for PHP settings).
 
    Today the first three are "an admin, or the owner", and
    `CanManageServer` is "an admin". They are separate names on purpose: a
@@ -54,6 +57,13 @@ the tests that keep it there.
    reseller user scope cannot grant it server rights. An act-as request
    carries the target user's claims, so a decision is made for the target.
    `RequireOwner` already asks `authz`.
+
+   **SECURITY.** `CanBypassTenantPHPPolicy` trusts an act-as session only
+   because today only an admin can start one. When a reseller, or anyone
+   who is not an admin, can start act-as, it must check the impersonator's
+   role instead, or a reseller acting as its customer bypasses the server's
+   PHP policy. It is not built on `CanManageServer`, which stays false
+   during act-as.
 
 2. **Route classes, as data.** `authz.RouteClasses` classes every admin-only
    route and every Automation API route as:
@@ -101,17 +111,18 @@ the tests that keep it there.
      are pinned in a golden file.
 
    At the start: 175 proven, 68 scoped lists, 111 inconclusive, and 2
-   violations. Both are allowed, each checked by hand and scoped to the
-   caller (`CancelPending(id, userID)`; the agent's file job lookup by the
-   caller's username).
+   violations. Both are allowed for good, on a documented list in the
+   harness: each is scoped to the caller in a way the harness can't see
+   (`CancelPending(id, userID)`; the agent's file job lookup by the caller's
+   username), and each entry names the unit tests that prove it.
 
    Limits: only path ids are attacked, not ids in a body or a query string,
    and only with an empty JSON body. Routes that read through repositories
    built on the raw database connection, not on `Deps`, stay inconclusive.
 
 4. **The guard.** A test type-checks the API handlers and the CLI and counts
-   the reads of `AccessClaims.IsAdmin` per file. A file not on its allowlist
-   may have none, and a listed file may not go above its count. A read of
+   the reads of `AccessClaims.IsAdmin` per file. Since slice 0's last PR
+   there is no allowlist: any read fails the test. A read of
    `authz.Caller.IsAdmin` there is the same inline decision and is never
    allowed.
 
@@ -127,9 +138,16 @@ the tests that keep it there.
   4. files, FTP, SSH keys, cron;
   5. apps and Git deploy;
   6. backups, logs, stats and the rest.
-- The last PR empties the guard's allowlist and deletes it.
-- A separate PR, after slice 0, answers 404 to every cross-tenant request,
-  so a route no longer reveals that a resource exists.
+- The last PR emptied the guard's allowlist and deleted it.
+- A separate PR after slice 0 made every tenant route with an id in its
+  path answer another account's id exactly as an id that does not exist:
+  133 routes moved from 403 to the route's own not-found answer, and
+  `DELETE /forwarders/:id` no longer tells another account that a
+  forwarder is domain-wide. `TestCrossTenantExistence` keeps it so: for
+  every such route, tenant A's answer for another account's id must equal
+  its answer for a missing id. The four `/users/:id` routes answer 403 to
+  both and pass. Ids in a request body or a query string are not covered
+  yet.
 - No reseller role, migration, UI, change to how admin is stored, or token
   change belongs to slice 0.
 
@@ -140,5 +158,10 @@ the tests that keep it there.
 - A new route under `/admin`, or a new `RequireAdmin` route, fails CI until
   it is classed.
 - A new inline admin-or-owner check fails CI.
+- A tenant route that answers another account's id differently from a
+  missing one fails CI.
+- Ids sent in a body or query string, and child path ids, answer like a missing id
+  when they belong to another account; the four mail-group, send-as, and PHP-pool
+  business-rule checks run ownership first.
 - The harness and the guard add about 15 and 60 to 100 seconds to the test run.
   The guard type-checks two packages from source.

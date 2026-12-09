@@ -49,6 +49,7 @@ type defaultMoveFixture struct {
 func newDefaultMoveFixture(t *testing.T) *defaultMoveFixture {
 	t.Helper()
 	ag := agent.NewMockClient().On("php.version.status", map[string]any{
+		"system_cli_version": "8.4",
 		"versions": []map[string]any{
 			{"version": "8.4", "installed": true, "fpm_running": true},
 			{"version": "8.5", "installed": true, "fpm_running": false},
@@ -126,9 +127,10 @@ func TestSetDefaultPHP_MoveExistingMovesAndReports(t *testing.T) {
 	var resp struct {
 		DefaultVersion string `json:"default_version"`
 		Moved          []struct {
-			UserID   string `json:"user_id"`
-			Username string `json:"username"`
-			PoolID   string `json:"pool_id"`
+			UserID       string `json:"user_id"`
+			Username     string `json:"username"`
+			PoolID       string `json:"pool_id"`
+			MergedPoolID string `json:"merged_pool_id"`
 		} `json:"moved"`
 		Skipped []struct {
 			UserID      string `json:"user_id"`
@@ -138,11 +140,14 @@ func TestSetDefaultPHP_MoveExistingMovesAndReports(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
 	assert.Equal(t, "8.6", resp.DefaultVersion)
-	require.Len(t, resp.Moved, 1)
+	require.Len(t, resp.Moved, 2)
 	assert.Equal(t, "u1", resp.Moved[0].UserID)
 	assert.Equal(t, "one", resp.Moved[0].Username)
 	assert.Equal(t, "p1", resp.Moved[0].PoolID)
-	require.Len(t, resp.Skipped, 2)
+	assert.Equal(t, "u3", resp.Moved[1].UserID)
+	assert.Equal(t, "p3x", resp.Moved[1].MergedPoolID)
+	assert.NotContains(t, f.pools.pools, "p3x")
+	require.Len(t, resp.Skipped, 1)
 	reasons := map[string]string{}
 	for _, s := range resp.Skipped {
 		reasons[s.UserID] = s.Reason
@@ -151,13 +156,14 @@ func TestSetDefaultPHP_MoveExistingMovesAndReports(t *testing.T) {
 		}
 	}
 	assert.Equal(t, "suspended", reasons["u2"])
-	assert.Equal(t, "version_pool_exists", reasons["u3"])
+	assert.NotContains(t, reasons, "u3")
 
 	assert.Equal(t, "8.6", f.pools.pools["p1"].PHPVersion)
 	assert.Equal(t, "pending", f.pools.pools["p1"].Status)
 	assert.Equal(t, "8.4", f.pools.pools["p2"].PHPVersion)
 	assert.Equal(t, "active", f.pools.pools["p2"].Status)
-	assert.Equal(t, "8.4", f.pools.pools["p3"].PHPVersion)
+	assert.Equal(t, "8.6", f.pools.pools["p3"].PHPVersion)
+	assert.Equal(t, "pending", f.pools.pools["p3"].Status)
 	assert.Equal(t, "8.5", f.pools.pools["p4"].PHPVersion)
 	assert.Equal(t, "8.6", f.settings.s.DefaultPHPVersion)
 }
@@ -208,10 +214,12 @@ func TestPHPVersionStatus_ReportsDefaultAccountsPerVersion(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 
 	var resp struct {
-		DefaultVersion  string         `json:"default_version"`
-		DefaultAccounts map[string]int `json:"default_accounts"`
+		DefaultVersion   string         `json:"default_version"`
+		DefaultAccounts  map[string]int `json:"default_accounts"`
+		SystemCLIVersion string         `json:"system_cli_version"`
 	}
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
 	assert.Equal(t, "8.4", resp.DefaultVersion)
 	assert.Equal(t, map[string]int{"8.4": 2, "8.5": 1}, resp.DefaultAccounts)
+	assert.Equal(t, "8.4", resp.SystemCLIVersion)
 }

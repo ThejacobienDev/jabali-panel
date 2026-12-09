@@ -23,6 +23,7 @@ import (
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/auth"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/authz"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
@@ -80,7 +81,7 @@ func (h *sendAsHandler) loadMailbox(ctx context.Context, id string, claims *auth
 	if err != nil {
 		return nil, nil, err
 	}
-	if !claims.IsAdmin && dom.UserID != claims.UserID {
+	if !authz.CanActOnResource(authz.FromClaims(claims), dom.UserID) {
 		return nil, nil, errMailboxForbidden
 	}
 	return mb, dom, nil
@@ -151,6 +152,15 @@ func (h *sendAsHandler) add(c *gin.Context) {
 		return
 	}
 	if err != nil || grantor == nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "grantor_not_found"})
+		return
+	}
+	grantorDomain, err := h.cfg.Domains.FindByID(ctx, grantor.DomainID)
+	if err != nil || grantorDomain == nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "grantor_not_found"})
+		return
+	}
+	if !authz.CanActOnResource(authz.FromClaims(claims), grantorDomain.UserID) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "grantor_not_found"})
 		return
 	}
@@ -274,7 +284,7 @@ func (h *sendAsHandler) writeNotApplied(c *gin.Context, err error) {
 func (h *sendAsHandler) writeErr(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, errMailboxForbidden):
-		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+		c.JSON(http.StatusNotFound, gin.H{"error": "not_found"})
 	case errors.Is(err, repository.ErrNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"error": "not_found"})
 	default:

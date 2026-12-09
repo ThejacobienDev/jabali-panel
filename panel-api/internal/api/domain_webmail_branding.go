@@ -10,6 +10,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/authz"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/repository"
@@ -133,8 +134,8 @@ func (h *domainWebmailBrandingHandler) access(c *gin.Context) (*brandingAccess, 
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
 		return nil, false
 	}
-	if !claims.IsAdmin && dom.UserID != claims.UserID {
-		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+	if !authz.CanActOnResource(authz.FromClaims(claims), dom.UserID) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "domain_not_found"})
 		return nil, false
 	}
 	allows, err := h.packageAllows(ctx, dom.UserID)
@@ -143,7 +144,7 @@ func (h *domainWebmailBrandingHandler) access(c *gin.Context) (*brandingAccess, 
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
 		return nil, false
 	}
-	return &brandingAccess{dom: dom, actorID: claims.UserID, admin: claims.IsAdmin, packageAllows: allows}, true
+	return &brandingAccess{dom: dom, actorID: claims.UserID, admin: authz.CanManageServer(authz.FromClaims(claims)), packageAllows: allows}, true
 }
 
 // packageAllows reports whether the user's package has webmail branding. A

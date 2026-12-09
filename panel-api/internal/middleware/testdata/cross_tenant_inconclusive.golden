@@ -1,26 +1,17 @@
-DELETE /api/v1/dns/records/:recordId  A=403 forbidden  B=403 record_type_forbidden
-DELETE /api/v1/docker-apps/:id  A=403 docker_tenant_not_enabled  B=403 docker_tenant_not_enabled
-DELETE /api/v1/domains/:id/disclaimer  A=403 forbidden  B=403 email_not_enabled
+DELETE /api/v1/dns/records/:recordId  A=404 not_found  B=403 record_type_forbidden
+DELETE /api/v1/domains/:id/disclaimer  A=404 not_found  B=403 email_not_enabled
 DELETE /api/v1/files  A=400 path_required  B=400 path_required
-DELETE /api/v1/forwarders/:id  A=404 domain_scoped_forwarder  B=404 domain_scoped_forwarder
+DELETE /api/v1/mailboxes/:mbid/shares/:shareId  A=404 not_found  B=404 not_found
 DELETE /api/v1/me/api-tokens/:id  A=403 token_cannot_manage_tokens  B=403 token_cannot_manage_tokens
 DELETE /api/v1/me/backup-schedules/:id  A=404 schedule_not_found  B=404 schedule_not_found
 DELETE /api/v1/me/backups/:id/verified  A=400 invalid_verified_delete  B=400 invalid_verified_delete
 DELETE /api/v1/me/notifications/channels/:id  A=403 token_cannot_manage_tokens  B=403 token_cannot_manage_tokens
 DELETE /api/v1/me/notifications/routes/:id  A=403 token_cannot_manage_tokens  B=403 token_cannot_manage_tokens
 DELETE /api/v1/notifications/webpush/subscribe  A=422 endpoint required  B=422 endpoint required
-DELETE /api/v1/shared-resources/:rid  A=500 internal  B=500 internal
-DELETE /api/v1/shared-resources/:rid/scanner  A=500 internal  B=500 internal
 GET /api/v1/applications/:id/wp-inventory  A=404 install_not_found  B=404 install_not_found
 GET /api/v1/applications/:id/wp-plugin-files-delete-v1/:requestId  A=404 install_not_found  B=404 install_not_found
 GET /api/v1/branding/logo/:variant  A=400 variant must be light or dark  B=400 variant must be light or dark
-GET /api/v1/docker-apps  A=403 docker_tenant_not_enabled  B=403 docker_tenant_not_enabled
-GET /api/v1/docker-apps/:id  A=403 docker_tenant_not_enabled  B=403 docker_tenant_not_enabled
-GET /api/v1/docker-apps/:id/env  A=403 docker_tenant_not_enabled  B=403 docker_tenant_not_enabled
-GET /api/v1/docker-apps/:id/logs  A=403 docker_tenant_not_enabled  B=403 docker_tenant_not_enabled
-GET /api/v1/docker-apps/catalog  A=403 docker_tenant_not_enabled  B=403 docker_tenant_not_enabled
-GET /api/v1/docker-apps/catalog/:slug/icon  A=403 docker_tenant_not_enabled  B=403 docker_tenant_not_enabled
-GET /api/v1/docker-apps/usage  A=403 docker_tenant_not_enabled  B=403 docker_tenant_not_enabled
+GET /api/v1/docker-apps/catalog/:slug/icon  A=404 not_found  B=404 not_found
 GET /api/v1/files  A=400 path_required  B=400 path_required
 GET /api/v1/files/download  A=400 path_required  B=400 path_required
 GET /api/v1/files/preview  A=400 path_required  B=400 path_required
@@ -45,12 +36,9 @@ GET /api/v1/me/redis-access/keys  A=500 internal  B=500 internal
 GET /api/v1/me/ui-prefs  A=500 internal  B=500 internal
 GET /api/v1/migrations/:id  A=404 not_found  B=404 not_found
 GET /api/v1/notifications/webpush/vapid-public-key  A=503 VAPID keypair not yet seeded  B=503 VAPID keypair not yet seeded
-GET /api/v1/shared-resources/:rid  A=500 internal  B=500 internal
-GET /api/v1/shared-resources/:rid/scanner  A=500 internal  B=500 internal
 PATCH /api/v1/database-user-grants/:id  A=400 invalid_grant  B=400 invalid_grant
-PATCH /api/v1/domains/:id/php-settings  A=403 forbidden  B=403 php_setting_not_permitted
+PATCH /api/v1/domains/:id/php-settings  A=404 domain_not_found  B=403 php_setting_not_permitted
 PATCH /api/v1/me/notifications/channels/:id  A=403 token_cannot_manage_tokens  B=403 token_cannot_manage_tokens
-PATCH /api/v1/shared-resources/:rid  A=500 internal  B=500 internal
 POST /api/v1/applications  A=400 invalid_request  B=400 invalid_request
 POST /api/v1/applications/:id/clone  A=400 invalid_request  B=400 invalid_request
 POST /api/v1/applications/:id/wp-plugin-files-delete-v1  A=404 install_not_found  B=404 install_not_found
@@ -61,10 +49,7 @@ POST /api/v1/database-users  A=400 invalid_request  B=400 invalid_request
 POST /api/v1/database-users/:id/grants  A=400 invalid_request  B=400 invalid_request
 POST /api/v1/database-users/:id/rotate-password  A=400 invalid_request  B=400 invalid_request
 POST /api/v1/databases  A=400 invalid_request  B=400 invalid_request
-POST /api/v1/docker-apps  A=403 docker_tenant_not_enabled  B=403 docker_tenant_not_enabled
-POST /api/v1/docker-apps/:id/restart  A=403 docker_tenant_not_enabled  B=403 docker_tenant_not_enabled
-POST /api/v1/docker-apps/:id/start  A=403 docker_tenant_not_enabled  B=403 docker_tenant_not_enabled
-POST /api/v1/docker-apps/:id/stop  A=403 docker_tenant_not_enabled  B=403 docker_tenant_not_enabled
+POST /api/v1/docker-apps  A=400 invalid_request  B=400 invalid_request
 POST /api/v1/domains  A=422 validation_failed  B=422 validation_failed
 POST /api/v1/domains/:id/files/delete  A=404 domain_not_found  B=403 site_files_unavailable
 POST /api/v1/domains/:id/files/download  A=404 domain_not_found  B=403 site_files_unavailable
@@ -117,11 +102,9 @@ POST /api/v1/ssh-keys  A=400 invalid_body  B=400 invalid_body
 POST /api/v1/sso/adminer  A=403 forbidden  B=403 forbidden
 POST /api/v1/sso/phpmyadmin  A=403 forbidden  B=403 forbidden
 POST /api/v1/webhooks/git/:hookId  A=404 webhook_not_found  B=404 webhook_not_found
-PUT /api/v1/domains/:id/disclaimer  A=403 forbidden  B=403 email_not_enabled
+PUT /api/v1/domains/:id/disclaimer  A=404 not_found  B=403 email_not_enabled
 PUT /api/v1/me/backup-schedule  A=403 scheduled_backups_not_enabled  B=403 scheduled_backups_not_enabled
 PUT /api/v1/me/backup-schedules/:id  A=403 scheduled_backups_not_enabled  B=403 scheduled_backups_not_enabled
 PUT /api/v1/me/cloudflare-token  A=400 invalid_token  B=400 invalid_token
 PUT /api/v1/me/php-performance-mode  A=400 invalid_body  B=400 invalid_body
 PUT /api/v1/me/ui-prefs/:key  A=500 internal  B=500 internal
-PUT /api/v1/shared-resources/:rid/grants  A=500 internal  B=500 internal
-PUT /api/v1/shared-resources/:rid/scanner  A=500 internal  B=500 internal

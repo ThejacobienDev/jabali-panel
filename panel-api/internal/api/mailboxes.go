@@ -16,6 +16,7 @@ import (
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/auth"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/authz"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/mailboxops"
@@ -220,8 +221,8 @@ func (h *mailboxHandler) list(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
 		return
 	}
-	if !claims.IsAdmin && dom.UserID != claims.UserID {
-		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+	if !authz.CanActOnResource(authz.FromClaims(claims), dom.UserID) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "domain_not_found"})
 		return
 	}
 
@@ -268,8 +269,8 @@ func (h *mailboxHandler) create(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
 		return
 	}
-	if !claims.IsAdmin && dom.UserID != claims.UserID {
-		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+	if !authz.CanActOnResource(authz.FromClaims(claims), dom.UserID) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "domain_not_found"})
 		return
 	}
 
@@ -644,7 +645,7 @@ func (h *mailboxHandler) mintSSO(c *gin.Context) {
 // and verifies that `claims` can see it (admin, or the domain's owner).
 // Returns one of these error sentinels for the caller to translate:
 //   - repository.ErrNotFound → 404
-//   - errMailboxForbidden → 403
+//   - errMailboxForbidden → 404 (same answer as a missing mailbox)
 //   - any other err → 500
 func (h *mailboxHandler) loadMailboxWithAuth(ctx context.Context, id string, claims *auth.AccessClaims) (*models.Mailbox, *models.Domain, error) {
 	mb, err := h.cfg.Mailboxes.FindByID(ctx, id)
@@ -655,7 +656,7 @@ func (h *mailboxHandler) loadMailboxWithAuth(ctx context.Context, id string, cla
 	if err != nil {
 		return nil, nil, err
 	}
-	if !claims.IsAdmin && dom.UserID != claims.UserID {
+	if !authz.CanActOnResource(authz.FromClaims(claims), dom.UserID) {
 		return nil, nil, errMailboxForbidden
 	}
 	return mb, dom, nil
@@ -673,7 +674,7 @@ func (h *mailboxHandler) writeLoadErr(c *gin.Context, err error) {
 		return
 	}
 	if err == errMailboxForbidden {
-		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+		c.JSON(http.StatusNotFound, gin.H{"error": "not_found"})
 		return
 	}
 	c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})

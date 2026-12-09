@@ -18,6 +18,7 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/phpbasedir"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/auth"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/authz"
 	ginctx "git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/phppoolops"
@@ -227,8 +228,8 @@ func (h *domainPHPSettingsHandler) get(c *gin.Context) {
 	}
 
 	// Owner or admin check
-	if !claims.IsAdmin && dom.UserID != claims.UserID {
-		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+	if !authz.CanActOnResource(authz.FromClaims(claims), dom.UserID) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "domain_not_found"})
 		return
 	}
 
@@ -448,8 +449,8 @@ func (h *domainPHPSettingsHandler) patch(c *gin.Context) {
 	}
 
 	// Owner or admin check
-	if !claims.IsAdmin && dom.UserID != claims.UserID {
-		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+	if !authz.CanActOnResource(authz.FromClaims(claims), dom.UserID) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "domain_not_found"})
 		return
 	}
 
@@ -622,8 +623,8 @@ func (h *domainPHPSettingsHandler) resetOpcache(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
 		return
 	}
-	if !claims.IsAdmin && dom.UserID != claims.UserID {
-		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+	if !authz.CanActOnResource(authz.FromClaims(claims), dom.UserID) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "domain_not_found"})
 		return
 	}
 	if !h.opcacheResetAllowed(ctx, claims, dom.UserID) {
@@ -766,7 +767,7 @@ func eqPtr[T comparable](a, b *T) bool {
 // is a recorded exception to ADR-0128's "IsAdmin=false during act-as" rule;
 // see its "Exception: per-domain PHP settings policy" section.
 func phpPolicyAdmin(claims *auth.AccessClaims) bool {
-	return claims.IsAdmin || claims.ImpersonatedBy != ""
+	return authz.CanBypassTenantPHPPolicy(authz.FromClaims(claims))
 }
 
 // domainPHPEffectiveResponse is what the domain's PHP pool really runs with
@@ -861,8 +862,8 @@ func (h *domainPHPSettingsHandler) effective(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
 		return
 	}
-	if !claims.IsAdmin && dom.UserID != claims.UserID {
-		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+	if !authz.CanActOnResource(authz.FromClaims(claims), dom.UserID) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "domain_not_found"})
 		return
 	}
 	pool := h.domainPool(ctx, dom)

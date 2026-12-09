@@ -17,6 +17,7 @@ import (
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/auth"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/authz"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/autoresponderops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/forwarderops"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
@@ -88,7 +89,7 @@ func (h *mailboxAutoresponderHandler) loadMailboxWithAuth(ctx context.Context, i
 	if err != nil {
 		return nil, nil, err
 	}
-	if !claims.IsAdmin && dom.UserID != claims.UserID {
+	if !authz.CanActOnResource(authz.FromClaims(claims), dom.UserID) {
 		return nil, nil, errMailboxForbidden
 	}
 	return mb, dom, nil
@@ -109,8 +110,8 @@ func (h *mailboxAutoresponderHandler) listByDomain(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
 		return
 	}
-	if !claims.IsAdmin && dom.UserID != claims.UserID {
-		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+	if !authz.CanActOnResource(authz.FromClaims(claims), dom.UserID) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "not_found"})
 		return
 	}
 	rows, err := h.cfg.Autoresponders.ListByDomain(ctx, dom.ID)
@@ -186,7 +187,7 @@ func (h *mailboxAutoresponderHandler) get(c *gin.Context) {
 			return
 		}
 		if errors.Is(err, errMailboxForbidden) {
-			c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+			c.JSON(http.StatusNotFound, gin.H{"error": "not_found"})
 			return
 		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
@@ -229,7 +230,7 @@ func (h *mailboxAutoresponderHandler) put(c *gin.Context) {
 			return
 		}
 		if errors.Is(err, errMailboxForbidden) {
-			c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+			c.JSON(http.StatusNotFound, gin.H{"error": "not_found"})
 			return
 		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
@@ -305,7 +306,7 @@ func (h *mailboxAutoresponderHandler) del(c *gin.Context) {
 			return
 		}
 		if errors.Is(err, errMailboxForbidden) {
-			c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+			c.JSON(http.StatusNotFound, gin.H{"error": "not_found"})
 			return
 		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})

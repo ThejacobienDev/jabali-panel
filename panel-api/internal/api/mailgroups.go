@@ -13,6 +13,7 @@ import (
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/mailaddr"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/auth"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/authz"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/mailgroupops"
@@ -540,6 +541,11 @@ func (h *mailGroupHandler) setMembers(c *gin.Context) {
 				"detail": "mailbox " + mid + " not found"})
 			return
 		}
+		memberDomain, err := h.cfg.Domains.FindByID(ctx, mb.DomainID)
+		if err != nil || memberDomain == nil || !authz.CanActOnResource(authz.FromClaims(claims), memberDomain.UserID) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_member", "detail": "mailbox " + mid + " not found"})
+			return
+		}
 		if mb.DomainID != g.DomainID {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "member_wrong_domain",
 				"detail": "mailbox " + mb.EmailCached + " is not in this group's domain"})
@@ -661,6 +667,11 @@ func (h *mailGroupHandler) addMember(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_member", "detail": "mailbox not found"})
 		return
 	}
+	memberDomain, err := h.cfg.Domains.FindByID(ctx, mb.DomainID)
+	if err != nil || memberDomain == nil || !authz.CanActOnResource(authz.FromClaims(claims), memberDomain.UserID) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_member", "detail": "mailbox not found"})
+		return
+	}
 	if mb.DomainID != g.DomainID {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "member_wrong_domain"})
 		return
@@ -712,6 +723,11 @@ func (h *mailGroupHandler) removeMember(c *gin.Context) {
 	}
 	mb, err := h.cfg.Mailboxes.FindByID(ctx, c.Param("mbid"))
 	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_member", "detail": "mailbox not found"})
+		return
+	}
+	memberDomain, err := h.cfg.Domains.FindByID(ctx, mb.DomainID)
+	if err != nil || memberDomain == nil || !authz.CanActOnResource(authz.FromClaims(claims), memberDomain.UserID) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_member", "detail": "mailbox not found"})
 		return
 	}
@@ -830,8 +846,8 @@ func (h *mailGroupHandler) loadDomainWithAuth(c *gin.Context, domainID string, c
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
 		return nil, false
 	}
-	if !claims.IsAdmin && dom.UserID != claims.UserID {
-		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+	if !authz.CanActOnResource(authz.FromClaims(claims), dom.UserID) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "domain_not_found"})
 		return nil, false
 	}
 	return dom, true
@@ -853,8 +869,8 @@ func (h *mailGroupHandler) loadGroupWithAuth(c *gin.Context, groupID string, cla
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
 		return nil, nil, false
 	}
-	if !claims.IsAdmin && dom.UserID != claims.UserID {
-		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+	if !authz.CanActOnResource(authz.FromClaims(claims), dom.UserID) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "group_not_found"})
 		return nil, nil, false
 	}
 	return g, dom, true

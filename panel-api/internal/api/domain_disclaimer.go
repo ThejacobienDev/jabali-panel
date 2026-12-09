@@ -15,6 +15,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/agent"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/authz"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/domainmailpolicy"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ginctx"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
@@ -79,8 +80,8 @@ func (h *domainDisclaimerHandler) loadDomain(c *gin.Context) (*models.Domain, bo
 		}
 		return nil, false
 	}
-	if !claims.IsAdmin && dom.UserID != claims.UserID {
-		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+	if !authz.CanActOnResource(authz.FromClaims(claims), dom.UserID) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "not_found"})
 		return nil, false
 	}
 	if !dom.EmailEnabled {
@@ -98,8 +99,8 @@ func (h *domainDisclaimerHandler) get(c *gin.Context) {
 		return
 	}
 	claims := ginctx.Claims(c)
-	if !claims.IsAdmin && dom.UserID != claims.UserID {
-		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+	if !authz.CanActOnResource(authz.FromClaims(claims), dom.UserID) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "not_found"})
 		return
 	}
 	text := ""

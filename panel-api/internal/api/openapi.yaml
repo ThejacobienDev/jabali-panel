@@ -965,8 +965,7 @@ paths:
       responses:
         "201": { description: "{ id, email, quota_bytes, display_name, send_only, password }: password only when the panel generated it, shown once" }
         "400": { description: "invalid_request, invalid_local_part or quota_too_small" }
-        "403": { description: Not your domain }
-        "404": { description: Domain not found }
+        "404": { description: "Domain not found, or it belongs to another account" }
         "409": { description: "email_not_enabled, mailbox_exists, or address_in_use: an alias, mail group or shared resource has the address" }
         "422": { description: "weak_password: under 8 characters or over 72 bytes" }
         "503": { description: "mail_server_unavailable: the mail server could not clear the address first; nothing was created, try again" }
@@ -2104,6 +2103,7 @@ paths:
         "201": { description: Created, content: { application/json: { schema: { type: object, properties: { app: { $ref: "#/components/schemas/PythonApp" } } } } } }
         "400": { description: "Validation error (`invalid_runtime`, `invalid_node_version`, `node_version_not_installed`, `invalid_app_type`, `invalid_entrypoint`, `reserved_env`, ...)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "403": { description: "`python_apps_disabled` / `node_apps_disabled`, or the package does not include apps or its app quota is reached", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "404": { description: "domain_not_found (unknown or owned by another account)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "503": { description: "`node_versions_unavailable`: the server could not say which Node.js versions it has (only for a version other than 22)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
 
   /python-apps/node-versions:
@@ -2253,7 +2253,9 @@ paths:
       security: [ { KratosSession: [] } ]
       parameters: [ { in: path, name: gid, required: true, schema: { type: string } } ]
       requestBody: { content: { application/json: { schema: { type: object } } } }
-      responses: { "200": { description: OK } }
+      responses:
+        "200": { description: OK }
+        "400": { description: 'invalid_member; detail is "mailbox <id> not found" for a missing or another account mailbox' }
 
   /mailgroups/{gid}/external-members:
     put:
@@ -2287,13 +2289,17 @@ paths:
       summary: Add a member
       security: [ { KratosSession: [] } ]
       parameters: [ { in: path, name: gid, required: true, schema: { type: string } }, { in: path, name: mbid, required: true, schema: { type: string } } ]
-      responses: { "200": { description: OK } }
+      responses:
+        "200": { description: OK }
+        "400": { description: 'invalid_member; detail is "mailbox not found" for a missing or another account mailbox' }
     delete:
       tags: [Mail Groups]
       summary: Remove a member
       security: [ { KratosSession: [] } ]
       parameters: [ { in: path, name: gid, required: true, schema: { type: string } }, { in: path, name: mbid, required: true, schema: { type: string } } ]
-      responses: { "204": { description: OK } }
+      responses:
+        "204": { description: OK }
+        "400": { description: 'invalid_member; detail is "mailbox not found" for a missing or another account mailbox' }
 
 
   # --- Malware ---
@@ -3220,7 +3226,10 @@ paths:
       summary: Clone applications
       security: [ { KratosSession: [] } ]
       parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
-      responses: { "200": { description: OK } }
+      responses:
+        "202": { description: Started }
+        "403": { description: "forbidden: admin only, when the destination domain belongs to a different account than the install" }
+        "404": { description: "source_install_not_found or domain_not_found (unknown or owned by another account)" }
 
   /applications/{id}/magic-link:
     post:
@@ -3702,8 +3711,7 @@ paths:
       responses:
         "200": { description: Renamed, content: { application/json: { schema: { type: object, properties: { id: { type: string }, name: { type: string }, doc_root: { type: string }, warnings: { type: array, items: { type: string }, description: "Best-effort app-URL rewrites that did not complete (empty on a clean rename)" } } } } } }
         "400": { description: Invalid or ambiguous name, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
-        "403": { description: Not the domain owner, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
-        "404": { description: Domain not found, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "404": { description: "Domain not found, or it belongs to another account", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "409": { description: "Refused — mail_domain_conflict (new name already carries mail), panel primary, web disabled, custom/shared cert, or name taken", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "503": { description: "Rename not available (dependencies not wired, or mail check unreachable)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
 
@@ -3725,8 +3733,7 @@ paths:
       responses:
         "200": { description: "The domain, with its new reverse_proxy_port", content: { application/json: { schema: { type: object } } } }
         "400": { description: "invalid_request (no port), or reverse_proxy_port_invalid (the port policy refused it)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
-        "403": { description: Not the domain owner, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
-        "404": { description: Domain not found, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "404": { description: "Domain not found, or it belongs to another account", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "409": { description: "not_reverse_proxy, reverse_proxy_port_system_bound, or reverse_proxy_port_in_use (another domain holds it)", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
 
 
@@ -3938,7 +3945,9 @@ paths:
       summary: Update database user grant
       security: [ { KratosSession: [] } ]
       parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
-      responses: { "200": { description: OK } }
+      responses:
+        "200": { description: OK }
+        "404": { description: "not_found (missing grant, or its database user belongs to another account)" }
 
 
   # --- Database Users (auto) ---
@@ -3969,7 +3978,9 @@ paths:
       summary: Grants database users
       security: [ { KratosSession: [] } ]
       parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
-      responses: { "200": { description: OK } }
+      responses:
+        "200": { description: OK }
+        "404": { description: "not_found for a missing or another account's database user; database_not_found for a missing or another account's database" }
 
   /database-users/{id}/rotate-password:
     post:
@@ -3977,7 +3988,9 @@ paths:
       summary: Rotate Password database users
       security: [ { KratosSession: [] } ]
       parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
-      responses: { "200": { description: OK } }
+      responses:
+        "200": { description: OK }
+        "404": { description: "not_found (missing or owned by another account)" }
 
 
   # --- Databases (auto) ---
@@ -4168,6 +4181,7 @@ paths:
       responses:
         "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/WebmailBranding" } } } }
         "403": { description: Not in the package, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "404": { description: "Domain not found, or it belongs to another account", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "422": { description: Invalid field, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
     delete:
       tags: [Webmail Branding]
@@ -4315,8 +4329,7 @@ paths:
       parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
       responses:
         "200": { description: DNS re-enabled; the reconciler re-creates the zone }
-        "403": { description: Forbidden (not the domain's owner) }
-        "404": { description: Domain not found }
+        "404": { description: "Domain not found, or it belongs to another account" }
     delete:
       tags: [Dns]
       summary: Delete the DNS zone (drop DNS, keep web + mail — GH #1611)
@@ -4324,8 +4337,8 @@ paths:
       parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
       responses:
         "200": { description: DNS facet removed; web + mail kept }
-        "403": { description: Forbidden or panel-primary protected }
-        "404": { description: Domain not found }
+        "403": { description: "Forbidden: the domain is the panel's primary, or the DNS record-type policy forbids deleting one of the record types" }
+        "404": { description: "Domain not found, or it belongs to another account" }
         "409": { description: "DNSSEC signed, or DNS is the domain's only facet" }
         "503": { description: DNS teardown unavailable (agent not wired) }
 
@@ -4768,7 +4781,9 @@ paths:
       tags: [Logs]
       summary: Create acces
       security: [ { KratosSession: [] } ]
-      responses: { "200": { description: OK } }
+      responses:
+        "200": { description: OK }
+        "404": { description: "domain not found (unknown or owned by another account)" }
 
   /logs/access/{stream_key}:
     delete:
@@ -5012,8 +5027,7 @@ paths:
       responses:
         "200": { description: "{ data: [ forwarder ], total, page, page_size }" }
         "400": { description: invalid_domain_id }
-        "403": { description: "forbidden (another account's domain)" }
-        "404": { description: domain_not_found }
+        "404": { description: "domain_not_found (unknown or owned by another account)" }
 
   /mail/forwarders/domain-scoped:
     get:
@@ -5025,8 +5039,7 @@ paths:
       responses:
         "200": { description: OK }
         "400": { description: invalid_domain_id }
-        "403": { description: "forbidden (another account's domain)" }
-        "404": { description: domain_not_found }
+        "404": { description: "domain_not_found (unknown or owned by another account)" }
 
   /mail/logs:
     get:
@@ -5055,8 +5068,7 @@ paths:
       responses:
         "200": { description: "{ data: [ share ], total, page, page_size }" }
         "400": { description: invalid_domain_id }
-        "403": { description: "forbidden (another account's domain)" }
-        "404": { description: domain_not_found }
+        "404": { description: "domain_not_found (unknown or owned by another account)" }
 
 
   # --- Mail Certificate (auto) ---
@@ -5236,8 +5248,7 @@ paths:
       responses:
         "201": { description: "{ id, grantor_mailbox_id, grantor_email, delegate_mailbox_id, delegate_email, created_at }" }
         "400": { description: "invalid_body, grantor_required, mailbox_disabled, self_delegation or grantor_different_domain" }
-        "403": { description: Not the mailbox's owner or an admin }
-        "404": { description: "Mailbox not found, or grantor_not_found" }
+        "404": { description: "Mailbox not found, or grantor_not_found, or it belongs to another account" }
         "409": { description: "already_delegated" }
         "500": { description: "sendas_not_applied: the mail server did not take the grant, so it was not saved. The panel log has the reason." }
 
@@ -5249,8 +5260,7 @@ paths:
       parameters: [ { in: path, name: mbid, required: true, schema: { type: string } }, { in: path, name: grantorId, required: true, schema: { type: string } } ]
       responses:
         "204": { description: Removed }
-        "403": { description: Not the mailbox's owner or an admin }
-        "404": { description: "Mailbox or grant not found" }
+        "404": { description: "Mailbox or grant not found, or it belongs to another account" }
         "500": { description: "sendas_not_applied: the mail server did not take the removal, so the grant stays. The panel log has the reason." }
 
   /mailboxes/{mbid}/trusted-senders:
@@ -5262,8 +5272,7 @@ paths:
       parameters: [ { in: path, name: mbid, required: true, schema: { type: string } } ]
       responses:
         "200": { description: "{ data: [{ id, address, created_at }], total, max }: max is the most senders a mailbox can trust (500)" }
-        "403": { description: Not the mailbox's owner or an admin }
-        "404": { description: Mailbox not found }
+        "404": { description: "Mailbox not found, or it belongs to another account" }
     post:
       tags: [Mailboxes]
       summary: Trust a sender
@@ -5281,8 +5290,7 @@ paths:
       responses:
         "201": { description: "{ id, address, created_at, warning? }: warning is set when the sender was saved but the mail server has not taken it yet; the panel retries" }
         "400": { description: "invalid_body" }
-        "403": { description: Not the mailbox's owner or an admin }
-        "404": { description: Mailbox not found }
+        "404": { description: "Mailbox not found, or it belongs to another account" }
         "409": { description: "already_trusted" }
         "422": { description: "invalid_address, or too_many_trusted_senders (500 per mailbox)" }
 
@@ -5295,8 +5303,7 @@ paths:
       parameters: [ { in: path, name: mbid, required: true, schema: { type: string } }, { in: path, name: id, required: true, schema: { type: string } } ]
       responses:
         "204": { description: Removed }
-        "403": { description: Not the mailbox's owner or an admin }
-        "404": { description: Mailbox or sender not found }
+        "404": { description: "Mailbox or sender not found, or it belongs to another account" }
         "500": { description: "mail_server_unavailable: the mail server could not remove the sender, so it is still trusted" }
 
   /mailboxes/{mbid}/shares:
@@ -6222,7 +6229,7 @@ paths:
       tags: [Notifications]
       summary: Delete subscribe
       security: [ { KratosSession: [] } ]
-      responses: { "204": { description: OK } }
+      responses: { "204": { description: "Unknown or another account's endpoint is hidden and not deleted" } }
     post:
       tags: [Notifications]
       summary: Create subscribe
@@ -6475,13 +6482,18 @@ paths:
       summary: Php Pool domains
       security: [ { KratosSession: [] } ]
       parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
-      responses: { "204": { description: OK } }
+      responses:
+        "204": { description: OK }
+        "404": { description: domain_not_found (missing or owned by another account) }
     post:
       tags: [Php Pool]
       summary: Php Pool domains
       security: [ { KratosSession: [] } ]
       parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
-      responses: { "200": { description: OK } }
+      responses:
+        "200": { description: OK }
+        "403": { description: pool_not_owned_by_domain_user (including for admins) }
+        "404": { description: "domain_not_found, or pool_not_found for a missing or another account's pool" }
 
 
   # --- Php Pools (auto) ---
@@ -6608,7 +6620,7 @@ paths:
               required: [project_dir]
               properties:
                 project_dir: { type: string, nullable: true, description: "domains, or a folder in it such as domains/shared; null clears it" }
-      responses: { "200": { description: Saved }, "403": { description: The owner's package does not include Composer }, "422": { description: The folder is not domains/ or a folder inside it } }
+      responses: { "200": { description: Saved }, "403": { description: "The owner has no account, is suspended, or their package does not include Composer" }, "404": { description: "Domain not found, or it belongs to another account" }, "422": { description: The folder is not domains/ or a folder inside it } }
 
   /domains/{id}/composer/runs:
     get:
@@ -6622,7 +6634,7 @@ paths:
       summary: Start a Composer run (install, update, require, remove, audit, outdated, show, validate, dump-autoload or diagnose) as the domain's owner, on the domain's PHP, in their SSH sandbox. Needs a hosting package that includes Composer.
       security: [ { KratosSession: [] } ]
       parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
-      responses: { "202": { description: Started }, "403": { description: The owner's package does not include Composer }, "409": { description: "A run is already in progress for the domain, or in its project folder from another domain" }, "422": { description: "The run asks for something the panel does not run, or the domain lacks what it needs" } }
+      responses: { "202": { description: Started }, "403": { description: "The owner has no account, is suspended, or their package does not include Composer" }, "404": { description: "Domain not found, or it belongs to another account" }, "409": { description: "A run is already in progress for the domain, or in its project folder from another domain" }, "422": { description: "The run asks for something the panel does not run, or the domain lacks what it needs" } }
 
   /domains/{id}/composer/runs/{runId}:
     get:
@@ -6668,7 +6680,7 @@ paths:
                 web_dir: { type: string, description: "The directory the site serves, relative to the repository (public for Laravel); empty is the repository's root. Absent keeps the stored one." }
                 shared_paths: { type: array, items: { type: string }, description: "Paths kept across releases in domains/<domain>/shared (.env, storage), at most 20; a hidden one may not be inside the served directory. Absent keeps the stored ones." }
                 deploy_commands: { type: string, description: "Run in the new release before it goes live, one per line: php <file> [args], php<X.Y> <file> [args] or wp [args], paths relative to the release, at most 20. Absent keeps the stored ones." }
-      responses: { "200": { description: "Saved, with the repository's branches" }, "403": { description: The owner's package does not include Git deploy }, "422": { description: "Invalid settings, a host the server won't connect to, a token needed for a new host, a branch the repository lacks, or git could not read the repository" } }
+      responses: { "200": { description: "Saved, with the repository's branches" }, "403": { description: The owner's package does not include Git deploy }, "404": { description: "Domain not found, or it belongs to another account" }, "422": { description: "Invalid settings, a host the server won't connect to, a token needed for a new host, a branch the repository lacks, or git could not read the repository" } }
     delete:
       tags: [Git deploy]
       summary: Forget the domain's repository settings and token
@@ -6696,7 +6708,7 @@ paths:
       summary: Deploy the stored branch. The server fetches it into domains/<domain>/releases/<id> as the domain's owner, in their SSH sandbox, links the shared paths, runs composer install (when the package includes Composer runs) and the deploy commands, then switches domains/<domain>/current to the new release and points the domain's document root at current/<web_dir>. A failed step leaves the site as it was. Needs a hosting package that includes Git deploy.
       security: [ { KratosSession: [] } ]
       parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
-      responses: { "202": { description: Started }, "403": { description: The owner's package does not include Git deploy }, "404": { description: No repository saved for the domain }, "409": { description: A deployment is already in progress }, "422": { description: "A host the server won't connect to, or the domain lacks what the deployment needs" } }
+      responses: { "202": { description: Started }, "403": { description: The owner's package does not include Git deploy }, "404": { description: "No repository saved for the domain, or it belongs to another account" }, "409": { description: A deployment is already in progress }, "422": { description: "A host the server won't connect to, or the domain lacks what the deployment needs" } }
 
   /domains/{id}/git/deployments/{runId}:
     get:
@@ -6720,7 +6732,7 @@ paths:
       summary: The releases on the server, newest first, which one is live, and the deployment that made each
       security: [ { KratosSession: [] } ]
       parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
-      responses: { "200": { description: OK }, "403": { description: The owner's package does not include Git deploy } }
+      responses: { "200": { description: OK }, "403": { description: The owner's package does not include Git deploy }, "404": { description: "Domain not found, or it belongs to another account" } }
 
   /domains/{id}/git/releases/{release}/activate:
     post:
@@ -6728,7 +6740,7 @@ paths:
       summary: Make an earlier release live again (a rollback). Only the release of a deployment that succeeded can be.
       security: [ { KratosSession: [] } ]
       parameters: [ { in: path, name: id, required: true, schema: { type: string } }, { in: path, name: release, required: true, schema: { type: string } } ]
-      responses: { "202": { description: Started }, "403": { description: The owner's package does not include Git deploy }, "404": { description: No such release }, "409": { description: A deployment is already in progress }, "422": { description: The release is not one a deployment completed } }
+      responses: { "202": { description: Started }, "403": { description: The owner's package does not include Git deploy }, "404": { description: "No such release, or it belongs to another account" }, "409": { description: A deployment is already in progress }, "422": { description: The release is not one a deployment completed } }
   /domains/{id}/git/webhook:
     get:
       tags: [Git deploy]
@@ -6747,7 +6759,7 @@ paths:
       security: [ { KratosSession: [] } ]
       parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
       requestBody: { required: false, content: { application/json: { schema: { type: object, properties: { secret: { type: string } } } } } }
-      responses: { "200": { description: New secret }, "201": { description: Created }, "403": { description: The owner's package does not include Git deploy }, "404": { description: The domain has no Git settings }, "422": { description: The secret can't be used } }
+      responses: { "200": { description: New secret }, "201": { description: Created }, "403": { description: The owner's package does not include Git deploy }, "404": { description: "The domain has no Git settings, or it belongs to another account" }, "422": { description: The secret can't be used } }
     delete:
       tags: [Git deploy]
       summary: Remove the webhook
@@ -7300,7 +7312,7 @@ paths:
       description: "GH #2503. Makes the drop folder /home/<owner>/domains/<domain>/scans/<name> and an FTP/SFTP login homed there (counted against the package's FTP/SFTP accounts). Body: {label, password, max_mb}. Finished files the scanner uploads are moved into the shared folder."
       security: [ { KratosSession: [] } ]
       parameters: [ { in: path, name: rid, required: true, schema: { type: string } } ]
-      responses: { "200": { description: OK }, "403": { description: The package includes no FTP/SFTP accounts }, "409": { description: "Already on, or the account limit is reached" }, "422": { description: Invalid input } }
+      responses: { "200": { description: OK }, "403": { description: The package includes no FTP/SFTP accounts }, "404": { description: "Shared resource not found, or it belongs to another account" }, "409": { description: "Already on, or the account limit is reached" }, "422": { description: Invalid input } }
     delete:
       tags: [Shared Resources]
       summary: Turn a Files resource's scanner off
@@ -7655,7 +7667,9 @@ paths:
       summary: Attach a shared certificate to a domain
       security: [ { KratosSession: [] } ]
       parameters: [ { in: path, name: id, required: true, schema: { type: string } } ]
-      responses: { "200": { description: OK } }
+      responses:
+        "200": { description: OK }
+        "404": { description: "certificate_not_found (missing or owned by another account)" }
     delete:
       tags: [Ssl Certificates]
       summary: Detach a shared certificate from a domain
@@ -9352,8 +9366,9 @@ paths:
       responses:
         "200": { description: "{ redirect_url }: open it to land signed in; the token in it works once" }
         "400": { description: Invalid request }
-        "403": { description: "No session, a cross-origin request, or not your database" }
-        "404": { description: Database not found }
+        "403": { description: "No session, a cross-origin request, or admin cannot open another user's database" }
+        "404": { description: "not_found (missing or owned by another account)" }
+        "409": { description: "The account is suspended (account_suspended): its database consoles open again when the suspension is lifted" }
 
   /sso/adminer:
     post:
@@ -9372,5 +9387,6 @@ paths:
       responses:
         "200": { description: "{ redirect_url }: open it to land signed in; the token in it works once" }
         "400": { description: Invalid request }
-        "403": { description: "No session, a cross-origin request, or not your database" }
-        "404": { description: Database not found }
+        "403": { description: "No session, a cross-origin request, or admin cannot open another user's database" }
+        "404": { description: "not_found (missing or owned by another account)" }
+        "409": { description: "The account is suspended (account_suspended): its database consoles open again when the suspension is lifted" }

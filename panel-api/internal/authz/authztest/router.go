@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -41,8 +43,24 @@ var (
 // fakes for every repository dependency, a recording agent, a database
 // that answers no query (sqlmock without expectations) and an empty Redis.
 func NewRouter() (*gin.Engine, *World, error) {
+	return NewRouterWithOptions(WorldOptions{})
+}
+
+// WorldOptions enables fixture behavior that only specific tests need. The
+// zero value preserves the default fake-world answers used by other harnesses.
+type WorldOptions struct {
+	VerifiedDomains  bool
+	BWebPushEndpoint string
+}
+
+// NewRouterWithOptions builds the panel's router with explicit fake-world
+// behavior enabled for the caller.
+func NewRouterWithOptions(options WorldOptions) (*gin.Engine, *World, error) {
 	gin.SetMode(gin.TestMode)
-	w := &World{}
+	w := &World{
+		VerifiedDomains:  options.VerifiedDomains,
+		BWebPushEndpoint: options.BWebPushEndpoint,
+	}
 	deps, err := buildDeps(w)
 	if err != nil {
 		return nil, nil, err
@@ -50,6 +68,11 @@ func NewRouter() (*gin.Engine, *World, error) {
 	cfg := config.Defaults()
 	cfg.Auth.Kratos.PublicURL = "http://127.0.0.1:4433"
 	cfg.Auth.Kratos.AdminURL = "http://127.0.0.1:4434"
+	flagPath := filepath.Join(os.TempDir(), "jabali-authztest-docker-tenant-enabled")
+	if err := os.WriteFile(flagPath, nil, 0o644); err != nil {
+		return nil, nil, err
+	}
+	deps.DockerTenantFlagPath = flagPath
 	return app.NewWithDeps(cfg, deps), w, nil
 }
 

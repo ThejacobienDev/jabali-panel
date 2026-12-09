@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"sort"
@@ -160,6 +161,20 @@ func (m *mockPHPPoolRepo) Update(ctx context.Context, p *models.PHPPool) error {
 	return nil
 }
 
+func (m *mockPHPPoolRepo) MergeVersionedIntoDefault(_ context.Context, def *models.PHPPool, versionedID, version string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if p, ok := m.pools[versionedID]; !ok || p.UserID != def.UserID || p.ID == def.ID {
+		return errors.New("versioned pool missing or belongs to another user")
+	}
+	delete(m.pools, versionedID)
+	def.PHPVersion = version
+	def.Status = "pending"
+	def.LastError = nil
+	m.pools[def.ID] = def
+	return nil
+}
+
 func (m *mockPHPPoolRepo) Delete(ctx context.Context, id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -222,6 +237,45 @@ func TestBindDomainPHPPool_ByPoolID(t *testing.T) {
 	}
 	if got := domains.domains["d1"].PHPPoolID; got == nil || *got != "p1" {
 		t.Fatalf("domain not bound to pool: %+v", got)
+	}
+}
+
+func TestBindDomainPHPPool_HidesForeignPoolFromTenantButNotAdminRule(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		claims auth.AccessClaims
+		code   int
+		body   string
+	}{
+		{"tenant", auth.AccessClaims{UserID: "u1"}, http.StatusNotFound, `{"error":"pool_not_found"}`},
+		{"admin", auth.AccessClaims{UserID: "admin", IsAdmin: true}, http.StatusForbidden, `{"error":"pool_not_owned_by_domain_user"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, domains, pools := setupBindRouter(t, tc.claims)
+			domains.Create(context.Background(), &models.Domain{ID: "d1", UserID: "u1", Name: "example.com"})
+			pools.Create(context.Background(), &models.PHPPool{ID: "p2", UserID: "u2", PHPVersion: "8.3"})
+			body, _ := json.Marshal(map[string]string{"pool_id": "p2"})
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/domains/d1/php-pool", bytes.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, req)
+			if w.Code != tc.code || w.Body.String() != tc.body {
+				t.Fatalf("got %d %s, want %d %s", w.Code, w.Body.String(), tc.code, tc.body)
+			}
+		})
+	}
+}
+
+func TestBindDomainPHPPool_HidesAnotherAccountsDomain(t *testing.T) {
+	r, domains, _ := setupBindRouter(t, auth.AccessClaims{UserID: "u1"})
+	domains.Create(context.Background(), &models.Domain{ID: "d2", UserID: "u2", Name: "other.example"})
+	body := []byte(`{"pool_id":"p1"}`)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/domains/d2/php-pool", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusNotFound || w.Body.String() != `{"error":"domain_not_found"}` {
+		t.Fatalf("got %d %s, want 404 domain_not_found", w.Code, w.Body.String())
 	}
 }
 
