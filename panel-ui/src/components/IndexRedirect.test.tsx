@@ -167,7 +167,7 @@ describe("IndexRedirect", () => {
         </QueryClientProvider>
       </ThemeModeProvider>,
     );
-    fireEvent.change(await screen.findByLabelText(/email/i), { target: { value: "admin@example.com" } });
+    fireEvent.change(await screen.findByLabelText(/username/i), { target: { value: "admin" } });
     fireEvent.change(screen.getByLabelText(/password/i), { target: { value: "pw-very-good" } });
     fireEvent.click(screen.getByRole("button", { name: /sign in/i }));
 
