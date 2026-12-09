@@ -174,7 +174,7 @@
       "action_auto": "Open Updates"
     },
     "host": {
-      "build": "Jabali {{sha}}",
+      "build": "Yaseir {{sha}}",
       "uptime_days_one": "up {{count}} day",
       "uptime_days_other": "up {{count}} days",
       "uptime_hours_one": "up {{count}} hour",
@@ -836,7 +836,7 @@
     "couldn_t_enable_browser_push": "Couldn't enable browser push",
     "notifications_appear_via_your_operating_syst": "Notifications appear via your operating system even when the panel tab isn't focused. Disable any time below.",
     "open_the_site_permissions_for_this_domain_in": "Open the site permissions for this domain in your browser settings and re-allow notifications, then reload.",
-    "this_browser_is_receiving_jabali_push_notifi": "This browser is receiving Jabali push notifications",
+    "this_browser_is_receiving_jabali_push_notifi": "This browser is receiving Yaseir push notifications",
     "web_push_relies_on_the_service_worker_push_a": "Web Push relies on the Service Worker + Push API. Try a modern Chrome, Firefox, Safari 16+, or Edge build."
   },
   "packagecreate": {
@@ -1307,7 +1307,7 @@
   "brandingcard": {
     "brand_text": "Brand text",
     "browser_cache": "Browser cache",
-    "jabali": "Jabali",
+    "jabali": "Yaseir",
     "newly_uploaded_logos_may_take_up_to_5_minute": "Newly uploaded logos may take up to 5 minutes to appear across all sessions due to HTTP cache. Force-reload (Ctrl+Shift+R) to see yours immediately.",
     "panel_branding": "Panel Branding"
   },
@@ -2020,7 +2020,7 @@
   },
   "installappbutton": {
     "install_app": "Install app",
-    "install_jabali_as_an_app": "Install Jabali as an app"
+    "install_jabali_as_an_app": "Install Yaseir as an app"
   },
   "jabalifooter": {
     "source_code": "Source code",
