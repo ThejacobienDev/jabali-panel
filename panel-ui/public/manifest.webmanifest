@@ -1,7 +1,7 @@
 {
-  "name": "Jabali Panel",
-  "short_name": "Jabali",
-  "description": "Jabali hosting control panel",
+  "name": "Yaseir Panel",
+  "short_name": "Yaseir",
+  "description": "Yaseir hosting control panel",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

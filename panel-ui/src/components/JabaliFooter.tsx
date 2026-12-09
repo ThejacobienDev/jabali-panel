@@ -17,6 +17,7 @@ export function JabaliFooter() {
         <div>
           <Typography.Text strong style={{ display: "block" }}><a href="https://yaseir.com/" target="_blank" rel="noopener noreferrer" style={{ color: "inherit" }}>Yaseir Panel</a></Typography.Text>
           {screens.sm !== false && <Typography.Text type="secondary">Web Hosting Control Panel</Typography.Text>}
+          <a href="https://github.com/ThejacobienDev/jabali-panel/tree/codex/yaseir-branding-74" target="_blank" rel="noopener noreferrer" style={{ display: "block", fontSize: 12 }}>المصدر والرخصة</a>
         </div>
       </Space>
       <a href="https://yaseir.com/" target="_blank" rel="noopener noreferrer" style={{ color: "inherit", display: "inline-flex", alignItems: "center", gap: 6 }}>

@@ -26,18 +26,18 @@ export function JabaliTitle({
   const { brandText, hasLogoLight, hasLogoDark } = useBranding();
   const variant: "light" | "dark" = mode === "dark" ? "dark" : "light";
   const src = logoURL(variant, variant === "dark" ? hasLogoDark : hasLogoLight);
-  const label = text ?? brandText ?? "Jabali";
+  const label = text ?? brandText ?? "Yaseir";
 
   return (
     <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
       <img
         src={src}
-        alt={label || "Jabali"}
+        alt={label || "Yaseir"}
         style={{ height: 32, width: "auto", flexShrink: 0 }}
       />
       {!collapsed && showWordmark && (
         <Typography.Title level={2} style={{ margin: 0 }}>
-          {label || "Jabali"}
+          {label || "Yaseir"}
         </Typography.Title>
       )}
     </div>
