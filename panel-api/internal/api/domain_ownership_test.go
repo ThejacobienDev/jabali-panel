@@ -151,7 +151,7 @@ func TestDomainOwnershipAPI_VerifyIsOwnerOnly(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &view); err != nil {
 		t.Fatal(err)
 	}
-	if view.ChallengeName != "_jabali-challenge.example.com" || view.ChallengeValue != "jabali-verify=abc123" || view.Status != models.OwnershipPending {
+	if view.ChallengeName != "_yaseir-challenge.example.com" || view.ChallengeValue != "yaseir-verify=abc123" || view.Status != models.OwnershipPending {
 		t.Fatalf("view = %+v", view)
 	}
 

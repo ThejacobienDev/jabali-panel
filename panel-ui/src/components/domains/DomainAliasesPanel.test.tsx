@@ -33,8 +33,8 @@ const aliases: DomainAlias[] = [
     cert_status: "pending",
     pending_reason: A_HINT,
     ownership: own("pending", {
-      challenge_name: "_jabali-challenge.shop.brandy.io",
-      challenge_value: "jabali-verify=tok1",
+      challenge_name: "_yaseir-challenge.shop.brandy.io",
+      challenge_value: "yaseir-verify=tok1",
       last_result: "not_found",
     }),
     created_at: "2026-11-08T10:00:00Z",
@@ -83,8 +83,8 @@ describe("DomainAliasesPanel (GH #1625)", () => {
     const r = await row("shop.brandy.io");
     expect(api.get).toHaveBeenCalledWith("/domains/d1/aliases");
     expect(within(r).getByText("Unverified")).toBeInTheDocument();
-    expect(within(r).getByText("_jabali-challenge.shop.brandy.io")).toBeInTheDocument();
-    expect(within(r).getByText("jabali-verify=tok1")).toBeInTheDocument();
+    expect(within(r).getByText("_yaseir-challenge.shop.brandy.io")).toBeInTheDocument();
+    expect(within(r).getByText("yaseir-verify=tok1")).toBeInTheDocument();
     expect(within(r).getByText(/No record found yet/)).toBeInTheDocument();
     expect(within(r).queryByText(A_HINT)).not.toBeInTheDocument();
 

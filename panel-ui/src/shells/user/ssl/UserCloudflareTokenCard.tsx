@@ -103,7 +103,7 @@ export function UserCloudflareTokenCard() {
       <Typography.Paragraph type="secondary" style={{ marginBottom: 12 }}>
         In Cloudflare, create an API token (My Profile → API Tokens) with the permissions{" "}
         <code>Zone · Zone · Read</code> and <code>Zone · DNS · Edit</code>, for the zones of your domains
-        only. Before saving, the panel adds and deletes a test record, <code>_jabali-dns01-check</code>, in each
+        only. Before saving, the panel adds and deletes a test record, <code>_yaseir-dns01-check</code>, in each
         of those zones. The token is stored encrypted and never shown again.
       </Typography.Paragraph>
       <Space.Compact style={{ width: "100%", maxWidth: 480 }}>

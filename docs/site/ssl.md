@@ -32,7 +32,7 @@ With no usable token, the certificate stays self-signed with the reason shown, a
 
 1. Cloudflare says the token is valid and active;
 2. it can see an active zone that holds one of the user's domains;
-3. in each such zone (up to 10) it can add and delete a TXT record `_jabali-dns01-check.<zone>`.
+3. in each such zone (up to 10) it can add and delete a TXT record `_yaseir-dns01-check.<zone>`.
 
 The token needs `Zone:Read` and `Zone:DNS:Edit` on those zones. Verify & Save proves the token, not the delegation: a zone whose nameservers are not at Cloudflare yet still passes, and issuance then reports it as delegated elsewhere. Both tokens are stored encrypted with the panel's sso key and never shown again.
 

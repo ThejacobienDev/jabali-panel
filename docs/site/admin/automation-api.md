@@ -154,7 +154,7 @@ creation; `write:*` alone does not grant that assertion.
 the same account already has verified is `verified` at once. Otherwise it is
 `pending`: the name serves no DNS, site, mail or CA certificate until the TXT
 record `ownership.challenge_name` = `ownership.challenge_value` (for example
-`_jabali-challenge.example.com` = `jabali-verify=…`) is published at the
+`_yaseir-challenge.example.com` = `yaseir-verify=…`) is published at the
 domain's current DNS provider. The panel re-checks on its own, and
 `last_result` shows the latest check. A domain whose nameservers already point
 at this server can't prove itself this way (`last_result` `ns_points_here`); an

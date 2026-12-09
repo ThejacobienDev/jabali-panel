@@ -17,8 +17,8 @@ import { isOwnershipPending } from "./ownership";
 const view = {
   status: "pending",
   method: "",
-  challenge_name: "_jabali-challenge.site.tld",
-  challenge_value: "jabali-verify=abc123",
+  challenge_name: "_yaseir-challenge.site.tld",
+  challenge_value: "yaseir-verify=abc123",
   last_result: "not_found",
   expires_at: "2026-10-12T12:00:00Z",
 };
@@ -41,8 +41,8 @@ beforeEach(() => {
 describe("DomainOwnershipPanel (GH #1816)", () => {
   it("shows a pending domain's record and runs Verify now", async () => {
     renderPanel({ id: "d1", name: "site.tld", ownership_status: "pending" });
-    expect(await screen.findByText("_jabali-challenge.site.tld")).toBeInTheDocument();
-    expect(screen.getByText("jabali-verify=abc123")).toBeInTheDocument();
+    expect(await screen.findByText("_yaseir-challenge.site.tld")).toBeInTheDocument();
+    expect(screen.getByText("yaseir-verify=abc123")).toBeInTheDocument();
     expect(screen.getByText(/No record found yet/)).toBeInTheDocument();
     expect(screen.getByText(/the domain is removed from the account/)).toBeInTheDocument();
     expect(api.get).toHaveBeenCalledWith("/domains/d1/ownership");

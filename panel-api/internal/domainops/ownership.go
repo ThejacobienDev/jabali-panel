@@ -17,7 +17,7 @@ import (
 // Domain ownership proof (GH #1816 / ADR-0170).
 //
 // A name a tenant adds stays pending until its owner proves control of it:
-// a TXT record _jabali-challenge.<name> = jabali-verify=<token>, read only
+// a TXT record _yaseir-challenge.<name> = yaseir-verify=<token>, read only
 // through public resolvers, two of three agreeing. While pending, the
 // reconciler keeps it off the public (no published zone, no recursor forward,
 // no mail, no trusted certificate, a vhost only the preview URL reaches).
@@ -302,7 +302,7 @@ const ownershipMatchesRequired = 2
 
 // CheckOwnership reads the challenge record for name and returns what it
 // found: models.OwnershipResultVerified only when at least two public
-// resolvers return exactly jabali-verify=<token>. ownNS are this server's own
+// resolvers return exactly yaseir-verify=<token>. ownNS are this server's own
 // nameserver names (server settings NS1/NS2), used to recognise a name whose
 // public delegation already points here, where no DNS proof can pass.
 func CheckOwnership(ctx context.Context, look OwnershipLookups, name, token string, ownNS []string) string {

@@ -225,7 +225,7 @@ func fakeLookups(txt []dnsverify.TXTAnswer, ns map[string][]string, nsQueried ma
 func TestCheckOwnership(t *testing.T) {
 	ctx := context.Background()
 	const token = "abc123"
-	want := "jabali-verify=" + token
+	want := "yaseir-verify=" + token
 	ok := func(recs ...string) dnsverify.TXTAnswer {
 		return dnsverify.TXTAnswer{Definitive: true, Records: recs}
 	}
@@ -245,7 +245,7 @@ func TestCheckOwnership(t *testing.T) {
 		{name: "one resolver alone never verifies", txt: []dnsverify.TXTAnswer{ok(want), nothing, nothing}, result: models.OwnershipResultPropagating},
 		{name: "one resolver with two unreachable is still only propagating", txt: []dnsverify.TXTAnswer{ok(want), down, down}, result: models.OwnershipResultPropagating},
 		{name: "a value that merely contains the token does not match",
-			txt: []dnsverify.TXTAnswer{ok(want + "x"), ok(" " + want), ok("jabali-verify=ABC123")}, result: models.OwnershipResultMismatch},
+			txt: []dnsverify.TXTAnswer{ok(want + "x"), ok(" " + want), ok("yaseir-verify=ABC123")}, result: models.OwnershipResultMismatch},
 		{name: "no record anywhere", txt: []dnsverify.TXTAnswer{nothing, nothing, nothing}, result: models.OwnershipResultNotFound},
 		{name: "nameservers that are all ours", txt: []dnsverify.TXTAnswer{nothing, nothing, nothing},
 			ns: map[string][]string{"shop.example.com": {"ns1.panel.test", "ns2.panel.test"}}, nsQueried: map[string]bool{"shop.example.com": true},
@@ -263,14 +263,14 @@ func TestCheckOwnership(t *testing.T) {
 			if got := CheckOwnership(ctx, look, "Shop.Example.com", token, ownNS); got != tc.result {
 				t.Fatalf("want %s, got %s", tc.result, got)
 			}
-			if (*asked)[0] != "TXT _jabali-challenge.shop.example.com" {
+			if (*asked)[0] != "TXT _yaseir-challenge.shop.example.com" {
 				t.Fatalf("must read the challenge name, asked %v", *asked)
 			}
 		})
 	}
 
 	t.Run("an empty token never verifies", func(t *testing.T) {
-		look, _ := fakeLookups([]dnsverify.TXTAnswer{ok("jabali-verify="), ok("jabali-verify="), ok("jabali-verify=")}, nil, nil)
+		look, _ := fakeLookups([]dnsverify.TXTAnswer{ok("yaseir-verify="), ok("yaseir-verify="), ok("yaseir-verify=")}, nil, nil)
 		if got := CheckOwnership(ctx, look, "a.test", "", ownNS); got == models.OwnershipResultVerified {
 			t.Fatal("an empty token must never verify")
 		}

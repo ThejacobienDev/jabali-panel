@@ -102,7 +102,7 @@ Unknown or unreadable status is treated as pending. No gate fails open.
 
 ### 3. Proof: a DNS TXT record checked through public resolvers
 
-- **Record:** `_jabali-challenge.<name>` with the value `jabali-verify=<token>`. The domain page shows it with a copy button. The tenant adds it at the domain's current DNS provider. Records added in the panel do not count, because a pending zone is not published.
+- **Record:** `_yaseir-challenge.<name>` with the value `yaseir-verify=<token>`. The domain page shows it with a copy button. The tenant adds it at the domain's current DNS provider. Records added in the panel do not count, because a pending zone is not published.
 - **Lookup:** a new `dnsverify.LookupTXTExternal(ctx, name) (txts []string, queried bool)`, modelled on `LookupHostExternalResult`. It asks each public resolver directly and never uses the local recursor.
 - **Match rule:**
   - The domain is verified only when at least two of the three resolvers return the exact value, compared as a whole string.

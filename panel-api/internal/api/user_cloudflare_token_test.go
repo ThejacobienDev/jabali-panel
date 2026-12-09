@@ -176,7 +176,7 @@ func TestUserCFToken_SaveProbesTheCallersZonesThenStores(t *testing.T) {
 	if len(f.domains.asked) != 1 || f.domains.asked[0] != "u1" {
 		t.Fatalf("listed domains of %v, want the caller only", f.domains.asked)
 	}
-	wantWrites := []string{"z1 _jabali-dns01-check.example.com", "z2 _jabali-dns01-check.other.org"}
+	wantWrites := []string{"z1 _yaseir-dns01-check.example.com", "z2 _yaseir-dns01-check.other.org"}
 	if fmt.Sprint(f.probe.sets) != fmt.Sprint(wantWrites) {
 		t.Fatalf("probe writes = %v, want %v (never a zone without the caller's domains)", f.probe.sets, wantWrites)
 	}
@@ -256,7 +256,7 @@ func TestUserCFToken_WriteFailureCleansUp(t *testing.T) {
 	if !strings.Contains(fmt.Sprint(out["detail"]), "other.org") {
 		t.Fatalf("detail %q does not name the zone", out["detail"])
 	}
-	if fmt.Sprint(f.probe.clears) != "[z1 _jabali-dns01-check.example.com z2 _jabali-dns01-check.other.org]" {
+	if fmt.Sprint(f.probe.clears) != "[z1 _yaseir-dns01-check.example.com z2 _yaseir-dns01-check.other.org]" {
 		t.Fatalf("clears = %v", f.probe.clears)
 	}
 }
@@ -332,7 +332,7 @@ func TestUserCFToken_ProbeDeleteSurvivesADroppedRequest(t *testing.T) {
 	f.reqCtx = ctx
 	f.probe.onSet = cancel
 	f.do(t, http.MethodPut, "u1", putBody(goodCFToken))
-	if len(f.probe.clears) == 0 || f.probe.clears[0] != "z1 _jabali-dns01-check.example.com" {
+	if len(f.probe.clears) == 0 || f.probe.clears[0] != "z1 _yaseir-dns01-check.example.com" {
 		t.Fatalf("clears = %v, want the first check record deleted", f.probe.clears)
 	}
 }

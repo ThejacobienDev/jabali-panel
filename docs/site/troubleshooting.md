@@ -93,7 +93,7 @@ jabali domain ownership status <domain>
 ```
 
 - **The last check is `ns_points_here`.** The domain's nameservers already point to this server, so a DNS record here cannot prove anything. An administrator approves it: `jabali domain ownership approve <domain>`, or **Web Domains → Ownership proof**.
-- **Otherwise**, add the `_jabali-challenge` TXT record it shows at the domain's current DNS provider, then run `jabali domain ownership verify <domain>` or wait for the next check.
+- **Otherwise**, add the `_yaseir-challenge` TXT record it shows at the domain's current DNS provider, then run `jabali domain ownership verify <domain>` or wait for the next check.
 
 Once the domain is verified, the panel requests the certificate on its own. The panel's log says why a domain was self-signed: `journalctl -u jabali-panel | grep 'ssl: self-signed'`.
 

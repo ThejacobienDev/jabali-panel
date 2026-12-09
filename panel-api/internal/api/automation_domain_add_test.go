@@ -156,7 +156,7 @@ func TestAutomationDomainAdd_Exists200(t *testing.T) {
 	if len(domains.created) != 0 {
 		t.Fatalf("existing domain must not be created again: %+v", domains.created)
 	}
-	if own, _ := resp["ownership"].(map[string]any); own["status"] != models.OwnershipPending || own["challenge_name"] != "_jabali-challenge.shop.example.com" {
+	if own, _ := resp["ownership"].(map[string]any); own["status"] != models.OwnershipPending || own["challenge_name"] != "_yaseir-challenge.shop.example.com" {
 		t.Fatalf("a retry must report the existing domain's ownership, got %v", resp["ownership"])
 	}
 	assertDomainAddAudit(t, cfg, "d-existing", models.AuditResultOK)
@@ -188,8 +188,8 @@ func TestAutomationDomainsList_Ownership(t *testing.T) {
 		t.Fatalf("want 2 rows, got %s", w.Body.String())
 	}
 	for i, want := range []struct{ status, name, value, last string }{
-		{models.OwnershipVerified, "_jabali-challenge.live.example.com", "jabali-verify=aa", ""},
-		{models.OwnershipPending, "_jabali-challenge.new.example.org", "jabali-verify=bb", "not_found"},
+		{models.OwnershipVerified, "_yaseir-challenge.live.example.com", "yaseir-verify=aa", ""},
+		{models.OwnershipPending, "_yaseir-challenge.new.example.org", "yaseir-verify=bb", "not_found"},
 	} {
 		own, _ := data[i].(map[string]any)["ownership"].(map[string]any)
 		if own["status"] != want.status || own["challenge_name"] != want.name || own["challenge_value"] != want.value || own["last_result"] != want.last {
@@ -279,8 +279,8 @@ func TestAutomationDomainAdd_OwnershipAssertion(t *testing.T) {
 		if asserted {
 			wantStatus = models.OwnershipVerified
 		}
-		if own["status"] != wantStatus || own["challenge_name"] != "_jabali-challenge.shop.example.com" ||
-			own["challenge_value"] != "jabali-verify="+d.OwnershipToken || d.OwnershipToken == "" {
+		if own["status"] != wantStatus || own["challenge_name"] != "_yaseir-challenge.shop.example.com" ||
+			own["challenge_value"] != "yaseir-verify="+d.OwnershipToken || d.OwnershipToken == "" {
 			t.Fatalf("asserted=%v: wrong ownership in reply: %v (token %q)", asserted, own, d.OwnershipToken)
 		}
 	}

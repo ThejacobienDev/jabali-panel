@@ -217,12 +217,12 @@ func (s *Service) expireDomain(ctx context.Context, d *models.Domain, now time.T
 	s.publish(ctx, notifications.Envelope{
 		EventKind: EventExpired, Severity: models.NotificationSeverityWarning,
 		Title: "Domain removed: " + d.Name, Body: body,
-		Deeplink: "/jabali-panel/domains", UserID: d.UserID,
+		Deeplink: "/yaseir-panel/domains", UserID: d.UserID,
 	})
 	s.publish(ctx, notifications.Envelope{
 		EventKind: EventExpired, Severity: models.NotificationSeverityInfo,
 		Title: "Unverified domain removed: " + d.Name, Body: body,
-		Deeplink: "/jabali-admin/domains",
+		Deeplink: "/yaseir-admin/domains",
 	})
 }
 

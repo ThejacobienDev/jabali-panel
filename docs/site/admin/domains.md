@@ -42,7 +42,7 @@ Convergence latency is typically under 60 seconds.
 
 ## Ownership proof
 
-A domain a tenant adds stays **pending** until its owner proves control of the name with a TXT record (`_jabali-challenge.<name>` = `jabali-verify=<token>`) at the domain's current DNS provider. A pending domain has no published zone, no recursor forward, no mail, no trusted certificate and no MTA-STS policy, and every request for its real name gets no response (nginx 444). Only its preview URL serves the site, once the owner turns Preview URL on.
+A domain a tenant adds stays **pending** until its owner proves control of the name with a TXT record (`_yaseir-challenge.<name>` = `yaseir-verify=<token>`) at the domain's current DNS provider. A pending domain has no published zone, no recursor forward, no mail, no trusted certificate and no MTA-STS policy, and every request for its real name gets no response (nginx 444). Only its preview URL serves the site, once the owner turns Preview URL on.
 
 A name is **verified at once** when:
 

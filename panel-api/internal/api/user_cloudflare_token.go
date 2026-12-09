@@ -35,14 +35,14 @@ import (
 // Verify & Save proves the token can do the job before storing it: the
 // token is valid and active, it can see a zone holding the tenant's
 // domains, and in each such zone it can create and delete a TXT record
-// (_jabali-dns01-check.<zone>). A read-only token, or one for someone
+// (_yaseir-dns01-check.<zone>). A read-only token, or one for someone
 // else's zones, is refused now instead of failing a certificate later.
 
 // cfProbeMaxZones bounds the zones one Verify & Save writes into.
 const cfProbeMaxZones = 10
 
 // cfProbeRecordLabel is the probe record's label under each zone.
-const cfProbeRecordLabel = "_jabali-dns01-check"
+const cfProbeRecordLabel = "_yaseir-dns01-check"
 
 // cfTokenCharset is Cloudflare's token alphabet. It also keeps the token
 // out of any header or log line it could break.

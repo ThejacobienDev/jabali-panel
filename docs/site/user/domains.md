@@ -37,7 +37,7 @@ To build the site while you wait, turn on **Preview URL** on the domain's Overvi
 
 To verify the domain:
 
-1. Open the domain. The banner at the top shows a TXT record: a **Name** (`_jabali-challenge.<your domain>`) and a **Value** (`jabali-verify=…`).
+1. Open the domain. The banner at the top shows a TXT record: a **Name** (`_yaseir-challenge.<your domain>`) and a **Value** (`yaseir-verify=…`).
 2. Add that TXT record at the DNS provider your domain uses **today** (usually your registrar). Records added in this panel do not count while the domain is unverified.
 3. Click **Verify now**, or wait: the panel checks on its own, every minute at first and less often later. The domain goes live as soon as two public DNS resolvers return the value. You can remove the record after that.
 

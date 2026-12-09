@@ -200,9 +200,9 @@ func under(name, parent string) bool {
 	return strings.HasSuffix(strings.ToLower(name), "."+strings.ToLower(parent))
 }
 
-func tenantDomainLink(id string) string { return "/jabali-panel/domains/" + id }
+func tenantDomainLink(id string) string { return "/yaseir-panel/domains/" + id }
 
-const adminOwnershipLink = "/jabali-admin/domains/ownership"
+const adminOwnershipLink = "/yaseir-admin/domains/ownership"
 
 // CheckDomain reads the challenge record of a pending domain and records the
 // result. It returns the result; a verified domain returns
@@ -300,7 +300,7 @@ func (s *Service) notifyVerified(ctx context.Context, d *models.Domain) {
 	s.publish(ctx, notifications.Envelope{
 		EventKind: EventVerified, Severity: models.NotificationSeverityInfo,
 		Title: "Domain verified: " + d.Name, Body: body,
-		Deeplink: "/jabali-admin/domains",
+		Deeplink: "/yaseir-admin/domains",
 	})
 }
 

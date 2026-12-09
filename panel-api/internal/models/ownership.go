@@ -62,11 +62,11 @@ const (
 )
 
 // OwnershipChallengePrefix is the label the challenge TXT record sits under:
-// _jabali-challenge.<name>.
-const OwnershipChallengePrefix = "_jabali-challenge."
+// _yaseir-challenge.<name>.
+const OwnershipChallengePrefix = "_yaseir-challenge."
 
-// OwnershipValuePrefix starts the challenge TXT value: jabali-verify=<token>.
-const OwnershipValuePrefix = "jabali-verify="
+// OwnershipValuePrefix starts the challenge TXT value: yaseir-verify=<token>.
+const OwnershipValuePrefix = "yaseir-verify="
 
 // OwnershipState is the ownership-proof state a domain or a web alias carries
 // (migration 000311). The status column defaults to 'pending' in the database

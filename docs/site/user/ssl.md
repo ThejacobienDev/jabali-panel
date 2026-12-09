@@ -27,7 +27,7 @@ If a domain's DNS is at Cloudflare and proxied (orange cloud), Let's Encrypt rea
 1. In Cloudflare, create an API token (**My Profile → API Tokens**) with the permissions **Zone · Zone · Read** and **Zone · DNS · Edit**, for the zones of your domains only.
 2. On the SSL page, paste it into **Cloudflare DNS check** and click **Verify & save**.
 
-Before saving, the panel checks that Cloudflare accepts the token. In each zone holding your domains (up to 10), it adds and deletes a test record, `_jabali-dns01-check`. If any check fails, nothing is saved and the reason is shown. The token is stored encrypted and never shown again.
+Before saving, the panel checks that Cloudflare accepts the token. In each zone holding your domains (up to 10), it adds and deletes a test record, `_yaseir-dns01-check`. If any check fails, nothing is saved and the reason is shown. The token is stored encrypted and never shown again.
 
 Your token is used only for your own domains. Without one, the server's token is used if the administrator has set one. **Remove token** deletes it.
 

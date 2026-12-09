@@ -374,7 +374,7 @@ func contains(list []string, v string) bool {
 // and the admin bell, and lets the pending names under it that the parent
 // rule now covers follow, shallowest first.
 func TestCheckDomain_VerifiesAndCascadesThePendingNamesUnderIt(t *testing.T) {
-	h := newHarness(t, txtAll(map[string]string{"_jabali-challenge.example.com": "jabali-verify=tok"}), primary())
+	h := newHarness(t, txtAll(map[string]string{"_yaseir-challenge.example.com": "yaseir-verify=tok"}), primary())
 	h.m.addDomain(pendingDomain("d1", "example.com", "u1", "tok", time.Hour))
 	h.m.addDomain(pendingDomain("d2", "shop.example.com", "u1", "t2", time.Hour))
 	// Listed before shop.example.com by name: it is covered only once its
@@ -434,7 +434,7 @@ func TestCheckDomain_VerifiesAndCascadesThePendingNamesUnderIt(t *testing.T) {
 // GH #1816: a TXT proof verifies a web alias, converges its domain and is
 // audited as a system event on the domain's owner.
 func TestCheckAlias_VerifiesAndIsAudited(t *testing.T) {
-	h := newHarness(t, txtAll(map[string]string{"_jabali-challenge.shop.example": "jabali-verify=ta"}), primary())
+	h := newHarness(t, txtAll(map[string]string{"_yaseir-challenge.shop.example": "yaseir-verify=ta"}), primary())
 	h.m.addDomain(verifiedDomain("d1", "example.com", "u1", models.OwnershipMethodDNSTXT))
 	h.m.addAlias(&models.WebDomainAlias{ID: "a1", DomainID: "d1", Hostname: "shop.example",
 		OwnershipState: models.OwnershipState{OwnershipStatus: models.OwnershipPending, OwnershipToken: "ta"}})
@@ -507,7 +507,7 @@ func TestCheckDomain_NSPointsHereTellsTheAdminsOnce(t *testing.T) {
 // A check that lost the race (an admin revoke rolled the token meanwhile)
 // changes nothing and has no side effects.
 func TestCheckDomain_LostRaceHasNoSideEffects(t *testing.T) {
-	h := newHarness(t, txtAll(map[string]string{"_jabali-challenge.example.com": "jabali-verify=stale"}), primary())
+	h := newHarness(t, txtAll(map[string]string{"_yaseir-challenge.example.com": "yaseir-verify=stale"}), primary())
 	h.m.addDomain(pendingDomain("d1", "example.com", "u1", "fresh", time.Hour))
 	stale := pendingDomain("d1", "example.com", "u1", "stale", time.Hour)
 	res, err := h.svc.CheckDomain(context.Background(), stale)
@@ -708,7 +708,7 @@ func TestTick_RunsOnlyOnAReadablePrimary(t *testing.T) {
 		"read error": {err: errors.New("db down")},
 	} {
 		t.Run(name, func(t *testing.T) {
-			h := newHarness(t, txtAll(map[string]string{"_jabali-challenge.example.com": "jabali-verify=tok"}), st)
+			h := newHarness(t, txtAll(map[string]string{"_yaseir-challenge.example.com": "yaseir-verify=tok"}), st)
 			h.m.addDomain(pendingDomain("d1", "example.com", "u1", "tok", time.Hour))
 			h.m.addDomain(pendingDomain("d2", "old.example", "u1", "t2", 15*24*time.Hour))
 			h.svc.Tick(context.Background())
