@@ -12,6 +12,14 @@
   height: auto;
 }
 
+.yaseir-page-content {
+  display: contents;
+}
+
+.yaseir-page-content[inert] {
+  visibility: hidden;
+}
+
 [data-theme="dark"] .yaseir-page-loader {
   background: #0b1220;
 }

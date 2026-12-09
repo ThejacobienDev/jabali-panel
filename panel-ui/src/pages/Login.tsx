@@ -23,7 +23,6 @@ import {
   Dropdown,
   Form,
   Input,
-  Spin,
   Typography,
   theme,
 } from "antd";
@@ -35,6 +34,7 @@ import { useThemeMode } from "../theme/ThemeModeContext";
 import { useTranslation } from "react-i18next";
 import i18n, { DISPLAY_ORDER, LANGUAGE_LABELS, setLanguage, type SupportedLng } from "../i18n";
 import { YaseirCloudLogo, isYaseirBrand } from "../components/YaseirCloudLogo";
+import { PageLoader } from "../components/PageLoader";
 import "./Login.css";
 
 // Post-M21 inline: authProvider.ts used to export this. It's a
@@ -362,11 +362,7 @@ export const LoginPage = () => {
               />
             )}
 
-            {loadingFlow && !initError && (
-              <div style={{ textAlign: "center", padding: 24 }}>
-                <Spin />
-              </div>
-            )}
+            {loadingFlow && !initError && <PageLoader />}
 
             {DemoQuickEnter && flow ? (
               <Suspense fallback={null}>

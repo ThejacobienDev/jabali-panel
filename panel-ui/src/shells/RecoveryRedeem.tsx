@@ -10,8 +10,9 @@
 // No auth guard: the whole point is to run before a session exists.
 
 import { useEffect, useState } from "react";
-import { Button, Result, Spin } from "antd";
+import { Button, Result } from "antd";
 
+import { PageLoader } from "../components/PageLoader";
 import { redeemRecoveryCode } from "../kratos";
 
 export function RecoveryRedeem() {
@@ -65,10 +66,5 @@ export function RecoveryRedeem() {
     );
   }
 
-  return (
-    <div style={center}>
-      <Spin size="large" />
-      <div style={{ color: "rgba(0,0,0,0.45)" }}>Signing you in…</div>
-    </div>
-  );
+  return <PageLoader />;
 }

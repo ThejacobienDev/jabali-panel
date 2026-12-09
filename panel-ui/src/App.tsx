@@ -23,7 +23,7 @@ import { BrowserRouter, Navigate, Route, Routes, Outlet, useLocation } from "rea
 import { canonicalPanelPath } from "./utils/canonicalPanelPath";
 import { App as AntdApp, ConfigProvider, Empty } from "antd";
 import { lazy, Suspense, useEffect } from "react";
-import { PageLoader } from "./components/PageLoader";
+import { PageLoader, PageLoaderScope } from "./components/PageLoader";
 import { RouteErrorBoundary } from "./components/RouteErrorBoundary";
 import { FeedbackBridge } from "./lib/feedback";
 
@@ -221,6 +221,7 @@ const ThemedApp = () => {
             import, never a rejected one. A chunk that 404s across a deploy
             throws past it, and without this boundary React unmounts the tree
             and the user gets a blank screen. */}
+        <PageLoaderScope>
         <RouteErrorBoundary>
         <Suspense fallback={<PageLoader />}>
         <Routes>
@@ -509,6 +510,7 @@ const ThemedApp = () => {
         </Routes>
         </Suspense>
         </RouteErrorBoundary>
+        </PageLoaderScope>
         </AntdApp>
       </ConfigProvider>
     </BrowserRouter>
