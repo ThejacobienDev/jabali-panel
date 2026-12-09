@@ -22,7 +22,6 @@ import { adminNav, selectedNavKey } from "../nav";
 import { BreadcrumbProvider } from "../components/admin/BreadcrumbContext";
 import { RouteBreadcrumb } from "../components/admin/RouteBreadcrumb";
 import { useThemeMode } from "../theme/ThemeModeContext";
-import { QuickStartModal } from "./admin/QuickStartModal";
 
 const { Sider, Content } = Layout;
 
@@ -219,7 +218,6 @@ export function AdminLayout() {
               <RouteBreadcrumb nav={adminNav} homePath="/jabali-admin/dashboard" homeLabel="Dashboard" />
               <Outlet />
             </BreadcrumbProvider>
-            <QuickStartModal />
           </Content>
           <JabaliFooter />
         </Layout>

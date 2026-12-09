@@ -108,7 +108,7 @@ export const LoginPage = () => {
   // The operator's Branding (logo, brand text) shows here too; unset keeps Jabali's.
   const logoSrc =
     mode === "dark" ? logoURL("dark", hasLogoDark) : logoURL("light", hasLogoLight);
-  const brandName = brandText.trim() || "Jabali Panel";
+  const brandName = brandText.trim() || "Yaseir Panel";
   const hostHint = loginHostHint({
     configuredHostname: panelHostname,
     brandingSettled: !brandingLoading,
@@ -368,7 +368,7 @@ export const LoginPage = () => {
               showIcon
               message={t(
                 "login.sessionNotLinked",
-                "You are signed in with an identity that has no Jabali Panel account. Sign out, then sign in with your panel account.",
+                "You are signed in with an identity that has no Yaseir Panel account. Sign out, then sign in with your panel account.",
               )}
               action={signOutButton}
             />

@@ -1,7 +1,7 @@
 // SystemUpdatesPage — admin Updates Center (M53, ADR-0118).
 //
 // Layout mirrors the product mockup: a row of 4 stat cards, then the cards in
-// two independently stacked columns (Masonry): Jabali Panel, Repair Center,
+// two independently stacked columns (Masonry): Yaseir Panel, Repair Center,
 // PowerDNS orphans and Automatic Updates on the left; System Packages, Domain
 // repair and Recent History on the right. Data auto-loads on mount (jabali +
 // apt checks fire once) so the page shows real numbers immediately instead of
@@ -349,7 +349,7 @@ function StatCards({ state, jabali, jabaliFailed, apt, checking, onCheckNow }: S
   );
 }
 
-// --- Jabali Panel card -----------------------------------------------------
+// --- Yaseir Panel card -----------------------------------------------------
 
 function JabaliPanelCard({ check }: { check: ReturnType<typeof useJabaliCheck> }) {
   const [since, setSince] = useState<string | null>(null);
@@ -391,7 +391,7 @@ function JabaliPanelCard({ check }: { check: ReturnType<typeof useJabaliCheck> }
       title={
         <Space>
           <CodeOutlined />
-          <span>Jabali Panel</span>
+          <span>Yaseir Panel</span>
           {check.isPending ? (
             <Tag>checking…</Tag>
           ) : check.isError ? (

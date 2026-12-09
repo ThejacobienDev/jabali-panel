@@ -1,4 +1,4 @@
-// SupportChatBanner — tells admins on the dashboard that the "Ask Jabali" AI
+// SupportChatBanner — tells admins on the dashboard that the "Ask Yaseir" AI
 // support chat exists and is off. Closing it hides it for every admin
 // (support_chat_notice_dismissed is server-wide), and it never shows once the
 // chat is on in either panel.
@@ -56,13 +56,13 @@ export const SupportChatBanner = () => {
         "aria-label": t("dashboard.support_chat_notice.close", "Close"),
       }}
       style={{ marginBottom: 16 }}
-      title={t("dashboard.support_chat_notice.title", "New: \"Ask Jabali\" AI support chat")}
+      title={t("dashboard.support_chat_notice.title", "New: \"Ask Yaseir\" AI support chat")}
       description={
         <Space direction="vertical" size={8} style={{ width: "100%" }}>
           <Typography.Text>
             {t(
               "dashboard.support_chat_notice.body",
-              "You can add an AI support chat to the admin panel, the client panels, or both. It answers questions about using Jabali Panel and stays off until you turn it on.",
+              "You can add an AI support chat to the admin panel, the client panels, or both. It answers questions about using Yaseir Panel and stays off until you turn it on.",
             )}
           </Typography.Text>
           <Link to="/jabali-admin/settings">

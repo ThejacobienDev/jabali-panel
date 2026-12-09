@@ -6,7 +6,7 @@ import { useTranslation } from "react-i18next";
 import { apiClient } from "../../../apiClient";
 import { feedback } from "../../../lib/feedback"; // GH #970: themed toasts
 
-// SupportChatCard — Server Settings -> General: the "Ask Jabali" AI support
+// SupportChatCard — Server Settings -> General: the "Ask Yaseir" AI support
 // chat (a Chatwoot widget from support.jabali-panel.com), one switch for the
 // admin panel and one for the client panels. Both off by default. While either
 // is on, the panel's CSP allows that origin (agent nginx.panel_csp.apply); a
@@ -70,11 +70,11 @@ export const SupportChatCard = () => {
   };
 
   return (
-    <Card title={t("settings.support_chat.title", "Support chat (Ask Jabali)")} style={{ marginBottom: 16 }} loading={loading}>
+    <Card title={t("settings.support_chat.title", "Support chat (Ask Yaseir)")} style={{ marginBottom: 16 }} loading={loading}>
       <Typography.Paragraph type="secondary" style={{ marginTop: 0 }}>
         {t(
           "settings.support_chat.body",
-          "Adds the \"Ask Jabali\" AI support chat to the panel. It answers questions about using Jabali Panel. Off until you turn it on.",
+          "Adds the \"Ask Yaseir\" AI support chat to the panel. It answers questions about using Yaseir Panel. Off until you turn it on.",
         )}
       </Typography.Paragraph>
       <Typography.Paragraph type="secondary">
