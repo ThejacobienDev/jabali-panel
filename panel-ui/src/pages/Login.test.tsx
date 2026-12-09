@@ -360,7 +360,7 @@ describe("LoginPage", () => {
       renderLogin();
 
       await waitFor(() => {
-        expect(screen.getByText(/no Jabali Panel account/i)).toBeInTheDocument();
+        expect(screen.getByText(/no Yaseir Panel account/i)).toBeInTheDocument();
       });
       expect(screen.queryByText(/could not start the sign-in flow/i)).toBeNull();
 
@@ -386,8 +386,7 @@ describe("LoginPage", () => {
   });
 });
 
-// The operator's Branding (brand text, uploaded logos) reaches the sign-in
-// page too; with none set it stays "Jabali Panel" with Jabali's logo.
+// Custom operator branding takes precedence over the default cloud lockup.
 describe("LoginPage branding", () => {
   afterEach(() => {
     vi.restoreAllMocks();
@@ -404,14 +403,16 @@ describe("LoginPage branding", () => {
     stubBranding({ panel_brand_text: "Acme", has_logo_light: true, has_logo_dark: true, panel_hostname: "" });
     renderLogin();
     expect(await screen.findByRole("heading", { name: "Acme" })).toBeInTheDocument();
-    expect(screen.queryByText("Jabali Panel")).toBeNull();
     expect(screen.getByAltText("Acme").getAttribute("src")).toMatch(/^\/api\/v1\/branding\/logo\/(light|dark)$/);
   });
 
-  it("keeps Jabali Panel and its logo when nothing is branded", async () => {
+  it("shows the full Yaseir Cloud logo for the default brand", async () => {
     stubBranding({ panel_brand_text: "", has_logo_light: false, has_logo_dark: false, panel_hostname: "" });
     renderLogin();
-    expect(await screen.findByRole("heading", { name: "Jabali Panel" })).toBeInTheDocument();
-    expect(screen.getByAltText("Jabali Panel").getAttribute("src")).toMatch(/^\/images\/jabali_logo(_dark)?\.svg$/);
+    expect(await screen.findByRole("heading", { name: "Welcome" })).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Yaseir Cloud" })).toHaveAttribute(
+      "src",
+      expect.stringContaining("yaseir-cloud-en.webp"),
+    );
   });
 });

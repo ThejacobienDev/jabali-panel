@@ -111,6 +111,7 @@ export const LoginPage = () => {
   const logoSrc =
     mode === "dark" ? logoURL("dark", hasLogoDark) : logoURL("light", hasLogoLight);
   const brandName = brandText.trim();
+  const useCloudBrand = isYaseirBrand(brandName);
   const language = (locale.resolvedLanguage ?? locale.language) as SupportedLng;
   const hostHint = loginHostHint({
     configuredHostname: panelHostname,
@@ -311,12 +312,14 @@ export const LoginPage = () => {
         </div>
         <section className="yaseir-login__card" aria-labelledby="login-title">
           <header className="yaseir-login__heading">
-            {isYaseirBrand(brandName) ? (
+            {useCloudBrand ? (
               <YaseirCloudLogo height={46} />
             ) : (
               <img src={logoSrc} alt={brandName} className="yaseir-login__custom-logo" />
             )}
-            <h1 id="login-title">{verifying ? t("login.verificationTitle") : t("login.welcome")}</h1>
+            <h1 id="login-title">
+              {verifying ? t("login.verificationTitle") : (useCloudBrand ? t("login.welcome") : brandName)}
+            </h1>
             {!verifying && <p>{t("login.description")}</p>}
           </header>
           <div className="yaseir-login__content">
