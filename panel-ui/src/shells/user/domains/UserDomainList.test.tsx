@@ -11,7 +11,7 @@ import { describe, expect, it, vi } from "vitest";
 import { UserDomainList } from "./UserDomainList";
 
 vi.mock("react-i18next", () => ({
-  useTranslation: () => ({ t: (k: string) => k }),
+  useTranslation: () => ({ t: (key: string, fallback?: string) => fallback ?? key }),
 }));
 
 vi.mock("../../../apiClient", () => ({

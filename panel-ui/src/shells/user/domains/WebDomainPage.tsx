@@ -25,6 +25,7 @@ import type { ReactNode } from "react";
 import { Alert, Button, Card, Grid, Select, Skeleton, Space, Typography } from "antd";
 import { GlobalOutlined } from "@icons";
 import { useNavigate, useParams } from "react-router";
+import { useTranslation } from "react-i18next";
 
 import { useSetBreadcrumbs } from "../../../components/admin/BreadcrumbContext";
 import { feedback } from "../../../lib/feedback";
@@ -55,6 +56,7 @@ const DEFAULT_TAB = "overview";
 const LIST_PATH = "/yaseir-panel/domains";
 
 export const WebDomainPage = () => {
+  const { t } = useTranslation();
   const { id, tab } = useParams<{ id: string; tab?: string }>();
   const navigate = useNavigate();
 
@@ -77,7 +79,7 @@ export const WebDomainPage = () => {
     domainName
       ? [
           { title: "Dashboard", href: "/yaseir-panel/dashboard" },
-          { title: "Web Domains", href: LIST_PATH },
+          { title: t("nav.user.domains"), href: LIST_PATH },
           { title: domainName },
         ]
       : null,
@@ -102,7 +104,7 @@ export const WebDomainPage = () => {
           showIcon
           message="Domain not available"
           description="This domain doesn't exist or you don't have access to it."
-          action={<Button onClick={back}>Back to Web Domains</Button>}
+          action={<Button onClick={back}>{t("nav.user.backToWebsites", "Back to Web Domains")}</Button>}
         />
       </div>
     );

@@ -11,11 +11,13 @@
 import { PlusSquareOutlined, GlobalOutlined } from "@icons";
 import { Button, Card, Space, Typography } from "antd";
 import { useState } from "react";
+import { useTranslation } from "react-i18next";
 
 import { DomainInventory } from "../../../components/domains/DomainInventory";
 import { UserDomainDrawer } from "./UserDomainDrawer";
 
 export const UserDomainList = () => {
+  const { t } = useTranslation();
   const [drawerOpen, setDrawerOpen] = useState(false);
 
   return (
@@ -30,14 +32,14 @@ export const UserDomainList = () => {
         }}
       >
         <Typography.Title level={3} style={{ margin: 0 }}>
-          <GlobalOutlined /> Web Domains
+          <GlobalOutlined /> {t("nav.user.domains")}
         </Typography.Title>
         <Button
           type="primary"
           icon={<PlusSquareOutlined />}
           onClick={() => setDrawerOpen(true)}
         >
-          Add Web Domain
+          {t("nav.user.addWebsite", "Add Web Domain")}
         </Button>
       </Space>
 
