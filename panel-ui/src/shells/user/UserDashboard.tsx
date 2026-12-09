@@ -13,7 +13,6 @@ import {
   Row,
   Space,
   Table,
-  Typography,
 } from "antd";
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
@@ -244,21 +243,6 @@ export function UserDashboard() {
 
   return (
     <Space direction="vertical" size="middle" style={{ width: "100%" }}>
-      {caps?.public_ipv4 || caps?.public_ipv6 ? (
-        <Typography.Text type="secondary" style={{ fontSize: 13 }}>
-          Server IP:{" "}
-          {caps?.public_ipv4 ? (
-            <Typography.Text copyable code style={{ fontSize: 13 }}>
-              {caps.public_ipv4}
-            </Typography.Text>
-          ) : null}
-          {caps?.public_ipv6 ? (
-            <Typography.Text copyable code style={{ fontSize: 13, marginLeft: caps?.public_ipv4 ? 8 : 0 }}>
-              {caps.public_ipv6}
-            </Typography.Text>
-          ) : null}
-        </Typography.Text>
-      ) : null}
       <Row gutter={[16, 16]}>
         <Col xs={24} sm={12} md={6}>
           <StatCard
