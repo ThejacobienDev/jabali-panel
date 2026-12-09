@@ -3,6 +3,17 @@ import { describe, expect, it } from "vitest";
 import { loginHostHint } from "./loginHostHint";
 
 describe("loginHostHint", () => {
+  it("keeps the warning hidden on the public Yaseir gateway", () => {
+    expect(
+      loginHostHint({
+        configuredHostname: "node.example.com",
+        brandingSettled: true,
+        currentHostname: "server01.yaseir.site",
+        currentHref: "https://server01.yaseir.site/login",
+      }),
+    ).toEqual({ show: false });
+  });
+
   it("warns with a one-click link when reached by IP but a hostname is configured", () => {
     const hint = loginHostHint({
       configuredHostname: "panel.example.com",

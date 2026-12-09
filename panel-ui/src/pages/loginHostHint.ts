@@ -56,6 +56,11 @@ export function loginHostHint(args: {
   const current = args.currentHostname.trim().toLowerCase();
   const configured = (args.configuredHostname ?? "").trim().toLowerCase();
 
+  // The public Yaseir gateway serves the login flow on its own hostname.
+  if (current === "server01.yaseir.site") {
+    return { show: false };
+  }
+
   if (configured) {
     // Known configured host: warn only on a real mismatch. When it
     // matches — including an IP-only install reached at its own IP —
