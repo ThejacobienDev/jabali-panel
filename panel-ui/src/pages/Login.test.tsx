@@ -152,7 +152,7 @@ describe("LoginPage", () => {
     renderLogin();
 
     await waitFor(() => {
-      expect(screen.getByLabelText(/email/i)).toBeInTheDocument();
+      expect(screen.getByLabelText(/username/i)).toBeInTheDocument();
     });
     expect(screen.getByLabelText(/password/i)).toBeInTheDocument();
     expect(
@@ -182,9 +182,9 @@ describe("LoginPage", () => {
     renderLogin();
 
     await waitFor(() =>
-      expect(screen.getByLabelText(/email/i)).toBeInTheDocument(),
+      expect(screen.getByLabelText(/username/i)).toBeInTheDocument(),
     );
-    fireEvent.change(screen.getByLabelText(/email/i), {
+    fireEvent.change(screen.getByLabelText(/username/i), {
       target: { value: "alice@example.com" },
     });
     fireEvent.change(screen.getByLabelText(/password/i), {

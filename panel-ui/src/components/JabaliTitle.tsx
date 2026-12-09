@@ -7,6 +7,7 @@
 import { Typography } from "antd";
 import { useThemeMode } from "../theme/ThemeModeContext";
 import { logoURL, useBranding } from "../hooks/useBranding";
+import { YaseirCloudLogo, isYaseirBrand } from "./YaseirCloudLogo";
 
 interface JabaliTitleProps {
   collapsed?: boolean;
@@ -27,6 +28,14 @@ export function JabaliTitle({
   const variant: "light" | "dark" = mode === "dark" ? "dark" : "light";
   const src = logoURL(variant, variant === "dark" ? hasLogoDark : hasLogoLight);
   const label = text ?? brandText ?? "Yaseir";
+
+  if (showWordmark && !collapsed && isYaseirBrand(label)) {
+    return (
+      <div style={mode === "dark" ? { borderRadius: 6, background: "#fff", padding: "4px 6px" } : undefined}>
+        <YaseirCloudLogo height={36} />
+      </div>
+    );
+  }
 
   return (
     <div style={{ display: "flex", alignItems: "center", gap: 12 }}>

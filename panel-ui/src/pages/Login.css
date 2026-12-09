@@ -1,0 +1,185 @@
+.yaseir-login {
+  --login-ink: #111d35;
+  --login-muted: #52617a;
+  --login-blue: #0953de;
+  --login-line: #dbe5f2;
+  isolation: isolate;
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: 100vh;
+  min-height: 100svh;
+  padding: clamp(20px, 5vh, 50px) 18px;
+  color: var(--login-ink);
+  font-family: system-ui, Tahoma, sans-serif;
+}
+
+.yaseir-login__sky {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  pointer-events: none;
+  background: radial-gradient(ellipse at 50% 54%, #eff7ff, #f9fbff 68%, #fff);
+}
+
+.yaseir-login__wave {
+  grid-area: 1 / 1;
+  width: clamp(620px, 80vw, 1350px);
+  aspect-ratio: 2.06;
+  border-radius: 64% 36% 56% 44% / 51% 48% 52% 49%;
+  background:
+    radial-gradient(ellipse at 24% 68%, #00c7fc99 0, transparent 54%),
+    radial-gradient(ellipse at 77% 41%, #297bf6 0, transparent 60%),
+    radial-gradient(ellipse at 50% 54%, #7fbaff 10%, #c9e5ff 59%, transparent 78%);
+  filter: blur(clamp(25px, 3.4vw, 52px));
+  opacity: .82;
+  transform: translate(-7%, 7%) rotate(-26deg) scale(1.1, .75);
+  animation: yaseir-login-drift 10s ease-in-out infinite;
+}
+
+.yaseir-login__wave--secondary {
+  width: clamp(490px, 70vw, 1100px);
+  aspect-ratio: 2.55;
+  border-radius: 69% 31% 70% 30% / 50% 46% 54% 50%;
+  background: radial-gradient(ellipse at 68% 44%, #1485ffae, #37c5fa75 43%, transparent 74%);
+  filter: blur(clamp(20px, 2.5vw, 43px));
+  opacity: .65;
+  transform: translate(14%, 35%) rotate(-12deg) scale(1.13, .83);
+  animation: yaseir-login-drift 12s ease-in-out -3s infinite reverse;
+}
+
+@keyframes yaseir-login-drift {
+  40% { transform: translate(12%, -17%) rotate(-9deg) scale(1.04, 1.05); }
+  75% { transform: translate(1%, 17%) rotate(-37deg) scale(.88, 1.18); }
+}
+
+.yaseir-login__card {
+  box-sizing: border-box;
+  width: min(100%, 422px);
+  min-width: 0;
+  padding: 37px 36px 19px;
+  border: 1px solid #fff;
+  border-radius: 26px;
+  background: #fffffffa;
+  box-shadow: 0 27px 80px -35px #214c9057, 0 0 0 1px #a1c5f032;
+}
+
+.yaseir-login__heading {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  margin-block-end: 28px;
+}
+
+.yaseir-login__heading img { margin-block-end: 22px; }
+
+.yaseir-login__custom-logo {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  height: 46px;
+  object-fit: contain;
+}
+
+.yaseir-login__heading h1 {
+  margin: 0;
+  color: var(--login-ink);
+  font-size: clamp(26px, 5vw, 31px);
+  font-weight: 700;
+  line-height: 1.32;
+}
+
+.yaseir-login__heading p {
+  margin: 7px 0 0;
+  color: var(--login-muted);
+  font-size: 14px;
+}
+
+.yaseir-login__content { display: grid; gap: 12px; }
+.yaseir-login__form .ant-form-item { margin-block-end: 17px; }
+.yaseir-login__form .ant-form-item-label { padding-block-end: 6px; }
+.yaseir-login__form .ant-form-item-label label { color: var(--login-ink); font-size: 13px; font-weight: 600; }
+
+.yaseir-login__form :is(.ant-input-affix-wrapper, .ant-input-outlined) {
+  min-height: 48px;
+  padding-inline: 13px;
+  border: 1px solid var(--login-line);
+  border-radius: 11px;
+  background: #f9fbfe;
+  color: var(--login-ink);
+  font-size: 16px;
+}
+
+.yaseir-login__form :is(.ant-input-affix-wrapper, .ant-input-outlined):hover { border-color: #a5bad7; }
+
+.yaseir-login__form :is(.ant-input-affix-wrapper, .ant-input-outlined):focus-within {
+  border-color: #4089ee;
+  background: #fff;
+  box-shadow: 0 0 0 3px #0967e418;
+}
+
+.yaseir-login__form .ant-form-item-has-error :is(.ant-input-affix-wrapper, .ant-input-outlined) {
+  border-color: #cf303f;
+}
+
+.yaseir-login__form .ant-input-prefix { margin-inline-end: 10px; color: #6881a1; }
+.yaseir-login__form .ant-input-password-icon { color: #526a8c; }
+.yaseir-login__form input::placeholder { color: #667792; }
+.yaseir-login__form .yaseir-login__code { direction: ltr; text-align: center; letter-spacing: .35em; }
+.yaseir-login__form .yaseir-login__hint { margin-block-end: 14px; color: var(--login-muted); }
+.yaseir-login__form .yaseir-login__submit-item { margin-block: 23px 0; }
+
+.yaseir-login .yaseir-login__submit {
+  min-height: 49px;
+  border: 1px solid #094acf;
+  border-radius: 11px;
+  background: linear-gradient(108deg, #0949cb, #1161eb);
+  box-shadow: 0 6px 14px -7px #0953deab;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.yaseir-login .yaseir-login__submit:hover { background: linear-gradient(108deg, #093bad, #0953de); }
+
+.yaseir-login__footer {
+  display: flex;
+  justify-content: center;
+  margin-block-start: 24px;
+  padding-block-start: 10px;
+  border-block-start: 1px solid #ebf0f7;
+}
+
+.yaseir-login .yaseir-login__language {
+  justify-content: space-between;
+  min-width: 127px;
+  min-height: 42px;
+  padding-inline: 9px;
+  border: 1px solid #dbe8f8;
+  border-radius: 10px;
+  background: #f7faff;
+  color: #243e65;
+  font-size: 13px;
+  box-shadow: none;
+}
+
+.yaseir-login__globe {
+  width: 24px;
+  height: 24px;
+  justify-content: center;
+  border-radius: 7px;
+  background: #e5f0ff;
+  color: var(--login-blue);
+}
+
+.yaseir-login__chevron { color: #4c6a94; font-size: 11px; }
+
+@media (max-width: 480px) {
+  .yaseir-login__card { padding: 29px clamp(16px, 5vw, 23px) 15px; border-radius: 22px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .yaseir-login__wave { animation: none; }
+}

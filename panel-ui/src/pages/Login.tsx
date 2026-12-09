@@ -14,14 +14,15 @@
 // button, matching the M5c behaviour the legacy panel had.
 import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router";
+import { DownOutlined, GlobalOutlined, LockOutlined, UserOutlined } from "@ant-design/icons";
 import {
   Alert,
   Button,
-  Card,
+  ConfigProvider,
   Divider,
+  Dropdown,
   Form,
   Input,
-  Space,
   Spin,
   Typography,
   theme,
@@ -32,7 +33,9 @@ import { clearIdentity, getIdentity } from "../identity";
 import type { MeUser } from "../auth/AuthContext";
 import { useThemeMode } from "../theme/ThemeModeContext";
 import { useTranslation } from "react-i18next";
-import i18n from "../i18n";
+import i18n, { DISPLAY_ORDER, LANGUAGE_LABELS, setLanguage, type SupportedLng } from "../i18n";
+import { YaseirCloudLogo, isYaseirBrand } from "../components/YaseirCloudLogo";
+import "./Login.css";
 
 // Post-M21 inline: authProvider.ts used to export this. It's a
 // trivial two-branch map, not worth its own module now that no
@@ -73,10 +76,9 @@ const DemoQuickEnter =
     : null;
 
 export const LoginPage = () => {
-  const { t } = useTranslation();
+  const { t, i18n: locale } = useTranslation();
   const navigate = useNavigate();
   const qc = useQueryClient();
-  const { token } = theme.useToken();
   const { mode } = useThemeMode();
 
   const [flow, setFlow] = useState<KratosFlow | null>(null);
@@ -108,7 +110,8 @@ export const LoginPage = () => {
   // The operator's Branding (logo, brand text) shows here too; unset keeps Jabali's.
   const logoSrc =
     mode === "dark" ? logoURL("dark", hasLogoDark) : logoURL("light", hasLogoLight);
-  const brandName = brandText.trim() || "Yaseir Panel";
+  const brandName = brandText.trim();
+  const language = (locale.resolvedLanguage ?? locale.language) as SupportedLng;
   const hostHint = loginHostHint({
     configuredHostname: panelHostname,
     brandingSettled: !brandingLoading,
@@ -297,141 +300,146 @@ export const LoginPage = () => {
   const passkeyAvailable = !!flow && webauthnSupported() && flowHasPasskeyLogin(flow);
   const webauthn2faAvailable = !!flow && webauthnSupported() && flowHasWebauthn2faLogin(flow);
 
+  const verifying = flow?.requested_aal === "aal2";
+
   return (
-    <div
-      style={{
-        minHeight: "100vh",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        padding: 16,
-        background: token.colorBgLayout,
-      }}
-    >
-      <Card style={{ width: "100%", maxWidth: 420 }}>
-        <Space direction="vertical" size="large" style={{ width: "100%" }}>
-          <div
-            style={{
-              display: "flex",
-              flexDirection: "column",
-              alignItems: "center",
-              gap: 12,
-            }}
-          >
-            <img
-              src={logoSrc}
-              alt={brandName}
-              // Prominent brand mark: scales with the viewport but is
-              // capped so it never crowds the card or pushes fields below
-              // the fold on small laptop/mobile screens. SVG keeps it crisp
-              // on high-DPI displays at any size.
-              style={{
-                height: "clamp(96px, 16vw, 132px)",
-                width: "auto",
-                maxWidth: "100%",
-              }}
-            />
-            <Typography.Title level={2} style={{ margin: 0 }}>
-              {brandName}
-            </Typography.Title>
-          </div>
+    <ConfigProvider theme={{ algorithm: theme.defaultAlgorithm }}>
+      <main className="yaseir-login">
+        <div className="yaseir-login__sky" aria-hidden="true">
+          <div className="yaseir-login__wave" />
+          <div className="yaseir-login__wave yaseir-login__wave--secondary" />
+        </div>
+        <section className="yaseir-login__card" aria-labelledby="login-title">
+          <header className="yaseir-login__heading">
+            {isYaseirBrand(brandName) ? (
+              <YaseirCloudLogo height={46} />
+            ) : (
+              <img src={logoSrc} alt={brandName} className="yaseir-login__custom-logo" />
+            )}
+            <h1 id="login-title">{verifying ? t("login.verificationTitle") : t("login.welcome")}</h1>
+            {!verifying && <p>{t("login.description")}</p>}
+          </header>
+          <div className="yaseir-login__content">
 
-          {hostHint.show && (
-            <Alert
-              type="warning"
-              showIcon
-              message={t("login.hostnameWarningTitle")}
-              description={
-                hostHint.kind === "mismatch" ? (
-                  <>
-                    {t("login.hostnameWarningDescription")}{" "}
-                    <Typography.Link href={hostHint.targetHref}>
-                      {t("login.hostnameWarningOpenLink", {
-                        hostname: hostHint.hostname,
-                      })}
-                    </Typography.Link>
-                  </>
-                ) : (
-                  t("login.hostnameWarningDescription")
-                )
-              }
-            />
-          )}
-
-          {initError && (
-            <Alert message={initError} type="error" showIcon />
-          )}
-
-          {notLinked && (
-            <Alert
-              type="warning"
-              showIcon
-              message={t(
-                "login.sessionNotLinked",
-                "You are signed in with an identity that has no Yaseir Panel account. Sign out, then sign in with your panel account.",
-              )}
-              action={signOutButton}
-            />
-          )}
-
-          {loadingFlow && !initError && (
-            <div style={{ textAlign: "center", padding: 24 }}>
-              <Spin />
-            </div>
-          )}
-
-          {DemoQuickEnter && flow ? (
-            <Suspense fallback={null}>
-              <DemoQuickEnter
-                onEnter={(identifier, password) =>
-                  void onFinish("password", { identifier, password })
+            {hostHint.show && (
+              <Alert
+                type="warning"
+                showIcon
+                message={t("login.hostnameWarningTitle")}
+                description={
+                  hostHint.kind === "mismatch" ? (
+                    <>
+                      {t("login.hostnameWarningDescription")}{" "}
+                      <Typography.Link href={hostHint.targetHref}>
+                        {t("login.hostnameWarningOpenLink", {
+                          hostname: hostHint.hostname,
+                        })}
+                      </Typography.Link>
+                    </>
+                  ) : (
+                    t("login.hostnameWarningDescription")
+                  )
                 }
               />
-            </Suspense>
-          ) : null}
-          {flow && (
-            <FlowForm
-              flow={flow}
-              onFinish={onFinish}
-              ceremonyAvailable={passkeyAvailable || webauthn2faAvailable}
-              signOutButton={signOutButton}
-            />
-          )}
+            )}
 
-          {passkeyAvailable && (
-            <>
-              <Divider plain style={{ margin: "4px 0" }}>
-                {t("login.orDivider", "or")}
-              </Divider>
-              <Button
-                block
-                icon={<span aria-hidden>🔑</span>}
-                loading={passkeyBusy}
-                onClick={() => void onPasskey()}
-              >
-                {t("login.passkeySignIn", "Sign in with a passkey")}
-              </Button>
-            </>
-          )}
+            {initError && (
+              <Alert message={initError} type="error" showIcon />
+            )}
 
-          {webauthn2faAvailable && (
-            <>
-              <Divider plain style={{ margin: "4px 0" }}>
-                {t("login.orDivider", "or")}
-              </Divider>
-              <Button
-                block
-                icon={<span aria-hidden>🔐</span>}
-                loading={passkeyBusy}
-                onClick={() => void onWebauthn2fa()}
-              >
-                {t("login.webauthnSignIn", "Use your security key")}
+            {notLinked && (
+              <Alert
+                type="warning"
+                showIcon
+                message={t(
+                  "login.sessionNotLinked",
+                  "You are signed in with an identity that has no Yaseir Panel account. Sign out, then sign in with your panel account.",
+                )}
+                action={signOutButton}
+              />
+            )}
+
+            {loadingFlow && !initError && (
+              <div style={{ textAlign: "center", padding: 24 }}>
+                <Spin />
+              </div>
+            )}
+
+            {DemoQuickEnter && flow ? (
+              <Suspense fallback={null}>
+                <DemoQuickEnter
+                  onEnter={(identifier, password) =>
+                    void onFinish("password", { identifier, password })
+                  }
+                />
+              </Suspense>
+            ) : null}
+            {flow && (
+              <FlowForm
+                flow={flow}
+                onFinish={onFinish}
+                ceremonyAvailable={passkeyAvailable || webauthn2faAvailable}
+                signOutButton={signOutButton}
+              />
+            )}
+
+            {passkeyAvailable && (
+              <>
+                <Divider plain style={{ margin: "4px 0" }}>
+                  {t("login.orDivider", "or")}
+                </Divider>
+                <Button
+                  block
+                  icon={<span aria-hidden>🔑</span>}
+                  loading={passkeyBusy}
+                  onClick={() => void onPasskey()}
+                >
+                  {t("login.passkeySignIn", "Sign in with a passkey")}
+                </Button>
+              </>
+            )}
+
+            {webauthn2faAvailable && (
+              <>
+                <Divider plain style={{ margin: "4px 0" }}>
+                  {t("login.orDivider", "or")}
+                </Divider>
+                <Button
+                  block
+                  icon={<span aria-hidden>🔐</span>}
+                  loading={passkeyBusy}
+                  onClick={() => void onWebauthn2fa()}
+                >
+                  {t("login.webauthnSignIn", "Use your security key")}
+                </Button>
+              </>
+            )}
+          </div>
+          <footer className="yaseir-login__footer">
+            <Dropdown
+              placement="top"
+              trigger={["click"]}
+              menu={{
+                selectable: true,
+                selectedKeys: [language],
+                style: { maxHeight: "min(40vh, 300px)", overflowY: "auto" },
+                items: DISPLAY_ORDER.map((key) => ({
+                  key,
+                  label: <span lang={key.replace(/_/g, "-")}>{LANGUAGE_LABELS[key]}</span>,
+                })),
+                onClick: ({ key }) => void setLanguage(key),
+              }}
+            >
+              <Button className="yaseir-login__language" aria-label={t("menu.language")}>
+                <GlobalOutlined className="yaseir-login__globe" />
+                <span lang={language?.replace(/_/g, "-")}>{LANGUAGE_LABELS[language]}</span>
+                <DownOutlined className="yaseir-login__chevron" />
               </Button>
-            </>
-          )}
-        </Space>
-      </Card>
-    </div>
+            </Dropdown>
+          </footer>
+        </section>
+      </main>
+    </ConfigProvider>
   );
 };
 
@@ -541,19 +549,20 @@ function GroupForm({ groupName, fields, onSubmit }: GroupFormProps) {
 
   return (
     <Form
+      className="yaseir-login__form"
       layout="vertical"
       requiredMark={false}
       onFinish={submit}
       initialValues={Object.fromEntries(fields.map((f) => [f.name, f.value]))}
     >
       {title && (
-        <Typography.Paragraph style={{ marginBottom: 8 }}>
+        <Typography.Paragraph className="yaseir-login__hint">
           {title}
         </Typography.Paragraph>
       )}
       {fields.map((f) => renderField(f))}
-      <Form.Item style={{ marginBottom: 0 }}>
-        <Button type="primary" htmlType="submit" block loading={submitting}>
+      <Form.Item className="yaseir-login__submit-item">
+        <Button className="yaseir-login__submit" type="primary" htmlType="submit" block loading={submitting}>
           {submitLabel(groupName)}
         </Button>
       </Form.Item>
@@ -579,14 +588,29 @@ function renderField(f: RenderableField) {
     return null;
   }
 
+  const identifier = f.name === "identifier";
+  const oneTimeCode = f.name === "totp_code";
+  let label = f.label ?? humanizeName(f.name);
+  if (identifier) label = i18n.t("login.username");
+  if (f.kind === "password") label = i18n.t("login.password");
+  if (oneTimeCode) label = i18n.t("login.verificationCode");
+
   const Control =
     f.kind === "password" ? (
-      <Input.Password autoComplete={f.autocomplete ?? "current-password"} />
+      <Input.Password
+        prefix={<LockOutlined aria-hidden="true" />}
+        placeholder="••••••••"
+        autoComplete={f.autocomplete ?? "current-password"}
+      />
     ) : (
       <Input
         type={f.kind}
-        inputMode={f.kind === "number" || f.kind === "tel" ? "numeric" : undefined}
-        autoComplete={f.autocomplete}
+        className={oneTimeCode ? "yaseir-login__code" : undefined}
+        prefix={identifier ? <UserOutlined aria-hidden="true" /> : undefined}
+        inputMode={oneTimeCode || f.kind === "number" || f.kind === "tel" ? "numeric" : undefined}
+        autoComplete={identifier ? "username" : f.autocomplete}
+        autoCapitalize={identifier ? "none" : undefined}
+        spellCheck={identifier ? false : undefined}
         autoFocus={f.kind === "email" || f.kind === "text"}
       />
     );
@@ -595,14 +619,10 @@ function renderField(f: RenderableField) {
     <Form.Item
       key={f.name}
       name={f.name}
-      label={f.label ?? humanizeName(f.name)}
+      label={label}
       rules={[{ required: f.required, message: i18n.t("login.fieldRequired") }]}
       help={f.errors.length ? f.errors.join("; ") : undefined}
       validateStatus={f.errors.length ? "error" : undefined}
-      // GH #545: operators keep entering their email here and get "invalid
-      // credentials" — login is by username (the email is contact-only in the
-      // identity schema). Nudge them on the identifier field.
-      extra={f.name === "identifier" ? i18n.t("login.identifierHint") : undefined}
     >
       {Control}
     </Form.Item>
