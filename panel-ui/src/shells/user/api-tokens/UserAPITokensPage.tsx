@@ -69,6 +69,7 @@ import { CopyableInput } from "../../../components/CopyableInput";
 import { APIDocsBrowser } from "../../shared/APIDocsPage";
 import { DDNSSetupGuide } from "./DDNSSetupGuide";
 import { MCPSetupGuide } from "./MCPSetupGuide";
+import { MCPBrowserConnect } from "./MCPBrowserConnect";
 import { Timestamp } from "../../../components/Timestamp";
 
 type UserAPIToken = {
@@ -352,7 +353,7 @@ export function UserAPITokensPage(): JSX.Element {
       case "ddns":
         return <DDNSSetupGuide />;
       case "mcp":
-        return <MCPSetupGuide />;
+        return <MCPBrowserConnect manualSetup={<MCPSetupGuide />} />;
       case "docs":
         return <APIDocsBrowser />;
     }

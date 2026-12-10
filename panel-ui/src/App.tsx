@@ -3,7 +3,7 @@
 //
 // URL layout:
 //   /login                       → LoginPage (Kratos-driven, public)
-//   /consent                     → OAuth consent screen (auth required)
+//   /mcp-connect                 → browser consent for MCP
 //   /yaseir-admin/*              → AdminShell  (admins only, gated)
 //   /yaseir-panel/*              → UserShell   (authenticated, gated)
 //   /                            → role-based redirect
@@ -39,6 +39,7 @@ import { AdminLayout } from "./shells/AdminLayout";
 import { UserLayout } from "./shells/UserLayout";
 import { LandingRedirect } from "./shells/LandingRedirect";
 import { RecoveryRedeem } from "./shells/RecoveryRedeem";
+import { MCPConsent } from "./pages/MCPConsent";
 import { ThemeModeProvider, useThemeMode } from "./theme/ThemeModeContext";
 import { useApplyBrandingToTitle, useBranding } from "./hooks/useBranding";
 import { PANEL_COLORS } from "./lib/panelColors";
@@ -496,6 +497,7 @@ const ThemedApp = () => {
               so this route just preserves ?flow=<id> while bouncing
               to the user-shell profile path. */}
           <Route path="/settings" element={<KratosSettingsRedirect />} />
+          <Route path="/mcp-connect" element={<MCPConsent />} />
 
           {/* JAB-232 (ADR-0165 addendum): billing-SSO login-link redemption.
               Public — runs before a session exists; reads ?flow=&code= and

@@ -1,0 +1,63 @@
+.mcp-consent {
+  min-block-size: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: clamp(16px, 5vw, 56px);
+  background: #edf4fe;
+}
+
+.mcp-consent__card {
+  inline-size: min(100%, 470px);
+  padding: clamp(20px, 5vw, 36px);
+  border: 1px solid #d3e2f6;
+  border-block-start: 4px solid #1765df;
+  border-radius: 14px;
+  background: #fff;
+}
+
+.mcp-consent__card h2 {
+  margin-block-start: 24px;
+}
+
+.mcp-consent__scope {
+  margin-block: 20px;
+  padding: 16px;
+  border-inline-start: 3px solid #1765df;
+  background: #f3f7fe;
+  overflow-wrap: anywhere;
+}
+
+.mcp-consent__scope dt {
+  font-weight: 650;
+}
+
+.mcp-consent__scope dd {
+  margin: 4px 0 12px;
+}
+
+.mcp-consent__scope dd:last-child {
+  margin-block-end: 0;
+}
+
+.mcp-consent__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-block-start: 24px;
+}
+
+[data-theme="dark"] .mcp-consent {
+  background: #0b1524;
+}
+
+[data-theme="dark"] .mcp-consent__card {
+  border-inline-color: #253d5c;
+  border-block-end-color: #253d5c;
+  background: #142235;
+  color: #e8f0ff;
+}
+
+[data-theme="dark"] .mcp-consent__scope {
+  background: #1a2c45;
+}

@@ -535,6 +535,7 @@ func NewWithDeps(cfg *config.Config, deps Deps) *gin.Engine {
 		// panel user rows so claims.UserID carries the ULID every
 		// ownership check in the API expects.
 		authMiddleware := middleware.RequireKratosSession(deps.KratosClient, deps.Users)
+		registerMCPBrowser(r, deps, authMiddleware, os.Getenv("YASEIR_MCP_ISSUER"))
 
 		// Both DNS surfaces use the same dependencies and record operations.
 		var dnsConfig *api.DNSHandlerConfig

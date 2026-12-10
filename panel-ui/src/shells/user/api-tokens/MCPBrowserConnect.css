@@ -1,0 +1,43 @@
+.mcp-browser {
+  display: grid;
+  gap: 18px;
+}
+
+.mcp-browser__primary {
+  padding: clamp(16px, 3vw, 26px);
+  border: 1px solid #d3e2f6;
+  border-inline-start: 4px solid #1765df;
+  border-radius: 10px;
+  background: #f6f9ff;
+}
+
+.mcp-browser__instructions {
+  display: grid;
+  gap: 12px;
+}
+
+.mcp-browser__code {
+  margin-block-start: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--ant-color-border-secondary);
+  border-radius: 6px;
+  background: var(--ant-color-bg-container);
+  font-family: ui-monospace, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.mcp-browser__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-block-end: 10px;
+}
+
+[data-theme="dark"] .mcp-browser__primary {
+  border-color: #243e62;
+  border-inline-start-color: #69a4ff;
+  background: #142235;
+}

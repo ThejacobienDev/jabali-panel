@@ -1,4 +1,26 @@
 {
+  "mcpBrowser": {
+    "title": "Connect through your browser",
+    "intro": "Add your Yaseir account to Codex without copying a personal token.",
+    "directLogin": "Sign in directly as a hosting customer to authorize a connection.",
+    "unavailable": "Browser connection is unavailable on this panel. You can use manual setup below.",
+    "codex": "Codex CLI",
+    "serverUrl": "MCP server URL",
+    "afterAdd": "When Codex opens your browser, review the access and approve the connection in Yaseir.",
+    "readOwned": "Read the domain names and status of sites on your account.",
+    "revoke": "Disconnect browser sessions",
+    "revokeQuestion": "Disconnect all browser sessions for this account?",
+    "revoked": "Browser connections were disconnected.",
+    "revokeFailed": "Could not disconnect browser sessions. Try again.",
+    "manual": "Manual setup with a personal token",
+    "consentTitle": "Connect an app to Yaseir",
+    "consentIntro": "{{client}} is requesting access to your Yaseir account.",
+    "account": "Your account",
+    "permission": "Requested access",
+    "requestFailed": "This request is invalid or expired. Start a new connection from your app.",
+    "deny": "Cancel",
+    "allow": "Allow access"
+  },
   "pageLoading": "Loading",
   "nav": {
     "admin": {
