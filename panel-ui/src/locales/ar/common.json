@@ -80,27 +80,31 @@
       "domains": "المواقع الإلكترونية",
       "addWebsite": "إضافة موقع إلكتروني",
       "backToWebsites": "العودة إلى المواقع الإلكترونية",
-      "mail": "البريد",
+      "mail": "البريد الإلكتروني",
       "applications": "التطبيقات",
       "python-apps": "تطبيقات Python",
       "docker-apps": "تطبيقات Docker",
       "databases": "قواعد البيانات",
-      "disk-usage": "استخدام القرص",
-      "files": "الملفات",
+      "disk-usage": "استخدام مساحة التخزين",
+      "files": "مدير الملفات",
       "logs": "السجلات والإحصاءات",
       "ssh-keys": "مفاتيح SSH",
-      "api-tokens": "رموز واجهة برمجة التطبيقات الشخصية",
-      "dns": "DNS",
-      "ssl": "مدير SSL",
+      "api-tokens": "رموز API الشخصية",
+      "dns": "سجلات DNS",
+      "ssl": "شهادات SSL",
       "php-settings": "إعدادات PHP",
-      "cron": "Cron",
-      "backups": "النسخ الاحتياطي/الاستعادة",
+      "cron": "المهام المجدولة",
+      "backups": "النسخ الاحتياطية",
       "group": {
         "hosting": "الاستضافة",
         "services": "الخدمات",
         "tools": "الأدوات",
         "account": "الحساب"
-      }
+      },
+      "ftp-accounts": "حسابات FTP",
+      "node-apps": "تطبيقات Node.js",
+      "python-node-apps": "تطبيقات Python وNode.js",
+      "notifications": "الإشعارات"
     }
   },
   "login": {
@@ -136,7 +140,12 @@
     "profile": "الملف الشخصي",
     "language": "اللغة",
     "source_and_license": "المصدر والرخصة",
-    "sign_out": "تسجيل الخروج"
+    "sign_out": "تسجيل الخروج",
+    "admin_search": "البحث في المستخدمين والنطاقات…",
+    "user_search": "البحث في المواقع والأدوات…",
+    "open_navigation": "فتح قائمة التنقل",
+    "open_search": "فتح البحث",
+    "search": "البحث"
   },
   "dashboard": {
     "stats": {
@@ -580,7 +589,20 @@
     "databases": "قواعد البيانات",
     "domains": "المواقع الإلكترونية",
     "recent_domains": "أحدث المواقع الإلكترونية",
-    "mailboxes": "صناديق البريد"
+    "mailboxes": "حسابات البريد الإلكتروني",
+    "applications": "التطبيقات",
+    "recent_applications": "أحدث التطبيقات",
+    "recent_databases": "أحدث قواعد البيانات",
+    "recent_mailboxes": "أحدث حسابات البريد الإلكتروني",
+    "view_all": "عرض الكل",
+    "column_domain": "النطاق",
+    "column_address": "عنوان البريد الإلكتروني",
+    "column_type": "النوع",
+    "column_name": "الاسم",
+    "no_domains": "لا توجد مواقع إلكترونية بعد",
+    "no_mailboxes": "لا توجد حسابات بريد إلكتروني بعد",
+    "no_applications": "لا توجد تطبيقات بعد",
+    "no_databases": "لا توجد قواعد بيانات بعد"
   },
   "accountactivity": {
     "result": "النتيجة",
@@ -718,5 +740,23 @@
     "hostname": "اسم المضيف",
     "select_timezone": "اختر المنطقة الزمنية",
     "timezone": "المنطقة الزمنية"
+  },
+  "userusage": {
+    "title": "استخدام الموارد",
+    "disk": "مساحة التخزين",
+    "memory": "الذاكرة",
+    "cpu": "حصة المعالج",
+    "processes": "العمليات",
+    "read_speed": "سرعة القراءة",
+    "write_speed": "سرعة الكتابة",
+    "unlimited": "غير محدود",
+    "cores": "{{value}} نواة",
+    "limit": "الحد {{value}}",
+    "disk_snapshot": "آخر قياس لاستخدام مساحة التخزين: {{date}}",
+    "unavailable": "بيانات الاستخدام غير متاحة حاليًا."
+  },
+  "impersonation": {
+    "viewing": "أنت تتصفح نيابةً عن {{username}}. تُسجَّل جميع الإجراءات.",
+    "exit": "إنهاء التصفح بالنيابة"
   }
 }

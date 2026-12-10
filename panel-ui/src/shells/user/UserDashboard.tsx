@@ -120,7 +120,7 @@ export function UserDashboard() {
           extra={
             <Link to="/yaseir-panel/domains">
               <Button type="primary" size="small">
-                View all
+                {t("userdashboard.view_all")}
               </Button>
             </Link>
           }
@@ -131,8 +131,8 @@ export function UserDashboard() {
             pagination={false}
             loading={recentDomains.isLoading}
             dataSource={recentDomains.items}
-            locale={{ emptyText: "No domains yet" }}
-            columns={[{ title: "Domain", dataIndex: "name", ellipsis: true }]}
+            locale={{ emptyText: t("userdashboard.no_domains") }}
+            columns={[{ title: t("userdashboard.column_domain"), dataIndex: "name", ellipsis: true }]}
           />
         </Card>
       ),
@@ -147,7 +147,7 @@ export function UserDashboard() {
           extra={
             <Link to="/yaseir-panel/mail/mailboxes">
               <Button type="primary" size="small">
-                View all
+                {t("userdashboard.view_all")}
               </Button>
             </Link>
           }
@@ -158,10 +158,10 @@ export function UserDashboard() {
             pagination={false}
             loading={mailboxesLoading}
             dataSource={recentMailboxes}
-            locale={{ emptyText: "No mailboxes yet" }}
+            locale={{ emptyText: t("userdashboard.no_mailboxes") }}
             columns={[
               {
-                title: "Address",
+                title: t("userdashboard.column_address"),
                 dataIndex: "email",
                 ellipsis: true,
               },
@@ -180,7 +180,7 @@ export function UserDashboard() {
           extra={
             <Link to="/yaseir-panel/applications">
               <Button type="primary" size="small">
-                View all
+                {t("userdashboard.view_all")}
               </Button>
             </Link>
           }
@@ -191,16 +191,16 @@ export function UserDashboard() {
             pagination={false}
             loading={recentApps.isLoading}
             dataSource={recentApps.items}
-            locale={{ emptyText: "No applications yet" }}
+            locale={{ emptyText: t("userdashboard.no_applications") }}
             columns={[
               {
-                title: "Domain",
+                title: t("userdashboard.column_domain"),
                 dataIndex: "domain_name",
                 ellipsis: true,
                 render: (v: string | undefined) => v ?? "—",
               },
               {
-                title: "Type",
+                title: t("userdashboard.column_type"),
                 dataIndex: "app_type",
                 width: 110,
                 render: (v: string | undefined) => v ?? "—",
@@ -220,7 +220,7 @@ export function UserDashboard() {
           extra={
             <Link to="/yaseir-panel/databases">
               <Button type="primary" size="small">
-                View all
+                {t("userdashboard.view_all")}
               </Button>
             </Link>
           }
@@ -231,9 +231,9 @@ export function UserDashboard() {
             pagination={false}
             loading={recentDatabases.isLoading}
             dataSource={recentDatabases.items}
-            locale={{ emptyText: "No databases yet" }}
+            locale={{ emptyText: t("userdashboard.no_databases") }}
             columns={[
-              { title: "Name", dataIndex: "name", ellipsis: true },
+              { title: t("userdashboard.column_name"), dataIndex: "name", ellipsis: true },
             ]}
           />
         </Card>

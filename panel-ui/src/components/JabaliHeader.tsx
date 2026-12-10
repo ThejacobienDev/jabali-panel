@@ -438,7 +438,7 @@ export function JabaliHeader({ showMenuButton = false, onMenuClick, searchNav }:
           automatically. */}
       <Input
         prefix={<SearchOutlined style={{ color: token.colorTextSecondary }} />}
-        placeholder="Search users, domains…"
+        placeholder={t(isAdminShell ? "menu.admin_search" : "menu.user_search")}
         allowClear
       />
     </AutoComplete>
@@ -466,7 +466,7 @@ export function JabaliHeader({ showMenuButton = false, onMenuClick, searchNav }:
           size="large"
           icon={<MenuOutlined />}
           onClick={onMenuClick}
-          aria-label="Open navigation menu"
+          aria-label={t("menu.open_navigation")}
           style={{ flexShrink: 0 }}
         />
       )}
@@ -493,7 +493,7 @@ export function JabaliHeader({ showMenuButton = false, onMenuClick, searchNav }:
           <Button
             type="text"
             icon={<SearchOutlined />}
-            aria-label="Open search"
+            aria-label={t("menu.open_search")}
             onClick={() => setSearchModalOpen(true)}
           />
         )}
@@ -504,7 +504,7 @@ export function JabaliHeader({ showMenuButton = false, onMenuClick, searchNav }:
           open={searchModalOpen}
           onCancel={() => setSearchModalOpen(false)}
           footer={null}
-          title="Search"
+          title={t("menu.search")}
           width="100%"
           style={{ top: 16 }}
           destroyOnClose={false}

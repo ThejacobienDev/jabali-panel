@@ -5,11 +5,13 @@
 // clearly distinguishable in dark mode while scrolling.
 import { useEffect, useRef } from "react";
 import { Alert, Button } from "antd";
+import { useTranslation } from "react-i18next";
 
 import { getActAs, stopImpersonation } from "../impersonation";
 import { ClampedText } from "./ClampedText";
 
 export function ImpersonationBanner() {
+  const { t } = useTranslation();
   const actAs = getActAs();
   const ref = useRef<HTMLDivElement>(null);
 
@@ -53,12 +55,12 @@ export function ImpersonationBanner() {
         style={{ background: "#fa8c16", borderBottom: "1px solid #ffc53d" }}
         message={
           <ClampedText lines={2} style={{ color: "#1f1300", fontWeight: 600 }}>
-            {`Viewing as ${actAs.username || actAs.id} — acting on this user's behalf. Every action is logged.`}
+            {t("impersonation.viewing", { username: actAs.username || actAs.id })}
           </ClampedText>
         }
         action={
           <Button size="small" danger onClick={exit}>
-            Exit
+            {t("impersonation.exit")}
           </Button>
         }
       />
