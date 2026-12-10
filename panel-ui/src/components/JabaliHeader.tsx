@@ -13,6 +13,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   CheckOutlined,
+  DownOutlined,
   GlobalOutlined,
   LogoutOutlined,
   MoonOutlined,
@@ -39,8 +40,10 @@ import { useLocation, useNavigate } from "react-router";
 import { useTranslation } from "react-i18next";
 
 import { apiClient } from "../apiClient";
+import arabicFlag from "../assets/yaseir-flag-ar.svg";
+import englishFlag from "../assets/yaseir-flag-en.svg";
 import { useAuth } from "../auth/AuthContext";
-import { DISPLAY_ORDER, LANGUAGE_LABELS, setLanguage } from "../i18n";
+import { DISPLAY_ORDER, isRTL, LANGUAGE_LABELS, setLanguage } from "../i18n";
 import { adminNav, userNav } from "../nav";
 import { JabaliTitle } from "./JabaliTitle";
 import { InstallAppButton } from "./InstallAppButton";
@@ -50,6 +53,11 @@ import { ServerHealthIndicator } from "./ServerHealthIndicator";
 import { useThemeMode } from "../theme/ThemeModeContext";
 
 const { Header } = Layout;
+
+const HEADER_LANGUAGES = [
+  { key: "ar", flag: arabicFlag },
+  { key: "en", flag: englishFlag },
+] as const;
 
 // Minimal row shapes we need from /users and /domains — the wire
 // envelope is `{ data: T[], total, page, page_size }`, we only read
@@ -365,6 +373,33 @@ export function JabaliHeader({ showMenuButton = false, onMenuClick, searchNav }:
     },
   ];
 
+  const activeLanguage = HEADER_LANGUAGES.find(({ key }) => key === i18n.resolvedLanguage);
+  const languageMenu: MenuProps = {
+    selectable: true,
+    selectedKeys: activeLanguage ? [activeLanguage.key] : [],
+    items: HEADER_LANGUAGES.map(({ key, flag }) => ({
+      key,
+      icon: <img src={flag} alt="" width={22} height={22} />,
+      label: <span lang={key} dir="auto">{LANGUAGE_LABELS[key]}</span>,
+      onClick: () => void setLanguage(key),
+    })),
+  };
+  const languageButton = (
+    <Dropdown key="header-language" menu={languageMenu} trigger={["click"]} autoFocus>
+      <Button
+        type="text"
+        aria-label={t("menu.language")}
+        aria-haspopup="menu"
+        title={t("menu.language")}
+        icon={activeLanguage ? <img src={activeLanguage.flag} alt="" width={22} height={22} /> : <GlobalOutlined />}
+        style={{ minWidth: 44, height: 40, paddingInline: 6, gap: 4 }}
+      >
+        <DownOutlined style={{ fontSize: 10 }} aria-hidden />
+      </Button>
+    </Dropdown>
+  );
+  const notificationButton = <NotificationBell key="header-notifications" />;
+
   // AntD's `options` prop on AutoComplete accepts both flat and
   // grouped shapes; useMemo keeps the reference stable when `groups`
   // hasn't changed so the dropdown doesn't flicker.
@@ -482,7 +517,9 @@ export function JabaliHeader({ showMenuButton = false, onMenuClick, searchNav }:
         {isAdminShell && <ServerHealthIndicator />}
         {isAdminShell && <TasksIndicator />}
         <InstallAppButton />
-        <NotificationBell />
+        {isRTL(i18n.resolvedLanguage)
+          ? [notificationButton, languageButton]
+          : [languageButton, notificationButton]}
         <Dropdown menu={{ items: userMenu }} placement="bottomRight">
           <Button
             type="text"
