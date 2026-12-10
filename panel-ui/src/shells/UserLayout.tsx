@@ -288,7 +288,7 @@ export function UserLayout() {
             <DRStandbyBanner />
             <SupportChatWidget enabled={!!caps?.support_chat_clients} />
             <BreadcrumbProvider>
-              <RouteBreadcrumb nav={navForCaps} homePath="/yaseir-panel/dashboard" homeLabel="Dashboard" />
+              <RouteBreadcrumb nav={navForCaps} homePath="/yaseir-panel/dashboard" homeLabel="nav.user.dashboard" />
               <Outlet />
             </BreadcrumbProvider>
           </Content>
