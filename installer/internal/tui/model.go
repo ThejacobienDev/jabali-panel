@@ -207,9 +207,8 @@ func (m Model) renderContent(body string) string {
 	return appStyle.Render(bannerView(m) + body)
 }
 
-// jabaliLogo is the brand logo shown on the welcome screen: a chafa render of
-// jabali_logo_dark.png as truecolor half-block art, embedded at build time so
-// there's no ANSI-escaping in source.
+// jabaliLogo is the Yaseir cloud rendered as truecolor half-block art for
+// the installer's welcome screen.
 //
 // Regenerate with installer/internal/tui/gen-logo.sh — never by hand and never
 // with an ad-hoc chafa invocation. The art must be SELF-CONTAINED: every cell

@@ -82,15 +82,6 @@ func decodeRune(s string) (rune, int) {
 // TestLogoIsSelfContainedDarkArt pins the property that broke the welcome
 // screen: the art must not depend on the background it is drawn onto.
 //
-// The old logo was produced with `chafa --bg white jabali_logo.png` — the
-// light-background asset, rendered assuming a white terminal. On the dark
-// theme it displayed as a bright slab with a barely-visible bull. Measured on
-// that file: 288 blank cells carried an explicit LIGHT background and 438 had
-// no background at all, inheriting whatever was active. The inherited ones are
-// the subtler half: chafa emits ESC[0m for transparent regions, and a reset
-// cancels the lipgloss background this TUI sets, so those cells fall back to
-// the terminal's default rather than the app theme.
-//
 // Flattening the source onto black before rendering removes the alpha channel,
 // so every cell carries an explicit foreground AND background. Regenerate with
 // gen-logo.sh; do not hand-edit logo.ansi.
@@ -104,10 +95,8 @@ func TestLogoIsSelfContainedDarkArt(t *testing.T) {
 			"so the test is checking nothing")
 	}
 	if c.lightSpace > 0 {
-		t.Errorf("%d blank cells have an explicit LIGHT background. On the dark theme "+
-			"these paint as a bright slab behind the logo. Regenerate with "+
-			"installer/internal/tui/gen-logo.sh (it uses jabali_logo_dark.png, not "+
-			"jabali_logo.png, and flattens onto black first).", c.lightSpace)
+		t.Errorf("%d blank cells have a light background. Regenerate with "+
+			"installer/internal/tui/gen-logo.sh, which flattens the logo onto black.", c.lightSpace)
 	}
 	if c.inherited > 0 {
 		t.Errorf("%d blank cells have no background in effect, so they inherit. chafa "+
@@ -117,8 +106,7 @@ func TestLogoIsSelfContainedDarkArt(t *testing.T) {
 			"installer/internal/tui/gen-logo.sh.", c.inherited)
 	}
 	if c.glyphs < 100 {
-		t.Errorf("only %d painted cells — the art looks empty, which is what rendering "+
-			"the black-on-transparent jabali_logo.png onto black produces", c.glyphs)
+		t.Errorf("only %d painted cells — the cloud art looks empty", c.glyphs)
 	}
 }
 
