@@ -59,7 +59,8 @@ func NewOAuth(issuer string, store *redis.Client) *OAuth {
 		parsed.RawQuery != "" || parsed.Fragment != "" || store == nil {
 		return nil
 	}
-	return &OAuth{issuer: issuer, resource: issuer + "/mcp", store: store, prefix: "yaseir:mcp:oauth:" + oauthHash(issuer) + ":"}
+	// Redis grants panel-api access to keys in the jabali:* namespace.
+	return &OAuth{issuer: issuer, resource: issuer + "/mcp", store: store, prefix: "jabali:yaseir:mcp:oauth:" + oauthHash(issuer) + ":"}
 }
 
 func (o *OAuth) RegisterPublic(g gin.IRoutes) {
