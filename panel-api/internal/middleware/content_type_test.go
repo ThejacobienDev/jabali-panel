@@ -71,15 +71,15 @@ func TestRequireContentType_AutodiscoverExempt(t *testing.T) {
 	}
 }
 
-// The mailbox password page (GH #2543) is an HTML form: its form-urlencoded POST
-// is exempt on that exact path only.
-func TestRequireContentType_MailboxPasswordFormExempt(t *testing.T) {
+func TestRequireContentType_ExactFormRoutes(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
 	r.Use(RequireContentType())
 	ok := func(c *gin.Context) { c.Status(http.StatusOK) }
 	r.POST("/mailbox-password", ok)
 	r.POST("/mailbox-password/x", ok)
+	r.POST("/mcp/oauth/token", ok)
+	r.POST("/mcp/oauth/token/x", ok)
 	r.POST("/api/v1/x", ok)
 	for path, want := range map[string]int{
 		"/mailbox-password":   http.StatusOK,
