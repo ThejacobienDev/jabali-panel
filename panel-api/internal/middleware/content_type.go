@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"mime"
 	"net/http"
 	"strings"
 
@@ -45,6 +46,14 @@ func RequireContentType() gin.HandlerFunc {
 		}
 
 		ct := c.GetHeader("Content-Type")
+		// OAuth token exchanges use a form-encoded body, independently of the
+		// browser session. The token handler validates and caps that form.
+		if m == http.MethodPost && c.Request.URL.Path == "/mcp/oauth/token" {
+			if mediaType, _, err := mime.ParseMediaType(ct); err == nil && mediaType == "application/x-www-form-urlencoded" {
+				c.Next()
+				return
+			}
+		}
 		if !strings.HasPrefix(ct, "application/json") &&
 			!strings.HasPrefix(ct, "multipart/form-data") &&
 			!strings.HasPrefix(ct, "application/octet-stream") {

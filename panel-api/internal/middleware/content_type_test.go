@@ -84,6 +84,8 @@ func TestRequireContentType_MailboxPasswordFormExempt(t *testing.T) {
 	for path, want := range map[string]int{
 		"/mailbox-password":   http.StatusOK,
 		"/mailbox-password/x": http.StatusUnsupportedMediaType,
+		"/mcp/oauth/token":    http.StatusOK,
+		"/mcp/oauth/token/x":  http.StatusUnsupportedMediaType,
 		"/api/v1/x":           http.StatusUnsupportedMediaType,
 	} {
 		req := httptest.NewRequest("POST", path, strings.NewReader("email=a%40b.c"))
