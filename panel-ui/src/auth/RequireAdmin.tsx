@@ -6,7 +6,7 @@
 // but wrong role → cross-shell redirect, not a 403.
 import type { ReactNode } from "react";
 import { Navigate } from "react-router";
-import { Spin } from "antd";
+import { PageLoader } from "../components/PageLoader";
 
 import { useAuth } from "./AuthContext";
 
@@ -16,18 +16,7 @@ export const RequireAdmin = ({ children }: { children: ReactNode }) => {
   const { user, isAdmin, isLoading } = useAuth();
 
   if (isLoading) {
-    return (
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          minHeight: "100vh",
-        }}
-      >
-        <Spin size="large" />
-      </div>
-    );
+    return <PageLoader />;
   }
 
   if (!user) {

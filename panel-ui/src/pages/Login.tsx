@@ -111,7 +111,7 @@ export const LoginPage = () => {
   const logoSrc =
     mode === "dark" ? logoURL("dark", hasLogoDark) : logoURL("light", hasLogoLight);
   const brandName = brandText.trim();
-  const useCloudBrand = isYaseirBrand(brandName) && !hasLogoLight && !hasLogoDark;
+  const useCloudBrand = isYaseirBrand(brandName);
   const language = (locale.resolvedLanguage ?? locale.language) as SupportedLng;
   const hostHint = loginHostHint({
     configuredHostname: panelHostname,

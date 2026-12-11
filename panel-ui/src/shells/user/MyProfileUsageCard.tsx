@@ -4,6 +4,7 @@
 // current is the agent's live report (may be absent). Polls every 10s.
 import { Card, Col, Progress, Row, Typography } from "antd";
 import type { ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 import { useEffect, useState } from "react";
 
 import {
@@ -83,7 +84,7 @@ function MetricCard({
         <div style={{ minWidth: 0 }}>
           <div style={{ color, fontSize: 12, fontWeight: 600 }}>{label}</div>
           <div style={{ fontSize: 15, fontWeight: 700, lineHeight: 1.2 }} title={hint}>
-            {value}
+            <bdi>{value}</bdi>
           </div>
         </div>
       </div>
@@ -101,6 +102,7 @@ function MetricCard({
 }
 
 export function MyProfileUsageCard({ userId }: { userId: string }) {
+  const { t } = useTranslation();
   const [data, setData] = useState<UsageResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -132,7 +134,7 @@ export function MyProfileUsageCard({ userId }: { userId: string }) {
   if (error || !data) {
     return (
       <Typography.Text type="secondary">
-        {error ? "Usage data is currently unavailable." : "Loading…"}
+        {error ? t("userusage.unavailable") : t("pageLoading")}
       </Typography.Text>
     );
   }
@@ -144,7 +146,7 @@ export function MyProfileUsageCard({ userId }: { userId: string }) {
   const diskUsed = data.disk_used ? data.disk_used.bytes : (current?.disk?.used_kb ?? 0) * 1024;
   // The snapshot figure is as-of the last Disk Usage refresh, not live — say so.
   const diskHint = data.disk_used?.computed_at
-    ? `Home usage measured ${shortDateTime(data.disk_used.computed_at)}`
+    ? t("userusage.disk_snapshot", { date: shortDateTime(data.disk_used.computed_at) })
     : undefined;
   const diskLimitKB =
     (current?.disk?.limit_kb ?? 0) > 0 ? (current?.disk?.limit_kb ?? 0) : effective.DiskQuotaMB * 1024;
@@ -159,27 +161,27 @@ export function MyProfileUsageCard({ userId }: { userId: string }) {
 
   const cpuValue =
     effective.CPUQuotaPercent > 0
-      ? `${(effective.CPUQuotaPercent / 100).toFixed(1)} cores`
-      : "Unlimited";
+      ? t("userusage.cores", { value: (effective.CPUQuotaPercent / 100).toFixed(1) })
+      : t("userusage.unlimited");
   const procValue = current?.tasks
     ? `${current.tasks.current}${current.tasks.max ? ` / ${current.tasks.max}` : ""}`
     : effective.MaxTasks > 0
-      ? `Limit ${effective.MaxTasks}`
-      : "Unlimited";
-  const ioReadValue = effective.IOReadMbps > 0 ? `${effective.IOReadMbps} MB/s` : "Unlimited";
-  const ioWriteValue = effective.IOWriteMbps > 0 ? `${effective.IOWriteMbps} MB/s` : "Unlimited";
+      ? t("userusage.limit", { value: effective.MaxTasks })
+      : t("userusage.unlimited");
+  const ioReadValue = effective.IOReadMbps > 0 ? `${effective.IOReadMbps} MB/s` : t("userusage.unlimited");
+  const ioWriteValue = effective.IOWriteMbps > 0 ? `${effective.IOWriteMbps} MB/s` : t("userusage.unlimited");
 
   const metrics = [
-    { icon: <HddOutlined />, color: "#1677ff", label: "Disk", value: usedOf(diskUsed, diskLimit), pct: pctOf(diskUsed, diskLimit), hint: diskHint },
-    { icon: <DatabaseOutlined />, color: "#9254de", label: "Memory", value: usedOf(memUsed, memLimit), pct: pctOf(memUsed, memLimit) },
-    { icon: <ThunderboltOutlined />, color: "#52c41a", label: "CPU quota", value: cpuValue },
-    { icon: <AppstoreLayoutOutlined />, color: "#fa8c16", label: "Processes", value: procValue },
-    { icon: <DownloadOutlined />, color: "#13c2c2", label: "I/O read", value: ioReadValue },
-    { icon: <UploadOutlined />, color: "#eb2f96", label: "I/O write", value: ioWriteValue },
+    { icon: <HddOutlined />, color: "#1677ff", label: t("userusage.disk"), value: usedOf(diskUsed, diskLimit), pct: pctOf(diskUsed, diskLimit), hint: diskHint },
+    { icon: <DatabaseOutlined />, color: "#9254de", label: t("userusage.memory"), value: usedOf(memUsed, memLimit), pct: pctOf(memUsed, memLimit) },
+    { icon: <ThunderboltOutlined />, color: "#52c41a", label: t("userusage.cpu"), value: cpuValue },
+    { icon: <AppstoreLayoutOutlined />, color: "#fa8c16", label: t("userusage.processes"), value: procValue },
+    { icon: <DownloadOutlined />, color: "#13c2c2", label: t("userusage.read_speed"), value: ioReadValue },
+    { icon: <UploadOutlined />, color: "#eb2f96", label: t("userusage.write_speed"), value: ioWriteValue },
   ];
 
   return (
-    <Card title="System Health" size="small">
+    <Card title={t("userusage.title")} size="small">
       <Row gutter={[12, 24]}>
         {metrics.map((m) => (
           <Col xs={24} sm={8} lg={8} key={m.label}>

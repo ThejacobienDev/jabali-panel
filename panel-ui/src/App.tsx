@@ -20,8 +20,9 @@
 // protected page re-uses the same whoami cache.
 import { QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Navigate, Route, Routes, Outlet } from "react-router";
-import { App as AntdApp, ConfigProvider, Empty, Spin } from "antd";
+import { App as AntdApp, ConfigProvider, Empty } from "antd";
 import { lazy, Suspense, useEffect } from "react";
+import { PageLoader } from "./components/PageLoader";
 import { RouteErrorBoundary } from "./components/RouteErrorBoundary";
 import { FeedbackBridge } from "./lib/feedback";
 
@@ -215,20 +216,7 @@ const ThemedApp = () => {
             throws past it, and without this boundary React unmounts the tree
             and the user gets a blank screen. */}
         <RouteErrorBoundary>
-        <Suspense
-          fallback={
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                minHeight: "60vh",
-              }}
-            >
-              <Spin size="large" />
-            </div>
-          }
-        >
+        <Suspense fallback={<PageLoader />}>
         <Routes>
           {/* ---------------- admin shell ---------------- */}
           <Route

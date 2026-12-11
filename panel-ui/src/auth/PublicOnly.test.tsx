@@ -43,6 +43,13 @@ describe("PublicOnly", () => {
     mockAuth.mockReset();
   });
 
+  it("shows the page loader until the session check resolves", () => {
+    mockAuth.mockReturnValue({ user: null, isAdmin: false, isLoading: true });
+    renderAt("/login");
+    expect(screen.getByRole("status")).toBeInTheDocument();
+    expect(screen.queryByText("LOGIN_FORM")).not.toBeInTheDocument();
+  });
+
   it("bounces an authenticated admin from bare /login to their shell home", () => {
     mockAuth.mockReturnValue({ user: { id: "u1" }, isAdmin: true, isLoading: false });
     renderAt("/login");
