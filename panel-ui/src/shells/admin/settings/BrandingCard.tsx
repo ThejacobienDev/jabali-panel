@@ -29,7 +29,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { DeleteOutlined, SaveOutlined, UploadOutlined } from "@icons";
 
 import { apiClient } from "../../../apiClient";
-import { useBranding } from "../../../hooks/useBranding";
+import { logoURL, useBranding } from "../../../hooks/useBranding";
 import { CollapsibleAlert } from "../../../components/CollapsibleAlert";
 
 type ServerSettingsShape = {
@@ -124,11 +124,8 @@ export const BrandingCard = () => {
   const renderLogoPreview = (variant: "light" | "dark") => {
     const hasCustom = variant === "light" ? branding.hasLogoLight : branding.hasLogoDark;
     const bg = variant === "light" ? "#f5f5f5" : "#141414";
-    const src = hasCustom
-      ? `/api/v1/branding/logo/${variant}?_=${branding.isLoading ? 0 : Date.now()}`
-      : variant === "dark"
-        ? "/images/jabali_logo_dark.svg"
-        : "/images/jabali_logo.svg";
+    const logo = logoURL(variant, hasCustom);
+    const src = hasCustom ? `${logo}?_=${branding.isLoading ? 0 : Date.now()}` : logo;
     return (
       <div
         style={{

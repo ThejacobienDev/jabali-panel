@@ -42,13 +42,13 @@ self.addEventListener("push", (event) => {
   } catch (_err) {
     payload = {};
   }
-  const title = payload.title || "Jabali Panel";
+  const title = payload.title || "Yaseir Panel";
   const options = {
     body: payload.body || "",
-    icon: "/favicon.svg",
-    badge: "/favicon.svg",
+    icon: "/icons/yaseir-install-192.png",
+    badge: "/yaseir-favicon.svg",
     data: {
-      deeplink: payload.deeplink || "/jabali-admin/notifications/channels",
+      deeplink: payload.deeplink || "/yaseir-admin/notifications/channels",
       severity: payload.severity || "info",
     },
   };
@@ -76,7 +76,8 @@ function panelTarget(link) {
   try {
     const url = new URL(link, self.location.origin);
     if (url.origin === self.location.origin) {
-      return url.pathname + url.search + url.hash;
+      const path = url.pathname.replace(/^\/jabali-(admin|panel)(?=\/|$)/i, (_, shell) => `/yaseir-${shell.toLowerCase()}`);
+      return path + url.search + url.hash;
     }
   } catch (_err) {
     // Not a URL at all: fall through.
