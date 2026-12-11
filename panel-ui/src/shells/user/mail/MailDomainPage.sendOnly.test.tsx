@@ -42,8 +42,8 @@ function renderAt(path: string) {
       <App>
         <MemoryRouter initialEntries={[path]}>
           <Routes>
-            <Route path="/jabali-panel/mail-domains/:domainId" element={<MailDomainPage />} />
-            <Route path="/jabali-panel/mail-domains/:domainId/:tab" element={<MailDomainPage />} />
+            <Route path="/yaseir-panel/mail-domains/:domainId" element={<MailDomainPage />} />
+            <Route path="/yaseir-panel/mail-domains/:domainId/:tab" element={<MailDomainPage />} />
           </Routes>
           <Path />
         </MemoryRouter>
@@ -59,7 +59,7 @@ describe("MailDomainPage — mail hosted elsewhere", () => {
 
   it("says the accounts can only send and shows Accounts, Settings, Logs and Statistics", async () => {
     mocked.get.mockResolvedValue({ data: domain({ email_enabled: false, mail_provider: "none" }) });
-    renderAt("/jabali-panel/mail-domains/d1");
+    renderAt("/yaseir-panel/mail-domains/d1");
 
     expect(await screen.findByText("Mail for this domain is hosted elsewhere")).toBeInTheDocument();
     expect(tabLabels()).toEqual(["Accounts", "Settings", "Logs", "Statistics"]);
@@ -68,7 +68,7 @@ describe("MailDomainPage — mail hosted elsewhere", () => {
 
   it("treats a domain with another provider the same way", async () => {
     mocked.get.mockResolvedValue({ data: domain({ mail_provider: "google" }) });
-    renderAt("/jabali-panel/mail-domains/d1");
+    renderAt("/yaseir-panel/mail-domains/d1");
 
     expect(await screen.findByText("Mail for this domain is hosted elsewhere")).toBeInTheDocument();
     expect(tabLabels()).toEqual(["Accounts", "Settings", "Logs", "Statistics"]);
@@ -76,22 +76,22 @@ describe("MailDomainPage — mail hosted elsewhere", () => {
 
   it("sends a link to another tab to Accounts", async () => {
     mocked.get.mockResolvedValue({ data: domain({ email_enabled: false, mail_provider: "none" }) });
-    renderAt("/jabali-panel/mail-domains/d1/forwarders");
+    renderAt("/yaseir-panel/mail-domains/d1/forwarders");
 
     expect(await screen.findByText("accounts-tab")).toBeInTheDocument();
     expect(screen.queryByText("forwarders-tab")).not.toBeInTheDocument();
     await waitFor(() =>
-      expect(screen.getByTestId("path")).toHaveTextContent("/jabali-panel/mail-domains/d1/mailboxes"),
+      expect(screen.getByTestId("path")).toHaveTextContent("/yaseir-panel/mail-domains/d1/mailboxes"),
     );
   });
 
   it("keeps every tab for a domain whose mail is here", async () => {
     mocked.get.mockResolvedValue({ data: domain({}) });
-    renderAt("/jabali-panel/mail-domains/d1/forwarders");
+    renderAt("/yaseir-panel/mail-domains/d1/forwarders");
 
     expect(await screen.findByText("forwarders-tab")).toBeInTheDocument();
     expect(screen.queryByText("Mail for this domain is hosted elsewhere")).not.toBeInTheDocument();
     expect(tabLabels()).toContain("Forwarders");
-    expect(screen.getByTestId("path")).toHaveTextContent("/jabali-panel/mail-domains/d1/forwarders");
+    expect(screen.getByTestId("path")).toHaveTextContent("/yaseir-panel/mail-domains/d1/forwarders");
   });
 });

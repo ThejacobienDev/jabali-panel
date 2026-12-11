@@ -168,11 +168,11 @@ describe("admin guide content (AC4)", () => {
     await screen.findByText(/Welcome to Yaseir Panel/);
     expect(screen.getByText("Server Settings").closest("a")).toHaveAttribute(
       "href",
-      "/jabali-admin/settings",
+      "/yaseir-admin/settings",
     );
     expect(screen.getByText("Support").closest("a")).toHaveAttribute(
       "href",
-      "/jabali-admin/support",
+      "/yaseir-admin/support",
     );
     expect(screen.getByLabelText("docs")).toBeInTheDocument();
   });

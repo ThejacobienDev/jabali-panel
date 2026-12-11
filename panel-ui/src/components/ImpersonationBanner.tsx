@@ -41,7 +41,7 @@ export function ImpersonationBanner() {
 
   const exit = async () => {
     await stopImpersonation();
-    window.location.assign("/jabali-admin/users");
+    window.location.assign("/yaseir-admin/users");
   };
 
   return (

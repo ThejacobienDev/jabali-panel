@@ -35,12 +35,12 @@ function deriveLink(a: ServerAlert): { path: string; label: string } | null {
   switch (a.kind) {
     case "queue":
       // Both notification-stream "stuck" + DLQ-non-empty alerts land
-      // here. The DLQ tab on /jabali-admin/notifications shows the
+      // here. The DLQ tab on /yaseir-admin/notifications shows the
       // failed envelopes + the replay/discard controls; for the
       // stream-stuck variant the same page renders a banner with the
       // suspected cause. Either way, the dispatcher's UI is the
       // remediation entry point.
-      return { path: "/jabali-admin/notifications/dlq", label: "Open Notification DLQ" };
+      return { path: "/yaseir-admin/notifications/dlq", label: "Open Notification DLQ" };
     case "service":
       // pdns-recursor inactive → operator usually needs the security
       // page (firewall, restart) or the updates page. Default to
@@ -54,14 +54,14 @@ function deriveLink(a: ServerAlert): { path: string; label: string } | null {
       // Agent sub-call timeouts: nothing to link to; shown as info.
       return null;
     case "updates":
-      return { path: "/jabali-admin/updates", label: "Open Updates" };
+      return { path: "/yaseir-admin/updates", label: "Open Updates" };
     case "crowdsec":
-      return { path: "/jabali-admin/security", label: "Open Security" };
+      return { path: "/yaseir-admin/security", label: "Open Security" };
     case "apparmor":
       // JAB-379: a jabali AppArmor profile is complain/missing/unconfined
       // rather than enforce. The Security page's AppArmor section shows each
       // profile's mode + the per-profile enforce/complain flip control.
-      return { path: "/jabali-admin/security", label: "Open Security" };
+      return { path: "/yaseir-admin/security", label: "Open Security" };
     default:
       return null;
   }

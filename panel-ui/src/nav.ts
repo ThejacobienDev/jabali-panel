@@ -7,7 +7,7 @@
 //
 // `path` is the absolute URL the item navigates to. `match` optionally
 // lists longer paths that should still highlight this entry — useful
-// when a nested route (e.g. /jabali-admin/users/create) should keep
+// when a nested route (e.g. /yaseir-admin/users/create) should keep
 // the "Users" row active.
 import type { ReactNode } from "react";
 
@@ -87,73 +87,73 @@ export const adminNav: NavItem[] = [
     label: "nav.admin.dashboard",
     description: "nav.admin.dashboard_desc",
     icon: navIcon(HomeOutlined),
-    path: "/jabali-admin/dashboard",
+    path: "/yaseir-admin/dashboard",
   },
   {
     key: "users",
     label: "nav.admin.users",
     // JAB-126: Sessions moved into the Users page as a tab
-    // (/jabali-admin/users?tab=sessions), so this row stays active while
+    // (/yaseir-admin/users?tab=sessions), so this row stays active while
     // viewing sessions and the sidebar loses the standalone Sessions entry.
     description: "nav.admin.users_desc",
     icon: navIcon(TeamOutlined),
-    path: "/jabali-admin/users",
+    path: "/yaseir-admin/users",
   },
   {
     key: "domains",
     label: "nav.admin.domains",
     description: "nav.admin.domains_desc",
     icon: navIcon(GlobalOutlined),
-    path: "/jabali-admin/domains",
+    path: "/yaseir-admin/domains",
   },
   {
     key: "databases",
     label: "nav.admin.databases",
     description: "nav.admin.databases_desc",
     icon: navIcon(DatabaseOutlined),
-    path: "/jabali-admin/databases",
+    path: "/yaseir-admin/databases",
   },
   {
     key: "mail",
     label: "nav.admin.mail",
     description: "nav.admin.mail_desc",
     icon: navIcon(MailOutlined),
-    path: "/jabali-admin/mail",
+    path: "/yaseir-admin/mail",
   },
   {
     key: "packages",
     label: "nav.admin.packages",
     description: "nav.admin.packages_desc",
     icon: navIcon(PackageOpenOutlined),
-    path: "/jabali-admin/packages",
+    path: "/yaseir-admin/packages",
   },
   {
     key: "ssl",
     label: "nav.admin.ssl",
     description: "nav.admin.ssl_desc",
     icon: navIcon(ShieldCheckOutlined),
-    path: "/jabali-admin/ssl",
+    path: "/yaseir-admin/ssl",
   },
   {
     key: "applications",
     label: "nav.admin.applications",
     description: "nav.admin.applications_desc",
     icon: navIcon(AppstoreOutlined),
-    path: "/jabali-admin/applications",
+    path: "/yaseir-admin/applications",
   },
   {
     key: "docker-apps",
     label: "nav.admin.docker-apps",
     description: "nav.admin.docker-apps_desc",
     icon: navIcon(ContainerOutlined),
-    path: "/jabali-admin/docker-apps",
+    path: "/yaseir-admin/docker-apps",
   },
   {
     key: "settings",
     label: "nav.admin.settings",
     description: "nav.admin.settings_desc",
     icon: navIcon(SettingOutlined),
-    path: "/jabali-admin/settings",
+    path: "/yaseir-admin/settings",
   },
   {
     // GH #1184: hidden unless admin_file_manager_enabled (gated in AdminLayout).
@@ -161,119 +161,119 @@ export const adminNav: NavItem[] = [
     label: "nav.admin.admin-files",
     description: "nav.admin.admin-files_desc",
     icon: navIcon(FolderOutlined),
-    path: "/jabali-admin/admin-files",
+    path: "/yaseir-admin/admin-files",
   },
   {
     key: "server-status",
     label: "nav.admin.server-status",
     description: "nav.admin.server-status_desc",
     icon: navIcon(ChartBarOutlined),
-    path: "/jabali-admin/server-status",
+    path: "/yaseir-admin/server-status",
   },
   {
     key: "cache",
     label: "nav.admin.cache",
     description: "nav.admin.cache_desc",
     icon: navIcon(ThunderboltOutlined),
-    path: "/jabali-admin/cache",
+    path: "/yaseir-admin/cache",
   },
   {
     key: "security",
     label: "nav.admin.security",
     description: "nav.admin.security_desc",
     icon: navIcon(SafetyOutlined),
-    path: "/jabali-admin/security",
+    path: "/yaseir-admin/security",
   },
   {
     key: "backups",
     label: "nav.admin.backups",
     description: "nav.admin.backups_desc",
     icon: navIcon(SaveOutlined),
-    path: "/jabali-admin/backups",
+    path: "/yaseir-admin/backups",
   },
   {
     key: "php-pools",
     label: "nav.admin.php-pools",
     description: "nav.admin.php-pools_desc",
     icon: navIcon(CodeOutlined),
-    path: "/jabali-admin/php-pools",
+    path: "/yaseir-admin/php-pools",
   },
   {
     key: "dns",
     label: "nav.admin.dns",
     description: "nav.admin.dns_desc",
     icon: navIcon(ServerOutlined),
-    path: "/jabali-admin/dns",
+    path: "/yaseir-admin/dns",
   },
   {
     key: "ips",
     label: "nav.admin.ips",
     description: "nav.admin.ips_desc",
     icon: navIcon(EthernetPortOutlined),
-    path: "/jabali-admin/ips",
+    path: "/yaseir-admin/ips",
   },
   {
     key: "notifications",
     label: "nav.admin.notifications",
     description: "nav.admin.notifications_desc",
     icon: navIcon(BellOutlined),
-    path: "/jabali-admin/notifications/channels",
+    path: "/yaseir-admin/notifications/channels",
   },
   {
     key: "updates",
     label: "nav.admin.updates",
     description: "nav.admin.updates_desc",
     icon: navIcon(DownloadOutlined),
-    path: "/jabali-admin/updates",
+    path: "/yaseir-admin/updates",
   },
   {
     key: "automation",
     label: "nav.admin.automation",
     description: "nav.admin.automation_desc",
     icon: navIcon(KeyOutlined),
-    path: "/jabali-admin/automation",
+    path: "/yaseir-admin/automation",
   },
   {
     key: "api-tokens",
     label: "nav.admin.api-tokens",
     description: "nav.admin.api-tokens_desc",
     icon: navIcon(ApiOutlined),
-    path: "/jabali-admin/api-tokens",
+    path: "/yaseir-admin/api-tokens",
   },
   {
     key: "migrations",
     label: "nav.admin.migrations",
     description: "nav.admin.migrations_desc",
     icon: navIcon(SwapOutlined),
-    path: "/jabali-admin/migrations",
+    path: "/yaseir-admin/migrations",
   },
   {
     key: "terminal",
     label: "nav.admin.terminal",
     description: "nav.admin.terminal_desc",
     icon: navIcon(SquareTerminalOutlined),
-    path: "/jabali-admin/terminal",
+    path: "/yaseir-admin/terminal",
   },
   {
     key: "logs",
     label: "nav.admin.logs",
     description: "nav.admin.logs_desc",
     icon: navIcon(FileTextOutlined),
-    path: "/jabali-admin/logs",
+    path: "/yaseir-admin/logs",
   },
   {
     key: "cron",
     label: "nav.admin.cron",
     description: "nav.admin.cron_desc",
     icon: navIcon(CalendarCheckOutlined),
-    path: "/jabali-admin/cron",
+    path: "/yaseir-admin/cron",
   },
   {
     key: "support",
     label: "nav.admin.support",
     description: "nav.admin.support_desc",
     icon: navIcon(LifeBuoyOutlined),
-    path: "/jabali-admin/support",
+    path: "/yaseir-admin/support",
   },
 ];
 
@@ -282,13 +282,13 @@ export const userNav: NavItem[] = [
     key: "dashboard",
     label: "nav.user.dashboard",
     icon: navIcon(HomeOutlined),
-    path: "/jabali-panel/dashboard",
+    path: "/yaseir-panel/dashboard",
   },
   {
     key: "domains",
     label: "nav.user.domains",
     icon: navIcon(GlobalOutlined),
-    path: "/jabali-panel/domains",
+    path: "/yaseir-panel/domains",
   },
   {
     key: "mail",
@@ -296,107 +296,107 @@ export const userNav: NavItem[] = [
     icon: navIcon(MailOutlined),
     // GH #1387: Mail lands on the per-domain Mail Domains list (Mail → Mail
     // Domains → a domain → accounts). The flat mail/:tab page redirects here.
-    path: "/jabali-panel/mail-domains",
+    path: "/yaseir-panel/mail-domains",
     // The link targets the default subtab, but the item owns every mail
     // subtab (groups/forwarders/…) — keep it highlighted across all of them
     // (GH #314). matchPatterns win over the longest-path-prefix match.
-    matchPatterns: [/^\/jabali-panel\/mail(?:\/|$)/],
+    matchPatterns: [/^\/yaseir-panel\/mail(?:\/|$)/],
   },
   {
     key: "applications",
     label: "nav.user.applications",
     icon: navIcon(AppstoreOutlined),
-    path: "/jabali-panel/applications",
+    path: "/yaseir-panel/applications",
   },
   {
     key: "python-apps",
     label: "nav.user.python-apps",
     icon: navIcon(CodeOutlined),
-    path: "/jabali-panel/python-apps",
+    path: "/yaseir-panel/python-apps",
   },
   {
     key: "docker-apps",
     label: "nav.user.docker-apps",
     icon: navIcon(AppstoreOutlined),
-    path: "/jabali-panel/docker-apps",
+    path: "/yaseir-panel/docker-apps",
   },
   {
     key: "databases",
     label: "nav.user.databases",
     icon: navIcon(DatabaseOutlined),
-    path: "/jabali-panel/databases",
+    path: "/yaseir-panel/databases",
   },
   {
     key: "disk-usage",
     label: "nav.user.disk-usage",
     icon: navIcon(HddOutlined),
-    path: "/jabali-panel/disk-usage",
+    path: "/yaseir-panel/disk-usage",
   },
   {
     key: "files",
     label: "nav.user.files",
     icon: navIcon(FolderOutlined),
-    path: "/jabali-panel/files",
+    path: "/yaseir-panel/files",
   },
   {
     key: "logs",
     label: "nav.user.logs",
     icon: navIcon(FileTextOutlined),
-    path: "/jabali-panel/logs",
+    path: "/yaseir-panel/logs",
   },
   {
     key: "ssh-keys",
     label: "nav.user.ssh-keys",
     icon: navIcon(KeyOutlined),
-    path: "/jabali-panel/ssh-keys",
+    path: "/yaseir-panel/ssh-keys",
   },
   {
     key: "ftp-accounts",
     label: "nav.user.ftp-accounts",
     icon: navIcon(CloudServerOutlined),
-    path: "/jabali-panel/ftp-accounts",
+    path: "/yaseir-panel/ftp-accounts",
   },
   {
     key: "api-tokens",
     label: "nav.user.api-tokens",
     icon: navIcon(ApiOutlined),
-    path: "/jabali-panel/api-tokens",
+    path: "/yaseir-panel/api-tokens",
   },
   {
     key: "notifications",
     label: "nav.user.notifications",
     icon: navIcon(BellOutlined),
-    path: "/jabali-panel/notifications",
+    path: "/yaseir-panel/notifications",
   },
   {
     key: "dns",
     label: "nav.user.dns",
     icon: navIcon(CloudServerOutlined),
-    path: "/jabali-panel/dns",
+    path: "/yaseir-panel/dns",
   },
   {
     key: "ssl",
     label: "nav.user.ssl",
     icon: navIcon(ShieldCheckOutlined),
-    path: "/jabali-panel/ssl",
+    path: "/yaseir-panel/ssl",
   },
   {
     key: "php-settings",
     label: "nav.user.php-settings",
     icon: navIcon(CodeOutlined),
-    path: "/jabali-panel/php-settings",
+    path: "/yaseir-panel/php-settings",
   },
   {
     key: "cron",
     label: "nav.user.cron",
     icon: navIcon(CalendarCheckOutlined),
-    path: "/jabali-panel/cron",
+    path: "/yaseir-panel/cron",
   },
   {
     key: "backups",
     label: "nav.user.backups",
     icon: navIcon(SaveOutlined),
-    path: "/jabali-panel/backups",
+    path: "/yaseir-panel/backups",
   },
 ];
 
@@ -470,7 +470,7 @@ export function navGroupForKey(key: string): NavGroup | undefined {
 
 /**
  * Pick the best-matching menu entry for the current pathname using
- * longest-prefix match. Ensures /jabali-admin/users/create still
+ * longest-prefix match. Ensures /yaseir-admin/users/create still
  * highlights "Users".
  */
 export function selectedNavKey(

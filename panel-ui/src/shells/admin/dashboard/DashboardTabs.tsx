@@ -169,7 +169,7 @@ function ActivityPane() {
           },
         ]}
       />
-      <PaneFooter to="/jabali-admin/audit" label={t("dashboard.activity.open")} />
+      <PaneFooter to="/yaseir-admin/audit" label={t("dashboard.activity.open")} />
     </>
   );
 }
@@ -212,7 +212,7 @@ function InventoryPane() {
     <Row gutter={[16, 16]}>
       {section(
         t("dashboard.recent_users"),
-        "/jabali-admin/users",
+        "/yaseir-admin/users",
         <Table<UserRow>
           size="small"
           rowKey="id"
@@ -235,7 +235,7 @@ function InventoryPane() {
       )}
       {section(
         t("dashboard.recent_domains"),
-        "/jabali-admin/domains",
+        "/yaseir-admin/domains",
         <Table<DomainRow>
           size="small"
           rowKey="id"
@@ -261,7 +261,7 @@ function InventoryPane() {
       )}
       {section(
         t("dashboard.recent_databases"),
-        "/jabali-admin/databases",
+        "/yaseir-admin/databases",
         <Table<DatabaseRow>
           size="small"
           rowKey="id"
@@ -319,7 +319,7 @@ function PackagesPane() {
           },
         ]}
       />
-      <PaneFooter to="/jabali-admin/packages" label={t("dashboard.packages_open")} />
+      <PaneFooter to="/yaseir-admin/packages" label={t("dashboard.packages_open")} />
     </>
   );
 }
@@ -415,7 +415,7 @@ function BackupsPane() {
           },
         ]}
       />
-      <PaneFooter to="/jabali-admin/backups" label={t("dashboard.backups.open")} />
+      <PaneFooter to="/yaseir-admin/backups" label={t("dashboard.backups.open")} />
     </>
   );
 }
@@ -451,7 +451,7 @@ function AlertsPane({ alerts }: { alerts: HostAlert[] }) {
           { key: "detail", render: (_: unknown, a: HostAlert) => a.detail || a.kind },
         ]}
       />
-      <PaneFooter to="/jabali-admin/server-status" label={t("dashboard.alerts.open")} />
+      <PaneFooter to="/yaseir-admin/server-status" label={t("dashboard.alerts.open")} />
     </>
   );
 }

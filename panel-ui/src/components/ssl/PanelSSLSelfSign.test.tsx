@@ -150,7 +150,7 @@ describe("Server Settings → Panel SSL (GH #2166)", () => {
     expect(screen.getAllByText("Self-signed")).toHaveLength(2);
     const links = screen.getAllByRole("link");
     expect(links.length).toBeGreaterThan(0);
-    for (const l of links) expect(l).toHaveAttribute("href", "/jabali-admin/ssl?tab=panel");
+    for (const l of links) expect(l).toHaveAttribute("href", "/yaseir-admin/ssl?tab=panel");
     expect(screen.getByRole("link", { name: "SSL Manager → Panel SSL" })).toBeInTheDocument();
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
     expect(screen.queryByRole("switch")).not.toBeInTheDocument();

@@ -371,7 +371,7 @@ export function NotificationBell() {
                 style={{ paddingLeft: 0 }}
                 onClick={() => {
                   setOpen(false);
-                  navigate("/jabali-admin/notifications/history");
+                  navigate("/yaseir-admin/notifications/history");
                 }}
               >
                 View history

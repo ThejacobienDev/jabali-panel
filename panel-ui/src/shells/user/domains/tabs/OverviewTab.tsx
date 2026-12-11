@@ -127,7 +127,7 @@ export const OverviewTab = ({ domain }: { domain: Domain }) => {
   // fallback's date, so never show it as the cert's expiry (GH #1543).
   const sslIssued = domain.ssl?.status === "issued";
   const sslExpiryDays = sslIssued ? daysUntil(domain.ssl?.expires_at ?? null) : null;
-  const goToSSL = () => navigate(`/jabali-panel/domains/${domain.id}/ssl`);
+  const goToSSL = () => navigate(`/yaseir-panel/domains/${domain.id}/ssl`);
 
   return (
     <Space direction="vertical" size="large" style={{ width: "100%" }}>

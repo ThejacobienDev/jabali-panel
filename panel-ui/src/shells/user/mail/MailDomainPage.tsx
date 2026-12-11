@@ -82,9 +82,9 @@ export const MailDomainPage = () => {
   useEffect(() => {
     const moved = MOVED_TABS.get(tab ?? "");
     if (moved) {
-      navigate(`/jabali-panel/mail-domains/${domainId}/${moved}`, { replace: true });
+      navigate(`/yaseir-panel/mail-domains/${domainId}/${moved}`, { replace: true });
     } else if (tab && activeKey !== tab && (TAB_KEYS as readonly string[]).includes(tab)) {
-      navigate(`/jabali-panel/mail-domains/${domainId}/${activeKey}`, { replace: true });
+      navigate(`/yaseir-panel/mail-domains/${domainId}/${activeKey}`, { replace: true });
     }
   }, [tab, activeKey, domainId, navigate]);
 
@@ -96,14 +96,14 @@ export const MailDomainPage = () => {
   useSetBreadcrumbs(
     domainName
       ? [
-          { title: "Dashboard", href: "/jabali-panel/dashboard" },
-          { title: "Mail Domains", href: "/jabali-panel/mail-domains" },
+          { title: "Dashboard", href: "/yaseir-panel/dashboard" },
+          { title: "Mail Domains", href: "/yaseir-panel/mail-domains" },
           { title: domainName },
         ]
       : null,
   );
 
-  const back = () => navigate("/jabali-panel/mail-domains");
+  const back = () => navigate("/yaseir-panel/mail-domains");
 
   if (domainQ.isLoading) {
     return (
@@ -184,7 +184,7 @@ export const MailDomainPage = () => {
       <Card
         tabList={tabKeys.map((k) => ({ key: k, tab: TAB_LABELS[k] }))}
         activeTabKey={activeKey}
-        onTabChange={(k) => navigate(`/jabali-panel/mail-domains/${domainId}/${k}`)}
+        onTabChange={(k) => navigate(`/yaseir-panel/mail-domains/${domainId}/${k}`)}
       >
         {renderTab()}
       </Card>

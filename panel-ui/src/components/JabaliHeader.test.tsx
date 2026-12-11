@@ -9,9 +9,9 @@ const t = (k: string): string =>
   ] ?? k;
 
 const nav = [
-  { label: "menu.dashboard", path: "/jabali-admin/dashboard" },
-  { label: "menu.users", path: "/jabali-admin/users" },
-  { label: "menu.domains", path: "/jabali-admin/domains" },
+  { label: "menu.dashboard", path: "/yaseir-admin/dashboard" },
+  { label: "menu.users", path: "/yaseir-admin/users" },
+  { label: "menu.domains", path: "/yaseir-admin/domains" },
 ];
 
 describe("navSearchOptions (GH #455)", () => {
@@ -19,9 +19,9 @@ describe("navSearchOptions (GH #455)", () => {
     const opts = navSearchOptions(nav, "", t);
     expect(opts.map((o) => o.label)).toEqual(["Dashboard", "Users", "Domains"]);
     expect(opts.map((o) => o.value)).toEqual([
-      "page:/jabali-admin/dashboard",
-      "page:/jabali-admin/users",
-      "page:/jabali-admin/domains",
+      "page:/yaseir-admin/dashboard",
+      "page:/yaseir-admin/users",
+      "page:/yaseir-admin/domains",
     ]);
   });
 

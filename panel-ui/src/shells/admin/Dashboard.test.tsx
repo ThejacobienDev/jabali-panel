@@ -150,7 +150,7 @@ function makeEnv(): ServerStatusEnvelope {
   };
 }
 
-function renderDash(path = "/jabali-admin/dashboard") {
+function renderDash(path = "/yaseir-admin/dashboard") {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={qc}>
@@ -174,7 +174,7 @@ describe("admin Dashboard (GH #1249 Option 7)", () => {
   it("shows the four count cards, Applications included, from one /admin/counts call", async () => {
     renderDash();
     const apps = await screen.findByRole("link", { name: /Applications/ });
-    expect(apps).toHaveAttribute("href", "/jabali-admin/applications");
+    expect(apps).toHaveAttribute("href", "/yaseir-admin/applications");
     await waitFor(() => expect(apps).toHaveTextContent("87"));
     expect(screen.getByRole("link", { name: /Mailboxes/ })).toHaveTextContent("1,046");
     expect(mockGet.mock.calls.filter(([u]) => u === "/admin/counts")).toHaveLength(1);
@@ -255,12 +255,12 @@ describe("admin Dashboard (GH #1249 Option 7)", () => {
   });
 
   it("opens the tab named in ?tab=, and Activity for an unknown one", async () => {
-    const { unmount } = renderDash("/jabali-admin/dashboard?tab=alerts");
+    const { unmount } = renderDash("/yaseir-admin/dashboard?tab=alerts");
     expect(await screen.findByText("crowdsec.service has failed")).toBeInTheDocument();
     expect(requested("/admin/audit")).toBe(false);
     unmount();
 
-    renderDash("/jabali-admin/dashboard?tab=nonsense");
+    renderDash("/yaseir-admin/dashboard?tab=nonsense");
     expect(await screen.findByText("shuki")).toBeInTheDocument();
   });
 

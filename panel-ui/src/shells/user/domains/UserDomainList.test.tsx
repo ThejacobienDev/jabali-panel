@@ -70,7 +70,7 @@ describe("UserDomainList domain name link (GH #1543)", () => {
       </MemoryRouter>,
     );
     const nameLink = await screen.findByRole("link", { name: "site.tld" });
-    expect(nameLink).toHaveAttribute("href", "/jabali-panel/domains/d1");
+    expect(nameLink).toHaveAttribute("href", "/yaseir-panel/domains/d1");
   });
 });
 

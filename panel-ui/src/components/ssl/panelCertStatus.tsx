@@ -11,7 +11,7 @@ import {
 import { shortDate } from "../../utils/datetime";
 
 // PANEL_SSL_TAB is where the panel's own certs are managed (GH #2166).
-export const PANEL_SSL_TAB = "/jabali-admin/ssl?tab=panel";
+export const PANEL_SSL_TAB = "/yaseir-admin/ssl?tab=panel";
 
 // leOn is the hostname row's use_le, which governs both certs. With Let's
 // Encrypt off (GH #2166) the panel serves its own certificates, so the tag

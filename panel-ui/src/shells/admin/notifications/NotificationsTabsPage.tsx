@@ -67,7 +67,7 @@ export const NotificationsTabsPage = () => {
           tab: <span style={{ whiteSpace: "nowrap" }}>{TAB_LABELS[k]}</span>,
         }))}
         activeTabKey={activeKey}
-        onTabChange={(k) => navigate(`/jabali-admin/notifications/${k}`)}
+        onTabChange={(k) => navigate(`/yaseir-admin/notifications/${k}`)}
       >
         {renderTab()}
       </Card>

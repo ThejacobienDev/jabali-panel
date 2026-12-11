@@ -111,7 +111,7 @@ describe("AdminSystemJobs (GH #1686)", () => {
     expect(within(update).getByText("Disabled")).toBeTruthy();
     expect(within(update).queryByRole("button", { name: /Run now/ })).toBeNull();
     fireEvent.click(within(update).getByRole("button", { name: /Open Updates/ }));
-    expect(navigate).toHaveBeenCalledWith("/jabali-admin/updates");
+    expect(navigate).toHaveBeenCalledWith("/yaseir-admin/updates");
 
     const scan = await rowOf("Daily malware scan");
     expect(within(scan).getByText("Running")).toBeTruthy();

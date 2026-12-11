@@ -34,9 +34,9 @@ describe("adminNav", () => {
   });
 
   it("keeps Users highlighted while viewing the Sessions tab", () => {
-    // ?tab=sessions lives on the /jabali-admin/users path, so the sidebar
+    // ?tab=sessions lives on the /yaseir-admin/users path, so the sidebar
     // resolves to the Users row (selectedNavKey ignores the query string).
-    expect(selectedNavKey(adminNav, "/jabali-admin/users")).toBe("users");
+    expect(selectedNavKey(adminNav, "/yaseir-admin/users")).toBe("users");
   });
 });
 
@@ -74,7 +74,7 @@ describe("userNavGroups", () => {
   it("maps a leaf back to its owning group", () => {
     // Pins that navGroupForKey is a real lookup, not a literal someone can
     // let drift: Files resolves to Tools, and its route still highlights it.
-    expect(selectedNavKey(userNav, "/jabali-panel/files")).toBe("files");
+    expect(selectedNavKey(userNav, "/yaseir-panel/files")).toBe("files");
     expect(navGroupForKey("files")?.key).toBe("tools");
     expect(navGroupForKey("domains")?.key).toBe("hosting");
     // Dashboard has no group.

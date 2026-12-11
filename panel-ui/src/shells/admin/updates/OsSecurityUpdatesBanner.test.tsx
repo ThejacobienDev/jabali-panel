@@ -62,7 +62,7 @@ describe("OsSecurityUpdatesBanner (JAB-353)", () => {
     expect(screen.getByText(/OS security auto-updates are OFF/i)).toBeInTheDocument();
     expect(screen.getByText(/5 pending/i)).toBeInTheDocument();
     expect(screen.getByText(/never been applied/i)).toBeInTheDocument();
-    expect(screen.getByRole("link")).toHaveAttribute("href", "/jabali-admin/updates");
+    expect(screen.getByRole("link")).toHaveAttribute("href", "/yaseir-admin/updates");
   });
 
   it("warns when a reboot is required even though updates are enabled", () => {

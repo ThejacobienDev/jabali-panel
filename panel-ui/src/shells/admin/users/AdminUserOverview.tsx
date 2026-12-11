@@ -9,7 +9,7 @@
 //   2. User panel — features that live only in the user shell (databases, DNS,
 //      SSL, files, cron, SSH keys, API tokens, …). These have no admin page, so
 //      the card starts impersonation (#545) and opens the matching
-//      /jabali-panel/... page AS that user (same flow as the Users-table
+//      /yaseir-panel/... page AS that user (same flow as the Users-table
 //      "Log in as user" action, ADR-0128).
 import { useTranslation } from "react-i18next";
 import {
@@ -86,20 +86,20 @@ type ResourceCard = {
 };
 
 // User-shell-only features (#545). No admin page exists for these, so each
-// opens the matching /jabali-panel/... page via impersonation.
+// opens the matching /yaseir-panel/... page via impersonation.
 const USER_PANEL_CARDS: { key: string; label: string; icon: React.ReactNode; path: string }[] = [
-  { key: "applications", label: "Applications", icon: <CodeOutlined />, path: "/jabali-panel/applications" },
-  { key: "python-apps", label: "Python Apps", icon: <ThunderboltOutlined />, path: "/jabali-panel/python-apps" },
-  { key: "databases", label: "Databases", icon: <DatabaseOutlined />, path: "/jabali-panel/databases" },
-  { key: "dns", label: "DNS", icon: <GlobalOutlined />, path: "/jabali-panel/dns" },
-  { key: "ssl", label: "SSL", icon: <LockOutlined />, path: "/jabali-panel/ssl" },
-  { key: "php-settings", label: "PHP Settings", icon: <SettingOutlined />, path: "/jabali-panel/php-settings" },
-  { key: "files", label: "Files", icon: <FolderOutlined />, path: "/jabali-panel/files" },
-  { key: "disk-usage", label: "Disk Usage", icon: <HddOutlined />, path: "/jabali-panel/disk-usage" },
-  { key: "logs", label: "Logs", icon: <FileTextOutlined />, path: "/jabali-panel/logs" },
-  { key: "ssh-keys", label: "SSH Keys", icon: <KeyOutlined />, path: "/jabali-panel/ssh-keys" },
-  { key: "api-tokens", label: "Personal API Tokens", icon: <ApiOutlined />, path: "/jabali-panel/api-tokens" },
-  { key: "cron", label: "Cron Jobs", icon: <ClockCircleOutlined />, path: "/jabali-panel/cron" },
+  { key: "applications", label: "Applications", icon: <CodeOutlined />, path: "/yaseir-panel/applications" },
+  { key: "python-apps", label: "Python Apps", icon: <ThunderboltOutlined />, path: "/yaseir-panel/python-apps" },
+  { key: "databases", label: "Databases", icon: <DatabaseOutlined />, path: "/yaseir-panel/databases" },
+  { key: "dns", label: "DNS", icon: <GlobalOutlined />, path: "/yaseir-panel/dns" },
+  { key: "ssl", label: "SSL", icon: <LockOutlined />, path: "/yaseir-panel/ssl" },
+  { key: "php-settings", label: "PHP Settings", icon: <SettingOutlined />, path: "/yaseir-panel/php-settings" },
+  { key: "files", label: "Files", icon: <FolderOutlined />, path: "/yaseir-panel/files" },
+  { key: "disk-usage", label: "Disk Usage", icon: <HddOutlined />, path: "/yaseir-panel/disk-usage" },
+  { key: "logs", label: "Logs", icon: <FileTextOutlined />, path: "/yaseir-panel/logs" },
+  { key: "ssh-keys", label: "SSH Keys", icon: <KeyOutlined />, path: "/yaseir-panel/ssh-keys" },
+  { key: "api-tokens", label: "Personal API Tokens", icon: <ApiOutlined />, path: "/yaseir-panel/api-tokens" },
+  { key: "cron", label: "Cron Jobs", icon: <ClockCircleOutlined />, path: "/yaseir-panel/cron" },
 ];
 
 export function AdminUserOverview() {
@@ -187,7 +187,7 @@ export function AdminUserOverview() {
           <Button
             icon={<LoginOutlined />}
             loading={impersonating}
-            onClick={() => openAsUser("/jabali-panel")}
+            onClick={() => openAsUser("/yaseir-panel")}
           >
             Log in as user
           </Button>

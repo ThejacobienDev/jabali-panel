@@ -4,8 +4,8 @@
 // URL layout:
 //   /login                       → LoginPage (Kratos-driven, public)
 //   /consent                     → OAuth consent screen (auth required)
-//   /jabali-admin/*              → AdminShell  (admins only, gated)
-//   /jabali-panel/*              → UserShell   (authenticated, gated)
+//   /yaseir-admin/*              → AdminShell  (admins only, gated)
+//   /yaseir-panel/*              → UserShell   (authenticated, gated)
 //   /                            → role-based redirect
 //
 // Why two shells instead of one role-filtered tree:
@@ -19,7 +19,7 @@
 // AuthProvider + BrowserRouter + ConfigProvider directly. Every
 // protected page re-uses the same whoami cache.
 import { QueryClientProvider } from "@tanstack/react-query";
-import { BrowserRouter, Navigate, Route, Routes, Outlet } from "react-router";
+import { BrowserRouter, Navigate, Route, Routes, Outlet, useLocation } from "react-router";
 import { App as AntdApp, ConfigProvider, Empty } from "antd";
 import { lazy, Suspense, useEffect } from "react";
 import { PageLoader } from "./components/PageLoader";
@@ -36,6 +36,7 @@ import { antdLocale, isRTL } from "./i18n";
 import { queryClient } from "./query";
 import { AdminLayout } from "./shells/AdminLayout";
 import { UserLayout } from "./shells/UserLayout";
+import { canonicalPanelPath } from "./utils/canonicalPanelPath";
 import { LandingRedirect } from "./shells/LandingRedirect";
 import { RecoveryRedeem } from "./shells/RecoveryRedeem";
 import { ThemeModeProvider, useThemeMode } from "./theme/ThemeModeContext";
@@ -131,12 +132,12 @@ const PHPPoolEdit = lazy(() => import("./shells/admin/php-pools/PHPPoolEdit").th
 // KratosSettingsRedirect — preserves ?flow=<id> when bouncing from
 // the Kratos settings ui_url (configured as /settings in kratos.yml)
 // to whichever shell-scoped profile route the user belongs to.
-// Both /jabali-admin/profile and /jabali-panel/profile mount the same
+// Both /yaseir-admin/profile and /yaseir-panel/profile mount the same
 // MyProfile component which then fetches the flow + renders inline.
 function KratosSettingsRedirect() {
   const { isAdmin } = useAuth();
   const search = window.location.search;
-  const target = isAdmin ? "/jabali-admin/profile" : "/jabali-panel/profile";
+  const target = isAdmin ? "/yaseir-admin/profile" : "/yaseir-panel/profile";
   return <Navigate to={`${target}${search}`} replace />;
 }
 
@@ -147,6 +148,11 @@ const BrandingTitleApplier = () => {
 };
 
 const PANEL_FONT_PX: Record<string, number> = { small: 13, medium: 15, large: 17 };
+
+function LegacyPanelRoute() {
+  const { pathname, search, hash } = useLocation();
+  return <Navigate replace to={{ pathname: canonicalPanelPath(pathname), search, hash }} />;
+}
 
 const ThemedApp = () => {
   const { mode } = useThemeMode();
@@ -218,9 +224,11 @@ const ThemedApp = () => {
         <RouteErrorBoundary>
         <Suspense fallback={<PageLoader />}>
         <Routes>
+          <Route path="/jabali-admin/*" element={<LegacyPanelRoute />} />
+          <Route path="/jabali-panel/*" element={<LegacyPanelRoute />} />
           {/* ---------------- admin shell ---------------- */}
           <Route
-            path="/jabali-admin"
+            path="/yaseir-admin"
             element={
               <RequireAdmin>
                 <AdminLayout />
@@ -235,15 +243,15 @@ const ThemedApp = () => {
             <Route
               path="sessions"
               element={
-                <Navigate to="/jabali-admin/users?tab=sessions" replace />
+                <Navigate to="/yaseir-admin/users?tab=sessions" replace />
               }
             />
             <Route path="users">
               <Route index element={<UserList />} />
               {/* legacy /create + /edit/:id redirect to list — Drawer
                   is the new create/edit surface (M28 follow-up). */}
-              <Route path="create" element={<Navigate to="/jabali-admin/users" replace />} />
-              <Route path="edit/:id" element={<Navigate to="/jabali-admin/users" replace />} />
+              <Route path="create" element={<Navigate to="/yaseir-admin/users" replace />} />
+              <Route path="edit/:id" element={<Navigate to="/yaseir-admin/users" replace />} />
               {/* #483: per-user hub — declared after create so it can't shadow it. */}
               <Route path=":id" element={<AdminUserOverview />} />
             </Route>
@@ -270,7 +278,7 @@ const ThemedApp = () => {
             <Route
               path="dns"
               element={
-                <CapabilityRoute cap="dns_enabled" fallback="/jabali-admin/dashboard">
+                <CapabilityRoute cap="dns_enabled" fallback="/yaseir-admin/dashboard">
                   <Outlet />
                 </CapabilityRoute>
               }
@@ -288,7 +296,7 @@ const ThemedApp = () => {
             <Route
               path="mail"
               element={
-                <CapabilityRoute cap="mail_enabled" fallback="/jabali-admin/dashboard">
+                <CapabilityRoute cap="mail_enabled" fallback="/yaseir-admin/dashboard">
                   <AdminMailPage />
                 </CapabilityRoute>
               }
@@ -297,7 +305,7 @@ const ThemedApp = () => {
             <Route
               path="docker-apps"
               element={
-                <CapabilityRoute cap="docker_marketplace_enabled" fallback="/jabali-admin/dashboard">
+                <CapabilityRoute cap="docker_marketplace_enabled" fallback="/yaseir-admin/dashboard">
                   <AdminDockerAppsPage />
                 </CapabilityRoute>
               }
@@ -307,13 +315,13 @@ const ThemedApp = () => {
             <Route path="cron" element={<AdminCronList />} />
             <Route path="ips">
               <Route index element={<AdminIPList />} />
-              <Route path="create" element={<Navigate to="/jabali-admin/ips" replace />} />
-              <Route path="edit/:id" element={<Navigate to="/jabali-admin/ips" replace />} />
+              <Route path="create" element={<Navigate to="/yaseir-admin/ips" replace />} />
+              <Route path="edit/:id" element={<Navigate to="/yaseir-admin/ips" replace />} />
             </Route>
             <Route
               path="security"
               element={
-                <CapabilityRoute cap="security_enabled" fallback="/jabali-admin/dashboard">
+                <CapabilityRoute cap="security_enabled" fallback="/yaseir-admin/dashboard">
                   <AdminSecurityPage />
                 </CapabilityRoute>
               }
@@ -322,7 +330,7 @@ const ThemedApp = () => {
             <Route path="mail/deliverability" element={<MailDeliverabilityPage />} />
             <Route path="mail/throttles" element={<MailThrottlesPage />} />
             <Route path="terminal" element={<AdminTerminal />} />
-            <Route path="dnssec" element={<Navigate to="/jabali-admin/dns" replace />} />
+            <Route path="dnssec" element={<Navigate to="/yaseir-admin/dns" replace />} />
             <Route path="updates" element={<SystemUpdatesPage />} />
             <Route path="support" element={<SupportPage />} />
             <Route path="automation" element={<AdminAutomationTokensPage />} />
@@ -336,7 +344,7 @@ const ThemedApp = () => {
             {/* Admin profile — same MyProfile component as user shell.
                 The header dropdown's "Profile" item routes here for
                 admins; without this route RequireUser would bounce
-                them back to /jabali-admin and the click did nothing.
+                them back to /yaseir-admin and the click did nothing.
                 MyProfile is shell-agnostic: it hosts the Kratos
                 settings flow inline (password / TOTP / recovery
                 codes) which works for any authenticated session. */}
@@ -345,7 +353,7 @@ const ThemedApp = () => {
             <Route
               path="api-tokens"
               element={
-                <CapabilityRoute cap="api_enabled" fallback="/jabali-admin/dashboard">
+                <CapabilityRoute cap="api_enabled" fallback="/yaseir-admin/dashboard">
                   <UserAPITokensPage />
                 </CapabilityRoute>
               }
@@ -354,7 +362,7 @@ const ThemedApp = () => {
 
           {/* ---------------- user shell ----------------- */}
           <Route
-            path="/jabali-panel"
+            path="/yaseir-panel"
             element={
               <RequireUser>
                 <UserLayout />
@@ -386,7 +394,7 @@ const ThemedApp = () => {
             <Route
               path="dns"
               element={
-                <CapabilityRoute cap="dns_enabled" fallback="/jabali-panel/dashboard">
+                <CapabilityRoute cap="dns_enabled" fallback="/yaseir-panel/dashboard">
                   <Outlet />
                 </CapabilityRoute>
               }
@@ -395,17 +403,17 @@ const ThemedApp = () => {
               <Route path=":id" element={<DNSRecordsPage />} />
             </Route>
             <Route path="ssl" element={<UserSSLManagerPage />} />
-            <Route path="dnssec" element={<Navigate to="/jabali-panel/dns" replace />} />
+            <Route path="dnssec" element={<Navigate to="/yaseir-panel/dns" replace />} />
             <Route path="php-settings" element={<UserPHPSettingsPage />} />
             <Route path="files" element={<FileManagerPage />} />
             <Route path="disk-usage" element={<DiskUsagePage />} />
             <Route path="logs" element={<UserLogsPage />} />
-            <Route path="activity" element={<Navigate to="/jabali-panel/logs?tab=activity" replace />} />
+            <Route path="activity" element={<Navigate to="/yaseir-panel/logs?tab=activity" replace />} />
             <Route path="applications" element={<UserApplicationList />} />
             <Route
               path="python-apps"
               element={
-                <CapabilityRoute cap={["python_apps_enabled", "node_apps_enabled"]} fallback="/jabali-panel/dashboard">
+                <CapabilityRoute cap={["python_apps_enabled", "node_apps_enabled"]} fallback="/yaseir-panel/dashboard">
                   <PythonAppsPage />
                 </CapabilityRoute>
               }
@@ -413,7 +421,7 @@ const ThemedApp = () => {
             <Route
               path="docker-apps"
               element={
-                <CapabilityRoute cap="docker_apps_user_enabled" fallback="/jabali-panel/dashboard">
+                <CapabilityRoute cap="docker_apps_user_enabled" fallback="/yaseir-panel/dashboard">
                   <UserDockerAppsPage />
                 </CapabilityRoute>
               }
@@ -422,7 +430,7 @@ const ThemedApp = () => {
             <Route
               path="ftp-accounts"
               element={
-                <CapabilityRoute cap="ftp_accounts_enabled" fallback="/jabali-panel/dashboard">
+                <CapabilityRoute cap="ftp_accounts_enabled" fallback="/yaseir-panel/dashboard">
                   <UserFtpAccountsPage />
                 </CapabilityRoute>
               }
@@ -430,7 +438,7 @@ const ThemedApp = () => {
             <Route
               path="api-tokens"
               element={
-                <CapabilityRoute cap="api_enabled" fallback="/jabali-panel/dashboard">
+                <CapabilityRoute cap="api_enabled" fallback="/yaseir-panel/dashboard">
                   <UserAPITokensPage />
                 </CapabilityRoute>
               }
@@ -441,14 +449,14 @@ const ThemedApp = () => {
             <Route path="backups" element={<UserBackupsPage />} />
             {/* GH #1387: the flat Mail page is retired — Mail now lands on the
                 per-domain Mail Domains list; old mail/:tab links redirect there. */}
-            <Route path="mail" element={<Navigate to="/jabali-panel/mail-domains" replace />} />
-            <Route path="mail/:tab" element={<Navigate to="/jabali-panel/mail-domains" replace />} />
+            <Route path="mail" element={<Navigate to="/yaseir-panel/mail-domains" replace />} />
+            <Route path="mail/:tab" element={<Navigate to="/yaseir-panel/mail-domains" replace />} />
             {/* GH #1387 foundation slice — reachable route; sidebar/menu wiring
                 is left to the operator's mail restructure (Mail → Mail Domains). */}
             <Route
               path="mail-domains"
               element={
-                <CapabilityRoute cap="mail_enabled" fallback="/jabali-panel/dashboard">
+                <CapabilityRoute cap="mail_enabled" fallback="/yaseir-panel/dashboard">
                   <MailDomainsPage />
                 </CapabilityRoute>
               }
@@ -458,7 +466,7 @@ const ThemedApp = () => {
             <Route
               path="mail-domains/:domainId"
               element={
-                <CapabilityRoute cap="mail_enabled" fallback="/jabali-panel/dashboard">
+                <CapabilityRoute cap="mail_enabled" fallback="/yaseir-panel/dashboard">
                   <MailDomainPage />
                 </CapabilityRoute>
               }
@@ -466,12 +474,12 @@ const ThemedApp = () => {
             <Route
               path="mail-domains/:domainId/:tab"
               element={
-                <CapabilityRoute cap="mail_enabled" fallback="/jabali-panel/dashboard">
+                <CapabilityRoute cap="mail_enabled" fallback="/yaseir-panel/dashboard">
                   <MailDomainPage />
                 </CapabilityRoute>
               }
             />
-            <Route path="mailboxes" element={<Navigate to="/jabali-panel/mail-domains" replace />} />
+            <Route path="mailboxes" element={<Navigate to="/yaseir-panel/mail-domains" replace />} />
           </Route>
 
           {/* ---------------- public ---------------- */}

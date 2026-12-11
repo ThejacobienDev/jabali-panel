@@ -27,7 +27,7 @@ export const DatabaseCreate = () => {
     try {
       await createMutation.mutateAsync(values);
       feedback.message.success("Database created");
-      navigate("/jabali-admin/databases");
+      navigate("/yaseir-admin/databases");
     } catch (err: unknown) {
       const msg =
         err instanceof Error ? err.message : "Failed to create database";

@@ -86,7 +86,7 @@ export const PHPPoolEdit = () => {
     try {
       await updateMutation.mutateAsync({ id, input: values });
       feedback.message.success("Pool updated");
-      navigate("/jabali-admin/php-pools");
+      navigate("/yaseir-admin/php-pools");
     } catch (err: unknown) {
       const msg =
         err instanceof Error ? err.message : "Failed to update pool";
