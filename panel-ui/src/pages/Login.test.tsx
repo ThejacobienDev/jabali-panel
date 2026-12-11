@@ -360,7 +360,7 @@ describe("LoginPage", () => {
       renderLogin();
 
       await waitFor(() => {
-        expect(screen.getByText(/no Jabali Panel account/i)).toBeInTheDocument();
+        expect(screen.getByText(/no Yaseir Panel account/i)).toBeInTheDocument();
       });
       expect(screen.queryByText(/could not start the sign-in flow/i)).toBeNull();
 
@@ -408,10 +408,10 @@ describe("LoginPage branding", () => {
     expect(screen.getByAltText("Acme").getAttribute("src")).toMatch(/^\/api\/v1\/branding\/logo\/(light|dark)$/);
   });
 
-  it("keeps Jabali Panel and its logo when nothing is branded", async () => {
+  it("shows Yaseir branding when no custom logo is uploaded", async () => {
     stubBranding({ panel_brand_text: "", has_logo_light: false, has_logo_dark: false, panel_hostname: "" });
     renderLogin();
-    expect(await screen.findByRole("heading", { name: "Jabali Panel" })).toBeInTheDocument();
-    expect(screen.getByAltText("Jabali Panel").getAttribute("src")).toMatch(/^\/images\/jabali_logo(_dark)?\.svg$/);
+    expect(await screen.findByRole("heading", { name: "Welcome" })).toBeInTheDocument();
+    expect(screen.getByAltText("Yaseir Cloud").getAttribute("src")).toContain("yaseir-cloud-logo-en.svg");
   });
 });

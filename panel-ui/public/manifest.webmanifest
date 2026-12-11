@@ -1,7 +1,7 @@
 {
-  "name": "Jabali Panel",
-  "short_name": "Jabali",
-  "description": "Jabali hosting control panel",
+  "name": "Yaseir Panel",
+  "short_name": "Yaseir",
+  "description": "Yaseir hosting control panel",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
@@ -10,13 +10,13 @@
   "theme_color": "#1677ff",
   "icons": [
     {
-      "src": "/icons/pwa-192.png",
+      "src": "/icons/yaseir-install-192.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any maskable"
     },
     {
-      "src": "/icons/pwa-512.png",
+      "src": "/icons/yaseir-install-512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any maskable"

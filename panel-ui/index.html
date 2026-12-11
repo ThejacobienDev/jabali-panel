@@ -4,16 +4,20 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="robots" content="noindex" />
-    <title>Jabali Panel</title>
-    <link rel="manifest" href="/manifest.webmanifest" />
+    <title>Yaseir Panel</title>
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="يسير كلاود | لوحة التحكم" />
+    <meta property="og:description" content="لوحة إدارة المواقع وخدمات الاستضافة في يسير كلاود." />
+    <meta property="og:image" content="/icons/yaseir-install-512.png" />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="512" />
+    <meta property="og:image:height" content="512" />
+    <meta property="og:image:alt" content="شعار سحابة يسير كلاود الأزرق" />
+    <link rel="manifest" href="/manifest.webmanifest?v=yaseir-cloud" />
     <meta name="theme-color" content="#1677ff" />
-    <!-- Browsers request /favicon.ico unprompted when no icon is declared, so
-         without these every page load logged two 404s in the console — the
-         first thing an operator sees on a brand-new panel. Point at the PWA
-         icons that already ship rather than adding another asset. -->
-    <link rel="icon" type="image/png" sizes="192x192" href="/icons/pwa-192.png" />
-    <link rel="icon" type="image/png" sizes="512x512" href="/icons/pwa-512.png" />
-    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48 64x64" />
+    <link rel="icon" type="image/svg+xml" href="/yaseir-favicon.svg" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/icons/yaseir-install-180.png" />
     <style>
       html, body { margin: 0; padding: 0; }
       body[data-theme="dark"] { background: #000; }

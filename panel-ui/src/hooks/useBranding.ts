@@ -54,23 +54,23 @@ export function useBranding() {
     | "large";
   const d = query.data;
   const colors: Record<string, string> = {
-    panel_primary_color: d?.panel_primary_color ?? "",
-    panel_accent_color: d?.panel_accent_color ?? "",
-    panel_success_color: d?.panel_success_color ?? "",
+    panel_primary_color: d?.panel_primary_color || "#0953de",
+    panel_accent_color: d?.panel_accent_color || "#0953de",
+    panel_success_color: d?.panel_success_color || "#12716b",
     panel_warning_color: d?.panel_warning_color ?? "",
-    panel_error_color: d?.panel_error_color ?? "",
+    panel_error_color: d?.panel_error_color || "#b84c3d",
     panel_info_color: d?.panel_info_color ?? "",
     panel_link_color: d?.panel_link_color ?? "",
   };
   const chrome: Record<string, string> = {
-    panel_light_topbar_color: d?.panel_light_topbar_color ?? "",
-    panel_dark_topbar_color: d?.panel_dark_topbar_color ?? "",
-    panel_light_bg_color: d?.panel_light_bg_color ?? "",
-    panel_dark_bg_color: d?.panel_dark_bg_color ?? "",
-    panel_light_container_color: d?.panel_light_container_color ?? "",
-    panel_dark_container_color: d?.panel_dark_container_color ?? "",
-    panel_light_text_color: d?.panel_light_text_color ?? "",
-    panel_dark_text_color: d?.panel_dark_text_color ?? "",
+    panel_light_topbar_color: d?.panel_light_topbar_color || "#ffffff",
+    panel_dark_topbar_color: d?.panel_dark_topbar_color || "#191d27",
+    panel_light_bg_color: d?.panel_light_bg_color || "#f6f7f9",
+    panel_dark_bg_color: d?.panel_dark_bg_color || "#101219",
+    panel_light_container_color: d?.panel_light_container_color || "#ffffff",
+    panel_dark_container_color: d?.panel_dark_container_color || "#191d27",
+    panel_light_text_color: d?.panel_light_text_color || "#101219",
+    panel_dark_text_color: d?.panel_dark_text_color || "#f6f7f9",
   };
   const hasLogoLight = d?.has_logo_light ?? false;
   const hasLogoDark = d?.has_logo_dark ?? false;
