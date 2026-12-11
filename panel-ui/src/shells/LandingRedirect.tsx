@@ -9,7 +9,7 @@
 // whoami is in flight — matches RequireAuth's R3 mitigation from
 // ADR-0037 so cold loads don't briefly show /login before redirect.
 import { Navigate } from "react-router";
-import { Spin } from "antd";
+import { PageLoader } from "../components/PageLoader";
 
 import { useAuth } from "../auth/AuthContext";
 
@@ -17,18 +17,7 @@ export function LandingRedirect() {
   const { user, isLoading } = useAuth();
 
   if (isLoading) {
-    return (
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          minHeight: "100vh",
-        }}
-      >
-        <Spin size="large" />
-      </div>
-    );
+    return <PageLoader />;
   }
 
   if (!user) return <Navigate to="/login" replace />;

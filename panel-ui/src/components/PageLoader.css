@@ -1,0 +1,17 @@
+.yaseir-page-loader {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: grid;
+  place-items: center;
+  background: #fff;
+}
+
+.yaseir-page-loader img {
+  width: min(210px, 52vw);
+  height: auto;
+}
+
+[data-theme="dark"] .yaseir-page-loader {
+  background: #0b1220;
+}

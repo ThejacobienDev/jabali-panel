@@ -7,7 +7,7 @@
 // Unauthenticated visitors go to /login (same as RequireAuth).
 import type { ReactNode } from "react";
 import { Navigate } from "react-router";
-import { Spin } from "antd";
+import { PageLoader } from "../components/PageLoader";
 
 import { useAuth } from "./AuthContext";
 
@@ -17,18 +17,7 @@ export const RequireUser = ({ children }: { children: ReactNode }) => {
   const { user, isAdmin, isLoading } = useAuth();
 
   if (isLoading) {
-    return (
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          minHeight: "100vh",
-        }}
-      >
-        <Spin size="large" />
-      </div>
-    );
+    return <PageLoader />;
   }
 
   if (!user) {

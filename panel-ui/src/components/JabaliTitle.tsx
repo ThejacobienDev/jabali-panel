@@ -29,7 +29,7 @@ export function JabaliTitle({
   const src = logoURL(variant, variant === "dark" ? hasLogoDark : hasLogoLight);
   const label = text ?? (brandText || "Yaseir");
 
-  if (!collapsed && !hasLogoLight && !hasLogoDark && isYaseirBrand(label)) {
+  if (!collapsed && isYaseirBrand(label)) {
     return (
       <div style={{ minWidth: 0, ...(mode === "dark" && { borderRadius: 6, background: "#fff", padding: "4px 6px" }) }}>
         <YaseirCloudLogo height={showWordmark ? 36 : 24} />

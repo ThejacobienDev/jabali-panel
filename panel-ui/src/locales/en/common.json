@@ -5,8 +5,8 @@
       "dashboard_desc": "Server overview and quick stats",
       "users": "Users",
       "users_desc": "Manage panel users, sessions, and impersonation",
-      "domains": "Web Domains",
-      "domains_desc": "All web domains across every user",
+      "domains": "Websites",
+      "domains_desc": "All websites across every user",
       "databases": "Databases",
       "databases_desc": "Browse all databases and reassign their owner",
       "mail": "Mail",
@@ -58,7 +58,7 @@
     },
     "user": {
       "dashboard": "Dashboard",
-      "domains": "Web Domains",
+      "domains": "Websites",
       "mail": "Mail",
       "applications": "Applications",
       "python-apps": "Python Apps",
@@ -122,7 +122,7 @@
   "dashboard": {
     "stats": {
       "users": "Total Users",
-      "domains": "Active Web Domains",
+      "domains": "Active Websites",
       "mailboxes": "Mailboxes",
       "applications": "Applications"
     },
@@ -137,12 +137,12 @@
     "view_server_status": "View server status →",
     "view_all": "View all",
     "recent_users": "Recent Users",
-    "recent_domains": "Recent Web Domains",
+    "recent_domains": "Recent Websites",
     "recent_apps": "Recent Applications",
     "packages": "Hosting Packages",
     "empty": {
       "users": "No users yet",
-      "domains": "No web domains yet",
+      "domains": "No websites yet",
       "apps": "No applications yet",
       "packages": "No packages yet",
       "databases": "No databases yet"
@@ -270,7 +270,7 @@
       "actions": "Actions"
     },
     "res": {
-      "domains": "Web Domains",
+      "domains": "Websites",
       "mailboxes": "Mailboxes",
       "databases": "Databases",
       "docker": "Docker apps",
@@ -1552,12 +1552,21 @@
   "userdashboard": {
     "applications": "Applications",
     "databases": "Databases",
-    "domains": "Web Domains",
+    "domains": "Websites",
     "mailboxes": "Mailboxes",
     "recent_applications": "Recent Applications",
     "recent_databases": "Recent Databases",
-    "recent_domains": "Recent Web Domains",
-    "recent_mailboxes": "Recent Mailboxes"
+    "recent_domains": "Recent Websites",
+    "recent_mailboxes": "Recent Mailboxes",
+    "view_all": "View all",
+    "column_domain": "Domain",
+    "column_address": "Address",
+    "column_type": "Type",
+    "column_name": "Name",
+    "no_domains": "No domains yet",
+    "no_mailboxes": "No mailboxes yet",
+    "no_applications": "No applications yet",
+    "no_databases": "No databases yet"
   },
   "accountactivity": {
     "result": "Result",
@@ -2005,7 +2014,8 @@
   },
   "jabalifooter": {
     "source_code": "Source code",
-    "translate": "Translate Jabali into your language"
+    "translate": "Translate Jabali into your language",
+    "yaseir_credit": "Developed and operated by Yaseir"
   },
   "notificationbell": {
     "clear": "Clear",
@@ -2098,5 +2108,24 @@
     "close": "Close",
     "hide_details": "Hide details",
     "show_details": "Show details"
-  }
+  },
+  "userusage": {
+    "title": "System Health",
+    "disk": "Disk",
+    "memory": "Memory",
+    "cpu": "CPU quota",
+    "processes": "Processes",
+    "read_speed": "I/O read",
+    "write_speed": "I/O write",
+    "unlimited": "Unlimited",
+    "cores": "{{value}} cores",
+    "limit": "Limit {{value}}",
+    "disk_snapshot": "Home usage measured {{date}}",
+    "unavailable": "Usage data is currently unavailable."
+  },
+  "impersonation": {
+    "viewing": "Viewing as {{username}} — acting on this user's behalf. Every action is logged.",
+    "exit": "Exit"
+  },
+  "pageLoading": "Loading"
 }
