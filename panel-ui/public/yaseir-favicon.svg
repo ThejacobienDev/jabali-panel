@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg id="Layer_1" data-name="Layer 1" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1063.3 639.44">
+  <defs>
+    <style>
+      .cls-1 {
+        fill: url(#radial-gradient);
+      }
+
+      .cls-2 {
+        fill: url(#radial-gradient-3);
+      }
+
+      .cls-3 {
+        fill: url(#radial-gradient-2);
+      }
+
+      .cls-4 {
+        fill: url(#radial-gradient-4);
+      }
+    </style>
+    <radialGradient id="radial-gradient" cx="706.16" cy="634.98" fx="706.16" fy="634.98" r="1319.19" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#0953de"/>
+      <stop offset=".5" stop-color="#00c7fc"/>
+    </radialGradient>
+    <radialGradient id="radial-gradient-2" cx="410.76" cy="643.33" fx="410.76" fy="643.33" r="802.4" xlink:href="#radial-gradient"/>
+    <radialGradient id="radial-gradient-3" cx="287.43" cy="454.74" fx="287.43" fy="454.74" r="498.34" xlink:href="#radial-gradient"/>
+    <radialGradient id="radial-gradient-4" cx="405.76" fx="405.76" r="1276.31" xlink:href="#radial-gradient"/>
+  </defs>
+  <path class="cls-1" d="M891.75,337.64c0,97.62-41.91,185.43-108.74,246.45-22.22,20.29-47.2,37.61-74.31,51.36h-301.16c-76.49-38.75-136.02-106.1-164.57-188-10.68-30.69-17.03-63.42-18.26-97.45-.15-4.1-.22-8.23-.22-12.36,0-30.92,4.2-60.85,12.09-89.27C275.59,107.45,404.77,4,558.12,4c134.49,0,250.4,79.58,303.19,194.23,19.55,42.43,30.45,89.64,30.45,139.41Z"/>
+  <path class="cls-3" d="M419.05,588.11c0,16.29-1.88,32.13-5.49,47.33H12.14c-3.61-15.2-5.49-31.04-5.49-47.33,0-113.88,92.33-206.21,206.21-206.21,11.91,0,23.6,1.01,34.97,2.97,41.49,7.07,78.79,26.57,107.85,54.54,11.69,11.22,22.07,23.8,30.84,37.52,20.59,32.08,32.52,70.24,32.52,111.19Z"/>
+  <circle class="cls-2" cx="208.85" cy="346.62" r="127.44"/>
+  <path class="cls-4" d="M1056.65,531.64c0,36.23-5.78,71.13-16.46,103.8H405.84c-10.68-32.67-16.46-67.57-16.46-103.8,0-67,19.75-129.38,53.75-181.65,57.46-88.38,155.65-147.84,267.97-151.77,3.95-.15,7.93-.22,11.91-.22,184.27,0,333.64,149.37,333.64,333.64Z"/>
+</svg>

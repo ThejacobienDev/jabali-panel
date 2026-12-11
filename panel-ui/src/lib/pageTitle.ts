@@ -1,6 +1,6 @@
-// GH #1604 (johnnyq): the browser tab title was the static "Jabali Panel" from
+// GH #1604 (johnnyq): the browser tab title was the static "Yaseir Panel" from
 // index.html, so an operator running several instances could not tell tabs
-// apart. Prefix the address-bar host — "<hostname> | Jabali Panel" — so each
+// apart. Prefix the address-bar host — "<hostname> | Yaseir Panel" — so each
 // instance's tab is identifiable at a glance. The host comes from
 // window.location, not server settings, so it is correct before login and
 // reflects exactly the address the tab was opened on (an IP shows as the IP).
@@ -12,7 +12,7 @@
 // (useApplyBrandingToTitle) — so the branding hook can no longer overwrite the
 // host away, which is what silently defeated #1604 before this.
 
-const DEFAULT_SUFFIX = "Jabali Panel";
+const DEFAULT_SUFFIX = "Yaseir Panel";
 
 /**
  * buildPageTitle returns the document title for a given address-bar host and

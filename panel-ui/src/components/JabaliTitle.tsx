@@ -4,6 +4,7 @@
 // current sider background. Operator branding (M28) overrides both the
 // logo source and the wordmark text via useBranding; empty brand text
 // falls back to "Jabali".
+import { YaseirCloudLogo, isYaseirBrand } from "./YaseirCloudLogo";
 import { Typography } from "antd";
 import { useThemeMode } from "../theme/ThemeModeContext";
 import { logoURL, useBranding } from "../hooks/useBranding";
@@ -26,18 +27,26 @@ export function JabaliTitle({
   const { brandText, hasLogoLight, hasLogoDark } = useBranding();
   const variant: "light" | "dark" = mode === "dark" ? "dark" : "light";
   const src = logoURL(variant, variant === "dark" ? hasLogoDark : hasLogoLight);
-  const label = text ?? brandText ?? "Jabali";
+  const label = text ?? (brandText || "Yaseir");
+
+  if (!collapsed && !hasLogoLight && !hasLogoDark && isYaseirBrand(label)) {
+    return (
+      <div style={{ minWidth: 0, ...(mode === "dark" && { borderRadius: 6, background: "#fff", padding: "4px 6px" }) }}>
+        <YaseirCloudLogo height={showWordmark ? 36 : 24} />
+      </div>
+    );
+  }
 
   return (
     <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
       <img
         src={src}
-        alt={label || "Jabali"}
+        alt={label || "Yaseir"}
         style={{ height: 32, width: "auto", flexShrink: 0 }}
       />
       {!collapsed && showWordmark && (
         <Typography.Title level={2} style={{ margin: 0 }}>
-          {label || "Jabali"}
+          {label || "Yaseir"}
         </Typography.Title>
       )}
     </div>
