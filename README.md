@@ -11,6 +11,8 @@
 
 # Jabali Panel
 
+For the Yaseir-customized branch, see the [Yaseir installation and update guide](docs/yaseir-install.md).
+
 **A modern hosting control panel for WordPress and PHP hosting, built with Go and React.**
 
 <p>
