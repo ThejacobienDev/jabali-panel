@@ -1,7 +1,7 @@
 // CapabilityRoute — route guard for opt-in features (gap-audit #1). Wraps a
 // page element; while the capability check is in flight it shows a spinner,
 // renders the page when the flag is on, and redirects to the shell dashboard
-// when off. Without this, a direct deep-link to e.g. /jabali-panel/python-apps
+// when off. Without this, a direct deep-link to e.g. /yaseir-panel/python-apps
 // rendered the page and immediately hit a backend 403 (broken-looking screen)
 // even though the sidebar correctly hid the entry.
 //

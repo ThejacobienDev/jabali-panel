@@ -79,7 +79,7 @@ const renderDomainCell = (record: Domain, audience: DomainInventoryAudience) => 
       <GlobalOutlined />
       {audience.kind === "tenant" ? (
         <>
-          <Link to={`/jabali-panel/domains/${record.id}`}>{record.name}</Link>
+          <Link to={`/yaseir-panel/domains/${record.id}`}>{record.name}</Link>
           <Typography.Link
             href={`https://${record.name}/`}
             target="_blank"

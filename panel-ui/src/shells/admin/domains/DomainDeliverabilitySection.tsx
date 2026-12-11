@@ -3,7 +3,7 @@
 // with ?domain=<name> to narrow DMARC + TLS-RPT counts to one domain.
 // RBL stays server-wide (the IP is shared across all hosted domains)
 // so it's omitted from the per-domain view; the operator sees it on
-// the server-wide /jabali-admin/mail/deliverability page.
+// the server-wide /yaseir-admin/mail/deliverability page.
 import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
 import { Alert, Card, Descriptions, Progress, Skeleton, Tag, Typography } from "antd";
@@ -91,7 +91,7 @@ export const DomainDeliverabilitySection = ({ domainName }: Props) => {
       </Descriptions>
       <Typography.Text type="secondary" style={{ fontSize: 11, display: "block", marginTop: 8 }}>
         Server-wide RBL listings are tracked separately at{" "}
-        <a href="/jabali-admin/mail/deliverability">/jabali-admin/mail/deliverability</a>.
+        <a href="/yaseir-admin/mail/deliverability">/yaseir-admin/mail/deliverability</a>.
       </Typography.Text>
     </Card>
   );

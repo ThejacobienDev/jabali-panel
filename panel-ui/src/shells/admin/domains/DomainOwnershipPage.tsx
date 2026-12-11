@@ -68,7 +68,7 @@ export const DomainOwnershipPage = () => {
   const [busy, setBusy] = useState<string | null>(null);
 
   useSetBreadcrumbs([
-    { title: "Web Domains", href: "/jabali-admin/domains" },
+    { title: "Web Domains", href: "/yaseir-admin/domains" },
     { title: "Ownership proof" },
   ]);
 
@@ -204,7 +204,7 @@ export const DomainOwnershipPage = () => {
             <Table.Column<PendingDomain>
               title="Domain"
               dataIndex="name"
-              render={(name: string, row) => <Link to={`/jabali-admin/domains/edit/${row.id}`}>{name}</Link>}
+              render={(name: string, row) => <Link to={`/yaseir-admin/domains/edit/${row.id}`}>{name}</Link>}
             />
             <Table.Column<PendingDomain> title="Owner" render={(_, row) => ownerCell(row.user_id, row.username)} />
             <Table.Column<PendingDomain>
@@ -262,7 +262,7 @@ export const DomainOwnershipPage = () => {
             <Table.Column<PendingAlias> title="Alias" dataIndex="hostname" />
             <Table.Column<PendingAlias>
               title="Domain"
-              render={(_, row) => <Link to={`/jabali-admin/domains/edit/${row.domain_id}`}>{row.domain_name}</Link>}
+              render={(_, row) => <Link to={`/yaseir-admin/domains/edit/${row.domain_id}`}>{row.domain_name}</Link>}
             />
             <Table.Column<PendingAlias> title="Owner" render={(_, row) => ownerCell(row.user_id, row.username)} />
             <Table.Column<PendingAlias>

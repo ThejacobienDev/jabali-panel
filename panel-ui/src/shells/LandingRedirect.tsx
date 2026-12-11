@@ -23,7 +23,7 @@ export function LandingRedirect() {
   if (!user) return <Navigate to="/login" replace />;
   return (
     <Navigate
-      to={user.isAdmin ? "/jabali-admin" : "/jabali-panel"}
+      to={user.isAdmin ? "/yaseir-admin" : "/yaseir-panel"}
       replace
     />
   );

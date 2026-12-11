@@ -46,8 +46,8 @@ const STATUS: Record<AdminSystemJob["status"], { color: string; label: string }>
 };
 
 const MANAGED_BY: Record<NonNullable<AdminSystemJob["managed_by"]>, { label: string; path: string }> = {
-  updates: { label: "Open Updates", path: "/jabali-admin/updates" },
-  backups: { label: "Open Backups", path: "/jabali-admin/backups" },
+  updates: { label: "Open Updates", path: "/yaseir-admin/updates" },
+  backups: { label: "Open Backups", path: "/yaseir-admin/backups" },
 };
 
 const RESULT_COLOR: Record<string, string> = { success: "green", failed: "red" };

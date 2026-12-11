@@ -25,12 +25,12 @@ export const DNSZonesOverviewPage = () => {
 
   const audience: DnsZoneInventoryAudience = {
     showOwner: true,
-    manageRoute: (id) => `/jabali-admin/dns/${encodeURIComponent(id)}`,
+    manageRoute: (id) => `/yaseir-admin/dns/${encodeURIComponent(id)}`,
     renderEmpty: () => (
       <EmptyWithCTA
         description={t("dnszonesoverviewpage.no_dns_zones_yet_create_a_domain_to_manage_i")}
         ctaLabel="Create domain"
-        onCta={() => navigate("/jabali-admin/domains/create")}
+        onCta={() => navigate("/yaseir-admin/domains/create")}
       />
     ),
     dnssecNote:

@@ -1,5 +1,5 @@
 // UserDomainDrawer — tenant Add-domain Drawer (replaces the
-// /jabali-panel/domains/create page route).
+// /yaseir-panel/domains/create page route).
 import { useTranslation } from "react-i18next";
 import {
   Button,

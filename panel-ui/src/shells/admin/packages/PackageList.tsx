@@ -77,7 +77,7 @@ export const PackageList = () => {
         </Typography.Title>
         <Button
           type="primary"
-          onClick={() => navigate("/jabali-admin/packages/create")}
+          onClick={() => navigate("/yaseir-admin/packages/create")}
         >
           Create
         </Button>
@@ -102,7 +102,7 @@ export const PackageList = () => {
               <EmptyWithCTA
                 description={t("packagelist.no_hosting_packages_yet")}
                 ctaLabel="Create package"
-                onCta={() => navigate("/jabali-admin/packages/create")}
+                onCta={() => navigate("/yaseir-admin/packages/create")}
               />
             ),
           }}
@@ -203,7 +203,7 @@ export const PackageList = () => {
             render={(_: unknown, r: Package) => (
               <RowActions
                 actions={[
-                  { key: "edit", label: "Edit", icon: <EditOutlined />, onClick: () => navigate(`/jabali-admin/packages/edit/${r.id}`) },
+                  { key: "edit", label: "Edit", icon: <EditOutlined />, onClick: () => navigate(`/yaseir-admin/packages/edit/${r.id}`) },
                   {
                     key: "delete",
                     label: "Delete",

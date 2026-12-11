@@ -66,7 +66,7 @@ apiClient.interceptors.response.use(
         // ignore
       }
       if (typeof window !== "undefined") {
-        window.location.assign("/jabali-admin");
+        window.location.assign("/yaseir-admin");
       }
     }
 

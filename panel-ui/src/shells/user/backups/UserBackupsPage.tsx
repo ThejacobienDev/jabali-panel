@@ -1,5 +1,5 @@
 // User-shell Backups page — lifts the MyProfileBackupCard into its
-// own first-class /jabali-panel/backups route. Operator/tenant
+// own first-class /yaseir-panel/backups route. Operator/tenant
 // requested the card sit alongside Files / DNS / SSL in the
 // sidebar instead of being buried inside the Profile page.
 import { Typography } from "antd";

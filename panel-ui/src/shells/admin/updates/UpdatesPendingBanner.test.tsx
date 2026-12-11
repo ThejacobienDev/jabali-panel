@@ -75,7 +75,7 @@ describe("UpdatesPendingBanner (JAB-221)", () => {
     // templates rewriting a fixed config back to the broken version — is the
     // part an operator cannot infer, so it must be on screen.
     expect(screen.getByText(/gets undone on the next render/i)).toBeInTheDocument();
-    expect(screen.getByRole("link")).toHaveAttribute("href", "/jabali-admin/updates");
+    expect(screen.getByRole("link")).toHaveAttribute("href", "/yaseir-admin/updates");
   });
 
   it("uses singular wording for a single commit", () => {
@@ -108,7 +108,7 @@ describe("UpdatesPendingBanner (JAB-221)", () => {
     renderBanner();
     expect(screen.getByText(/7 commits behind/i)).toBeInTheDocument();
     expect(screen.queryByText(/gets undone on the next render/i)).not.toBeInTheDocument();
-    expect(screen.getByRole("link")).toHaveAttribute("href", "/jabali-admin/updates");
+    expect(screen.getByRole("link")).toHaveAttribute("href", "/yaseir-admin/updates");
   });
 
   it("opens again when auto-update is switched off", () => {

@@ -95,7 +95,7 @@ export const DomainCreate = () => {
           content: `Run the app on 127.0.0.1:${created.reverse_proxy_port}. The panel proxies ${values.name} to that port and keeps the vhost in sync across TLS renewals.`,
         });
       }
-      navigate("/jabali-admin/domains");
+      navigate("/yaseir-admin/domains");
     } catch (err: unknown) {
       const msg =
         err instanceof Error ? err.message : "Failed to create domain";

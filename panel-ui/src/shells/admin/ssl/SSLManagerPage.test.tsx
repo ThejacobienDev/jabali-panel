@@ -68,14 +68,14 @@ afterEach(() => cleanup());
 
 describe("SSL Manager → Panel SSL tab (GH #2166)", () => {
   it("?tab=panel opens Panel SSL, and the SYSTEM band is gone", async () => {
-    renderAt("/jabali-admin/ssl?tab=panel");
+    renderAt("/yaseir-admin/ssl?tab=panel");
     expect(await screen.findByText("Use Let's Encrypt for the panel")).toBeInTheDocument();
     expect(selectedTab()).toBe("Panel SSL");
     expect(screen.queryByText("SYSTEM")).not.toBeInTheDocument();
   });
 
   it("opens on the domains table, and the Panel SSL tab is kept in the URL", async () => {
-    renderAt("/jabali-admin/ssl");
+    renderAt("/yaseir-admin/ssl");
     expect(await screen.findByText("domain table: all")).toBeInTheDocument();
     expect(selectedTab()).toBe("Domain Certificates");
     // Panel certs are only on their tab now.
@@ -86,7 +86,7 @@ describe("SSL Manager → Panel SSL tab (GH #2166)", () => {
   });
 
   it("a summary tile filters the domains table and opens it", async () => {
-    renderAt("/jabali-admin/ssl?tab=panel");
+    renderAt("/yaseir-admin/ssl?tab=panel");
     await screen.findByText("Use Let's Encrypt for the panel");
     fireEvent.click(screen.getByRole("button", { name: /Issued/ }));
     expect(await screen.findByText("domain table: issued")).toBeInTheDocument();

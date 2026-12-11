@@ -67,7 +67,7 @@ beforeEach(() => {
   get.mockReset();
   get.mockResolvedValue({ data: SPEC });
   setWidth(1280);
-  window.history.replaceState(null, "", "/jabali-admin/api-docs");
+  window.history.replaceState(null, "", "/yaseir-admin/api-docs");
 });
 
 afterEach(() => {
@@ -98,7 +98,7 @@ describe("APIDocsPage sections (GH #2244)", () => {
   });
 
   it("opens the section the address names", async () => {
-    window.history.replaceState(null, "", "/jabali-admin/api-docs#tag-dns");
+    window.history.replaceState(null, "", "/yaseir-admin/api-docs#tag-dns");
     render(<APIDocsPage />);
     expect(await screen.findByText("/dns/zones")).toBeInTheDocument();
     expect(screen.queryByText("/backups")).not.toBeInTheDocument();

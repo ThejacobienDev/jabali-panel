@@ -27,10 +27,10 @@ interface ActiveTasksResponse {
 
 const deeplinkFor = (kind: ActiveTask["kind"]) =>
   kind === "update"
-    ? "/jabali-admin/updates"
+    ? "/yaseir-admin/updates"
     : kind === "backup"
-      ? "/jabali-admin/backups"
-      : "/jabali-admin/security";
+      ? "/yaseir-admin/backups"
+      : "/yaseir-admin/security";
 
 export function TasksIndicator() {
   const { t } = useTranslation();

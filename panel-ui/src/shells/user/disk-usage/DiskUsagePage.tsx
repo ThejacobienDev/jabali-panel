@@ -337,7 +337,7 @@ export function DiskUsagePage() {
       cat: data.files,
       cols: filesCols,
       emptyText: "No files",
-      viewAll: { label: "View all files", to: "/jabali-panel/files" },
+      viewAll: { label: "View all files", to: "/yaseir-panel/files" },
     },
     ...(mailEnabled
       ? [
@@ -350,7 +350,7 @@ export function DiskUsagePage() {
             cols: emailCols,
             emptyText: "No email usage yet",
             emptyHint: "Your mailboxes are currently empty.",
-            viewAll: { label: "View all mailboxes", to: "/jabali-panel/mail/mailboxes" },
+            viewAll: { label: "View all mailboxes", to: "/yaseir-panel/mail/mailboxes" },
           },
         ]
       : []),
@@ -362,7 +362,7 @@ export function DiskUsagePage() {
       cat: data.databases,
       cols: dbCols,
       emptyText: "No databases",
-      viewAll: { label: "View all databases", to: "/jabali-panel/databases" },
+      viewAll: { label: "View all databases", to: "/yaseir-panel/databases" },
     },
   ];
 

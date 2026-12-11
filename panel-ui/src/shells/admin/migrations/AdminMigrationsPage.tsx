@@ -256,7 +256,7 @@ export const AdminMigrationsPage = () => {
   return (
     <RowActions
       actions={[
-        { key: "view", label: "View", icon: <SwapOutlined />, onClick: () => navigate(`/jabali-admin/migrations/${r.id}`) },
+        { key: "view", label: "View", icon: <SwapOutlined />, onClick: () => navigate(`/yaseir-admin/migrations/${r.id}`) },
         {
           key: "rekick",
           label: "Re-kick",

@@ -102,7 +102,7 @@ export const DomainEdit = () => {
     try {
       await updateMutation.mutateAsync({ id, input: values });
       feedback.message.success("Domain updated");
-      navigate("/jabali-admin/domains");
+      navigate("/yaseir-admin/domains");
     } catch (err: unknown) {
       const msg =
         err instanceof Error ? err.message : "Failed to update domain";

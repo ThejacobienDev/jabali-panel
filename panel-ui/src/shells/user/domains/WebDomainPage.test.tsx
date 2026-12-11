@@ -110,8 +110,8 @@ function renderAt(path: string) {
     <QueryClientProvider client={qc}>
       <MemoryRouter initialEntries={[path]}>
         <Routes>
-          <Route path="/jabali-panel/domains/:id" element={<WebDomainPage />} />
-          <Route path="/jabali-panel/domains/:id/:tab" element={<WebDomainPage />} />
+          <Route path="/yaseir-panel/domains/:id" element={<WebDomainPage />} />
+          <Route path="/yaseir-panel/domains/:id/:tab" element={<WebDomainPage />} />
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>,
@@ -144,7 +144,7 @@ beforeEach(() => {
 
 describe("WebDomainPage (GH #1543)", () => {
   it("defaults to the Overview pane with the domain facts and the two toggles", async () => {
-    renderAt("/jabali-panel/domains/d1");
+    renderAt("/yaseir-panel/domains/d1");
     expect(await screen.findByText("Preview URL")).toBeInTheDocument();
     expect(screen.getByText("Bot-detection challenge")).toBeInTheDocument();
     // Facts: the docroot is shown home-stripped.
@@ -152,12 +152,12 @@ describe("WebDomainPage (GH #1543)", () => {
   });
 
   it("falls back to Overview for an unknown tab", async () => {
-    renderAt("/jabali-panel/domains/d1/bogus");
+    renderAt("/yaseir-panel/domains/d1/bogus");
     expect(await screen.findByText("Preview URL")).toBeInTheDocument();
   });
 
   it("renders the Index pane when :tab=index and saves the chosen priority", async () => {
-    renderAt("/jabali-panel/domains/d1/index");
+    renderAt("/yaseir-panel/domains/d1/index");
     expect(await screen.findByText("Directory Index Priority")).toBeInTheDocument();
     fireEvent.click(screen.getByText("PHP first (index.php, then index.html)"));
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -167,7 +167,7 @@ describe("WebDomainPage (GH #1543)", () => {
   });
 
   it("renders the Redirects pane when :tab=redirects and saves", async () => {
-    renderAt("/jabali-panel/domains/d1/redirects");
+    renderAt("/yaseir-panel/domains/d1/redirects");
     expect(await screen.findByText("Redirect Entire Domain")).toBeInTheDocument();
     // Whole-domain toggle starts OFF (fixture has no redirect_all_to). Saving
     // sends empty strings, not null — the GH #717 clear semantics.
@@ -185,52 +185,52 @@ describe("WebDomainPage (GH #1543)", () => {
   // Web Domain page has no DNS tab even with the DNS module on. The old
   // /domains/:id/dns URL is redirected by its own route (DomainDNSRedirect).
   it("has no DNS tab, even with the DNS module on (GH #1920)", async () => {
-    renderAt("/jabali-panel/domains/d1/overview");
+    renderAt("/yaseir-panel/domains/d1/overview");
     expect(await screen.findByText("Preview URL")).toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: "DNS" })).not.toBeInTheDocument();
   });
 
   it("renders the SSL pane when :tab=ssl (GH #1543, lxsdevcode)", async () => {
-    renderAt("/jabali-panel/domains/d1/ssl");
+    renderAt("/yaseir-panel/domains/d1/ssl");
     expect(await screen.findByText("ssl-pane:d1")).toBeInTheDocument();
   });
 
   it("renders the Logs pane when :tab=logs (GH #1543)", async () => {
-    renderAt("/jabali-panel/domains/d1/logs");
+    renderAt("/yaseir-panel/domains/d1/logs");
     expect(await screen.findByText("logs-pane:d1")).toBeInTheDocument();
   });
 
   it("renders the PHP Settings pane (panel + env card) when :tab=php-settings (GH #1543)", async () => {
-    renderAt("/jabali-panel/domains/d1/php-settings");
+    renderAt("/yaseir-panel/domains/d1/php-settings");
     expect(await screen.findByText("php-pane:d1")).toBeInTheDocument();
     expect(screen.getByText("env-pane:d1")).toBeInTheDocument();
   });
 
   it("renders the Caching pane when :tab=caching", async () => {
-    renderAt("/jabali-panel/domains/d1/caching");
+    renderAt("/yaseir-panel/domains/d1/caching");
     expect(await screen.findByText("caching-pane:d1")).toBeInTheDocument();
   });
 
   it("renders the Directory Privacy pane when :tab=directory-privacy", async () => {
-    renderAt("/jabali-panel/domains/d1/directory-privacy");
+    renderAt("/yaseir-panel/domains/d1/directory-privacy");
     expect(await screen.findByText("dirpriv-pane:d1")).toBeInTheDocument();
   });
 
   it("sets the breadcrumb trail ending at the domain name", async () => {
-    renderAt("/jabali-panel/domains/d1");
+    renderAt("/yaseir-panel/domains/d1");
     await screen.findByText("Preview URL");
     const crumbs = setBreadcrumbs.mock.calls.at(-1)?.[0] as { title: string }[];
     expect(crumbs.map((c) => c.title)).toEqual(["Dashboard", "Web Domains", "site.tld"]);
   });
 
   it("navigates to the tab URL when a tab is clicked", async () => {
-    renderAt("/jabali-panel/domains/d1");
+    renderAt("/yaseir-panel/domains/d1");
     fireEvent.click(await screen.findByText("Caching"));
-    expect(navigate).toHaveBeenCalledWith("/jabali-panel/domains/d1/caching");
+    expect(navigate).toHaveBeenCalledWith("/yaseir-panel/domains/d1/caching");
   });
 
   it("toggling Preview URL PATCHes the domain", async () => {
-    renderAt("/jabali-panel/domains/d1");
+    renderAt("/yaseir-panel/domains/d1");
     fireEvent.click(await screen.findByLabelText("Preview URL"));
     await vi.waitFor(() =>
       expect(patch).toHaveBeenCalledWith("/domains/d1", { temp_url_enabled: true }),
@@ -238,7 +238,7 @@ describe("WebDomainPage (GH #1543)", () => {
   });
 
   it("hides the cap-gated tabs when the caps are off", async () => {
-    renderAt("/jabali-panel/domains/d1");
+    renderAt("/yaseir-panel/domains/d1");
     await screen.findByText("Preview URL");
     expect(screen.getByText("Index Files")).toBeInTheDocument();
     expect(screen.queryByText("Domain options")).not.toBeInTheDocument();
@@ -251,7 +251,7 @@ describe("WebDomainPage (GH #1543)", () => {
 
   it("shows the cap-gated tabs and renders their panes when the caps are on", async () => {
     caps.value = { tenant_domain_options_enabled: true, tenant_docroot_editable: true };
-    renderAt("/jabali-panel/domains/d1/domain-options");
+    renderAt("/yaseir-panel/domains/d1/domain-options");
     expect(await screen.findByText("options-pane:d1")).toBeInTheDocument();
     // The other gated tabs are present in the strip.
     expect(screen.getByText("Rewrite rules")).toBeInTheDocument();
@@ -261,7 +261,7 @@ describe("WebDomainPage (GH #1543)", () => {
 
   // GH #2276: the Composer tab comes with the package (composer_enabled).
   it("hides the Composer tab when the package has no Composer", async () => {
-    renderAt("/jabali-panel/domains/d1/composer");
+    renderAt("/yaseir-panel/domains/d1/composer");
     await screen.findByText("Preview URL"); // unknown tab -> Overview
     expect(screen.queryByText("Composer")).not.toBeInTheDocument();
     expect(screen.queryByText("composer-pane:d1")).not.toBeInTheDocument();
@@ -269,14 +269,14 @@ describe("WebDomainPage (GH #1543)", () => {
 
   it("shows the Composer tab and renders its pane when the package has Composer", async () => {
     caps.value = { composer_enabled: true };
-    renderAt("/jabali-panel/domains/d1/composer");
+    renderAt("/yaseir-panel/domains/d1/composer");
     expect(await screen.findByText("composer-pane:d1")).toBeInTheDocument();
     expect(screen.getByText("Composer")).toBeInTheDocument();
   });
 
   // GH #2277: so does the Git tab (git_deploy_enabled).
   it("hides the Git tab when the package has no Git deploy", async () => {
-    renderAt("/jabali-panel/domains/d1/git");
+    renderAt("/yaseir-panel/domains/d1/git");
     await screen.findByText("Preview URL"); // unknown tab -> Overview
     expect(screen.queryByText("Git")).not.toBeInTheDocument();
     expect(screen.queryByText("git-pane:d1")).not.toBeInTheDocument();
@@ -284,20 +284,20 @@ describe("WebDomainPage (GH #1543)", () => {
 
   it("shows the Git tab and renders its pane when the package has Git deploy", async () => {
     caps.value = { git_deploy_enabled: true };
-    renderAt("/jabali-panel/domains/d1/git");
+    renderAt("/yaseir-panel/domains/d1/git");
     expect(await screen.findByText("git-pane:d1")).toBeInTheDocument();
     expect(screen.getByText("Git")).toBeInTheDocument();
   });
 
   it("renders the advanced-directives pane when the caps are on (GH #1624 Phase 4)", async () => {
     caps.value = { tenant_domain_options_enabled: true, tenant_docroot_editable: false };
-    renderAt("/jabali-panel/domains/d1/advanced-directives");
+    renderAt("/yaseir-panel/domains/d1/advanced-directives");
     expect(await screen.findByText("advanced-pane:d1")).toBeInTheDocument();
   });
 
   it("falls back to Overview when a URL targets a cap-gated tab that is off", async () => {
     // options off (default) → /domain-options is not a visible tab.
-    renderAt("/jabali-panel/domains/d1/domain-options");
+    renderAt("/yaseir-panel/domains/d1/domain-options");
     expect(await screen.findByText("Preview URL")).toBeInTheDocument();
     expect(screen.queryByText("options-pane:d1")).not.toBeInTheDocument();
   });
@@ -305,7 +305,7 @@ describe("WebDomainPage (GH #1543)", () => {
   it("shows a discoverability hint on Overview when tenant domain options are off (GH #1624)", async () => {
     // caps off (beforeEach default): the gated tabs are hidden, so the Overview
     // pane invites the tenant to have the admin enable the feature.
-    renderAt("/jabali-panel/domains/d1");
+    renderAt("/yaseir-panel/domains/d1");
     expect(
       await screen.findByText(/More domain controls are available on request/),
     ).toBeInTheDocument();
@@ -313,7 +313,7 @@ describe("WebDomainPage (GH #1543)", () => {
 
   it("hides the discoverability hint once tenant domain options are on (GH #1624)", async () => {
     caps.value = { tenant_domain_options_enabled: true, tenant_docroot_editable: false };
-    renderAt("/jabali-panel/domains/d1");
+    renderAt("/yaseir-panel/domains/d1");
     await screen.findByText("Preview URL");
     expect(
       screen.queryByText(/More domain controls are available on request/),
@@ -322,7 +322,7 @@ describe("WebDomainPage (GH #1543)", () => {
 
   it("surfaces an error when the domain can't be loaded", async () => {
     domainQ.value = { data: undefined, isLoading: false, isError: true };
-    renderAt("/jabali-panel/domains/d1");
+    renderAt("/yaseir-panel/domains/d1");
     expect(await screen.findByText("Domain not available")).toBeInTheDocument();
   });
 
@@ -331,7 +331,7 @@ describe("WebDomainPage (GH #1543)", () => {
     // default (unknown breakpoint) path.
     const bp = vi.spyOn(Grid, "useBreakpoint").mockReturnValue({ md: false });
     try {
-      renderAt("/jabali-panel/domains/d1");
+      renderAt("/yaseir-panel/domains/d1");
       // The Overview pane still renders under the Select.
       const combo = await screen.findByRole("combobox");
       expect(screen.getByText("Preview URL")).toBeInTheDocument();
@@ -339,7 +339,7 @@ describe("WebDomainPage (GH #1543)", () => {
       // the same URL-per-tab contract the desktop strip uses.
       fireEvent.mouseDown(combo);
       fireEvent.click(await screen.findByText("Caching"));
-      expect(navigate).toHaveBeenCalledWith("/jabali-panel/domains/d1/caching");
+      expect(navigate).toHaveBeenCalledWith("/yaseir-panel/domains/d1/caching");
     } finally {
       bp.mockRestore();
     }
@@ -348,13 +348,13 @@ describe("WebDomainPage (GH #1543)", () => {
   // GH #1701: only the active tab renders, so leaving PHP Settings unmounts its
   // form. With unsaved changes the switch asks first; Discard goes on.
   it("asks before leaving the PHP Settings tab with unsaved changes", async () => {
-    renderAt("/jabali-panel/domains/d1/php-settings");
+    renderAt("/yaseir-panel/domains/d1/php-settings");
     await screen.findByText("php-pane:d1");
 
     // Nothing unsaved: the switch goes straight through.
     fireEvent.click(screen.getByText("Caching"));
     expect(confirm).not.toHaveBeenCalled();
-    expect(navigate).toHaveBeenCalledWith("/jabali-panel/domains/d1/caching");
+    expect(navigate).toHaveBeenCalledWith("/yaseir-panel/domains/d1/caching");
     navigate.mockReset();
 
     fireEvent.click(screen.getByText("make-php-dirty"));
@@ -364,6 +364,6 @@ describe("WebDomainPage (GH #1543)", () => {
     expect(confirm.mock.calls[0][0].title).toBe("Discard unsaved PHP settings?");
 
     confirm.mock.calls[0][0].onOk();
-    expect(navigate).toHaveBeenCalledWith("/jabali-panel/domains/d1/caching");
+    expect(navigate).toHaveBeenCalledWith("/yaseir-panel/domains/d1/caching");
   });
 });

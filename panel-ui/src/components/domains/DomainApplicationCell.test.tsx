@@ -52,7 +52,7 @@ describe("DomainApplicationCell (GH #1543)", () => {
   it("collapses extra installs into a +N more link", () => {
     renderCell([app(), app({ id: "i2", subdirectory: "blog" })]);
     const link = screen.getByRole("link", { name: "+1 more" });
-    expect(link).toHaveAttribute("href", "/jabali-panel/applications");
+    expect(link).toHaveAttribute("href", "/yaseir-panel/applications");
   });
 
   // D2: inline mutations, driven by callbacks the tenant grid supplies.

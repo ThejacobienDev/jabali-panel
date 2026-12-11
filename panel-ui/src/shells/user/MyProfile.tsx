@@ -4,7 +4,7 @@
 // happen via Kratos's self-service settings flow. The "Manage account
 // security" button kicks the browser through /.ory/self-service/settings/browser;
 // Kratos then redirects to its configured ui_url (`/settings`), which
-// the SPA bounces to `/jabali-panel/profile?flow=<id>`. When this page
+// the SPA bounces to `/yaseir-panel/profile?flow=<id>`. When this page
 // sees `?flow=<id>` it fetches the flow and renders the Kratos node
 // tree inline inside the Security card — no extra page, no extra tab.
 import { useTranslation } from "react-i18next";
@@ -148,8 +148,8 @@ export function MyProfile() {
 
   const closeFlow = () => {
     // Strip ?flow=<id> while keeping the rest of the URL — the same
-    // route mounts under both shells (/jabali-admin/profile +
-    // /jabali-panel/profile) so use the current pathname rather than
+    // route mounts under both shells (/yaseir-admin/profile +
+    // /yaseir-panel/profile) so use the current pathname rather than
     // hard-coding the user-shell path.
     navigate(location.pathname, { replace: true });
   };

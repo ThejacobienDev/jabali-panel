@@ -72,7 +72,7 @@ describe("OverviewTab SSL row (GH #1543)", () => {
   it("navigates to the SSL tab when SSL settings is clicked", () => {
     renderTab({ ...base, ssl_state: "off" } as Domain);
     fireEvent.click(screen.getByRole("button", { name: "SSL settings" }));
-    expect(navigate).toHaveBeenCalledWith("/jabali-panel/domains/d1/ssl");
+    expect(navigate).toHaveBeenCalledWith("/yaseir-panel/domains/d1/ssl");
   });
 });
 

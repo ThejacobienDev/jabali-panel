@@ -305,7 +305,7 @@ export const DomainSSLSection = ({ domainId, domainName, sslEnabled, ownershipPe
           description={
             <>
               Let&apos;s Encrypt requires an email on the account. Configure it in{" "}
-              <Link to="/jabali-admin/settings">Server Settings</Link>.
+              <Link to="/yaseir-admin/settings">Server Settings</Link>.
             </>
           }
         />
@@ -460,7 +460,7 @@ export const DomainSSLSection = ({ domainId, domainName, sslEnabled, ownershipPe
           message={
             <>
               Let&apos;s Encrypt needs an admin email (the ACME contact address).
-              Set one in <Link to="/jabali-admin/settings">Server Settings</Link>,
+              Set one in <Link to="/yaseir-admin/settings">Server Settings</Link>,
               then select Let&apos;s Encrypt here.
             </>
           }
@@ -531,7 +531,7 @@ export const DomainSSLSection = ({ domainId, domainName, sslEnabled, ownershipPe
                 <>
                   No shared certificate covers <strong>{domainName}</strong>. Upload
                   one from{" "}
-                  <Link to="/jabali-admin/ssl">SSL Manager</Link>.
+                  <Link to="/yaseir-admin/ssl">SSL Manager</Link>.
                 </>
               }
             />

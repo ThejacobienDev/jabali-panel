@@ -54,7 +54,7 @@ export function ServerHealthIndicator(): JSX.Element | null {
       <Button
         type="text"
         aria-label={t("serverhealthindicator.server_health_alerts")}
-        onClick={() => navigate("/jabali-admin/server-status")}
+        onClick={() => navigate("/yaseir-admin/server-status")}
         style={{ width: 40, height: 40, padding: 0, display: "inline-flex", alignItems: "center", justifyContent: "center" }}
       >
         <Badge

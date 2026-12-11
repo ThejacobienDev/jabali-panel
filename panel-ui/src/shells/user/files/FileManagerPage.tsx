@@ -1,4 +1,4 @@
-// FileManagerPage — AntD-native file manager for /jabali-panel/files (M11).
+// FileManagerPage — AntD-native file manager for /yaseir-panel/files (M11).
 //
 // Layout:
 //   Breadcrumb + action buttons (top)
@@ -115,6 +115,10 @@ function formatModTime(raw: string): string {
   //   "2026-04-18 19:41:23.123456789 +0000 UTC"
   // Trim everything after seconds for display.
   return raw.slice(0, 19);
+}
+
+function displayDirectoryName(name: string): string {
+  return name === ".jabali" ? ".yaseir" : name;
 }
 
 function joinPath(dir: string, name: string): string {
@@ -487,7 +491,7 @@ export const FileManagerPage = ({ api = tenantFilesApi, rootPath: rootPathProp }
       // it's empty" round trip.
       const children: TreeNode[] = resp.entries.map((e) => ({
         key: joinPath(node.path, e.name),
-        title: e.name,
+        title: displayDirectoryName(e.name),
         path: joinPath(node.path, e.name),
         isLeaf: !e.has_subdirs,
         icon: <FolderAddOutlined style={{ color: '#faad14', fontSize: 18 }} />,
@@ -1124,7 +1128,7 @@ export const FileManagerPage = ({ api = tenantFilesApi, rootPath: rootPathProp }
     let acc = rootPath;
     for (const part of parts) {
       acc = joinPath(acc, part);
-      items.push({ title: part, path: acc });
+      items.push({ title: displayDirectoryName(part), path: acc });
     }
     return items;
   }, [currentPath, rootPath]);
@@ -1414,7 +1418,7 @@ export const FileManagerPage = ({ api = tenantFilesApi, rootPath: rootPathProp }
             }}
           >
             {renderEntryIcon(entry)}
-            <Text>{entry.name}</Text>
+            <Text>{entry.is_dir ? displayDirectoryName(entry.name) : entry.name}</Text>
             {entry.is_symlink && <Text type="secondary">(link)</Text>}
           </Space>
         );

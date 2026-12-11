@@ -42,7 +42,7 @@ describe("SupportChatBanner", () => {
   it("tells admins about the chat while it is off, with a way to the settings", async () => {
     renderBanner(off);
     expect(await screen.findByText(TITLE)).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Open settings" })).toHaveAttribute("href", "/jabali-admin/settings");
+    expect(screen.getByRole("link", { name: "Open settings" })).toHaveAttribute("href", "/yaseir-admin/settings");
   });
 
   it("closing it saves the dismissal for every admin", async () => {

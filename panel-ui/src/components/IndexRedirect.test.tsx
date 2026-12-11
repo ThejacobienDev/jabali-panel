@@ -1,4 +1,4 @@
-// A shell root (/jabali-admin, /jabali-panel) sends the visitor on to its
+// A shell root (/yaseir-admin, /yaseir-panel) sends the visitor on to its
 // dashboard. Signing in navigates to the shell root twice: Login.tsx calls
 // navigate() and PublicOnly, seeing the new user, renders its own
 // <Navigate>. When the second one lands while the index redirect's own
@@ -81,19 +81,19 @@ function SecondBounce() {
   useEffect(() => {
     if (done.current) return;
     done.current = true;
-    navigate("/jabali-admin", { replace: true });
+    navigate("/yaseir-admin", { replace: true });
   }, [navigate]);
   return null;
 }
 
 describe("IndexRedirect", () => {
   it("reaches the dashboard when a second navigation to the shell root lands", async () => {
-    window.history.pushState({}, "", "/jabali-admin");
+    window.history.pushState({}, "", "/yaseir-admin");
     render(
       <BrowserRouter>
         <Routes>
           <Route
-            path="/jabali-admin"
+            path="/yaseir-admin"
             element={
               <>
                 <Outlet />
@@ -108,13 +108,13 @@ describe("IndexRedirect", () => {
       </BrowserRouter>,
     );
     await waitFor(() => expect(screen.getByText("DASHBOARD")).toBeInTheDocument());
-    expect(window.location.pathname).toBe("/jabali-admin/dashboard");
+    expect(window.location.pathname).toBe("/yaseir-admin/dashboard");
   });
 
   it("lands a fresh sign-in on the dashboard", async () => {
     // The real sign-in: LoginPage submits, clearIdentity refetches whoami
-    // (PublicOnly sees the user and bounces to /jabali-admin), then
-    // getIdentity answers and LoginPage navigates to /jabali-admin again
+    // (PublicOnly sees the user and bounces to /yaseir-admin), then
+    // getIdentity answers and LoginPage navigates to /yaseir-admin again
     // while the dashboard chunk is still loading.
     vi.spyOn(kratos, "initLoginFlow").mockResolvedValue(passwordFlow());
     let signedIn = false;
@@ -142,7 +142,7 @@ describe("IndexRedirect", () => {
               <Suspense fallback={<div>LOADING</div>}>
                 <Routes>
                   <Route
-                    path="/jabali-admin"
+                    path="/yaseir-admin"
                     element={
                       <RequireAdmin>
                         <Outlet />
@@ -172,7 +172,7 @@ describe("IndexRedirect", () => {
     fireEvent.click(screen.getByRole("button", { name: /sign in/i }));
 
     await waitFor(() => expect(screen.getByText("DASHBOARD")).toBeInTheDocument(), { timeout: 3000 });
-    expect(window.location.pathname).toBe("/jabali-admin/dashboard");
+    expect(window.location.pathname).toBe("/yaseir-admin/dashboard");
   });
 
   it("is what every index route in App.tsx redirects with", () => {

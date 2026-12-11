@@ -110,7 +110,7 @@ export interface DnsZoneInventoryAudience {
   // showOwner adds the Owner column to the zone table (AC4).
   showOwner: boolean;
   // manageRoute builds the records page a zone's name links to — the only
-  // place the /jabali-admin vs /jabali-panel prefix differs.
+  // place the /yaseir-admin vs /yaseir-panel prefix differs.
   manageRoute: (zoneId: string) => string;
   // renderEmpty owns the empty-state: admin offers a create-domain CTA, the
   // tenant shows a plain Empty. Supplied by the Adapter so it can close over

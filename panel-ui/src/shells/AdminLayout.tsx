@@ -216,7 +216,7 @@ export function AdminLayout() {
             <DRStandbyBanner />
             <SupportChatWidget enabled={!!caps?.support_chat_admin} />
             <BreadcrumbProvider>
-              <RouteBreadcrumb nav={adminNav} homePath="/jabali-admin/dashboard" homeLabel="Dashboard" />
+              <RouteBreadcrumb nav={adminNav} homePath="/yaseir-admin/dashboard" homeLabel="Dashboard" />
               <Outlet />
             </BreadcrumbProvider>
             <QuickStartModal />
