@@ -56,13 +56,13 @@ export const SupportChatBanner = () => {
         "aria-label": t("dashboard.support_chat_notice.close", "Close"),
       }}
       style={{ marginBottom: 16 }}
-      title={t("dashboard.support_chat_notice.title", "New: \"Ask Jabali\" AI support chat")}
+      title={t("dashboard.support_chat_notice.title", "New: \"Support Chat\" AI support chat")}
       description={
         <Space direction="vertical" size={8} style={{ width: "100%" }}>
           <Typography.Text>
             {t(
               "dashboard.support_chat_notice.body",
-              "You can add an AI support chat to the admin panel, the client panels, or both. It answers questions about using Jabali Panel and stays off until you turn it on.",
+              "You can add an AI support chat to the admin panel, the client panels, or both. It answers questions about using Yaseir Panel and stays off until you turn it on.",
             )}
           </Typography.Text>
           <Link to="/jabali-admin/settings">

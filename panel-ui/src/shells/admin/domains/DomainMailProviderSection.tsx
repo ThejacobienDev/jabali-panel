@@ -21,7 +21,7 @@ type Props = {
 };
 
 const OPTIONS = [
-  { value: "jabali", label: "Jabali mail (this server)" },
+  { value: "jabali", label: "Yaseir mail (this server)" },
   { value: "none", label: "No mail" },
   { value: "m365", label: "Microsoft 365" },
   { value: "google", label: "Google Workspace" },
@@ -101,7 +101,7 @@ export const DomainMailProviderSection = ({
         description={
           <Typography.Paragraph style={{ marginBottom: 0 }}>
             Where this domain's email is hosted. <b>No mail</b> and the
-            external providers stop Jabali from acting as the mailserver,
+            external providers stop Yaseir from acting as the mailserver,
             drop the mail SANs from the cert, and (for Microsoft 365 /
             Google) publish that provider's MX / SPF / autodiscover records.
             Switching re-publishes DNS and reissues the certificate on the

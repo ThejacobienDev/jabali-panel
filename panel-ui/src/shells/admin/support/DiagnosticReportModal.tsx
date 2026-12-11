@@ -110,7 +110,7 @@ export function DiagnosticReportModal({ open, onClose }: Props) {
               description={
                 <Space direction="vertical" size={8} style={{ width: "100%" }}>
                   <Typography.Paragraph style={{ margin: 0 }}>
-                    Give this code to Jabali support — it&apos;s safe to share
+                    Give this code to upstream support — it&apos;s safe to share
                     anywhere, even a public issue. The link + password below are
                     only a fallback.
                   </Typography.Paragraph>

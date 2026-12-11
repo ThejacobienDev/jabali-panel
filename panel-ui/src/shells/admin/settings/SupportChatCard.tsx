@@ -70,11 +70,11 @@ export const SupportChatCard = () => {
   };
 
   return (
-    <Card title={t("settings.support_chat.title", "Support chat (Ask Jabali)")} style={{ marginBottom: 16 }} loading={loading}>
+    <Card title={t("settings.support_chat.title", "Support chat (Support Chat)")} style={{ marginBottom: 16 }} loading={loading}>
       <Typography.Paragraph type="secondary" style={{ marginTop: 0 }}>
         {t(
           "settings.support_chat.body",
-          "Adds the \"Ask Jabali\" AI support chat to the panel. It answers questions about using Jabali Panel. Off until you turn it on.",
+          "Adds the \"Support Chat\" AI support chat to the panel. It answers questions about using Yaseir Panel. Off until you turn it on.",
         )}
       </Typography.Paragraph>
       <Typography.Paragraph type="secondary">

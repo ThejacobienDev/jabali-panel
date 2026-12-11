@@ -41,9 +41,9 @@ export const UpdatesLogTab = () => {
         {
           title: "Type",
           dataIndex: "kind",
-          render: (k: string) => (k === "jabali" ? "Jabali panel" : "System packages"),
+          render: (k: string) => (k === "jabali" ? "Yaseir panel" : "System packages"),
           filters: [
-            { text: "Jabali panel", value: "jabali" },
+            { text: "Yaseir panel", value: "jabali" },
             { text: "System packages", value: "apt" },
           ],
           onFilter: (val, r) => r.kind === val,

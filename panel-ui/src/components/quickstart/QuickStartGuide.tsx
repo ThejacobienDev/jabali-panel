@@ -97,7 +97,7 @@ export function QuickStartGuide({ audience }: { audience: QuickStartAudience }) 
             </span>
           </div>
           <Typography.Title level={4} style={{ margin: 0, minWidth: 0, fontSize: "clamp(16px, 4.5vw, 22px)" }}>
-            Welcome to Jabali Panel!{" "}
+            Welcome to Yaseir Panel!{" "}
             <span role="img" aria-label="wave">
               👋
             </span>
