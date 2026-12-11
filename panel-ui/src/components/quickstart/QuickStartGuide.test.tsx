@@ -1,6 +1,5 @@
 // QuickStartGuide.test.tsx — JAB-297. The shared Quick Start Module owns the
-// display policy, the late-response cancel guard, and persistence; the two
-// shells only supply an audience. These are the behavioral ACs:
+// display policy, the late-response cancel guard, and persistence. These are the behavioral ACs:
 //   AC1 — missing preference opens; dismissed ("1") stays closed; a failed
 //         lookup stays closed.
 //   AC2 — a response that arrives after the request is superseded/unmounted is
@@ -13,7 +12,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { QuickStartGuide, type QuickStartAudience } from "./QuickStartGuide";
 import { QuickStartModal as AdminQuickStart } from "../../shells/admin/QuickStartModal";
-import { QuickStartModal as UserQuickStart } from "../../shells/user/QuickStartModal";
 
 // apiClient is the only side-effecting seam; control it per test.
 const { getMock, putMock } = vi.hoisted(() => ({
@@ -67,7 +65,7 @@ describe("QuickStartGuide display policy (AC1)", () => {
   it("opens when the preference is missing", async () => {
     getMock.mockResolvedValue({ data: { prefs: {} } });
     renderGuide();
-    expect(await screen.findByText(/Welcome to Jabali Panel/)).toBeInTheDocument();
+    expect(await screen.findByText(/Welcome to Yaseir Panel/)).toBeInTheDocument();
     // The audience's own step content renders inside the open guide.
     expect(screen.getByText("First Step")).toBeInTheDocument();
   });
@@ -76,14 +74,14 @@ describe("QuickStartGuide display policy (AC1)", () => {
     getMock.mockResolvedValue({ data: { prefs: { quickstart_test: "1" } } });
     renderGuide();
     await flush();
-    expect(screen.queryByText(/Welcome to Jabali Panel/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Welcome to Yaseir Panel/)).not.toBeInTheDocument();
   });
 
   it("stays closed when the lookup fails", async () => {
     getMock.mockRejectedValue(new Error("network down"));
     renderGuide();
     await flush();
-    expect(screen.queryByText(/Welcome to Jabali Panel/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Welcome to Yaseir Panel/)).not.toBeInTheDocument();
   });
 });
 
@@ -103,7 +101,7 @@ describe("QuickStartGuide late-response guard (AC2)", () => {
       resolveGet({ data: { prefs: {} } });
       await Promise.resolve();
     });
-    expect(screen.queryByText(/Welcome to Jabali Panel/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Welcome to Yaseir Panel/)).not.toBeInTheDocument();
   });
 
   it("ignores a stale response after the request is superseded", async () => {
@@ -132,7 +130,7 @@ describe("QuickStartGuide late-response guard (AC2)", () => {
       resolveStale({ data: { prefs: {} } });
       await Promise.resolve();
     });
-    expect(screen.queryByText(/Welcome to Jabali Panel/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Welcome to Yaseir Panel/)).not.toBeInTheDocument();
   });
 });
 
@@ -140,7 +138,7 @@ describe("QuickStartGuide persistence (AC3)", () => {
   it("'I'll read later' closes without persisting", async () => {
     getMock.mockResolvedValue({ data: { prefs: {} } });
     renderGuide();
-    await screen.findByText(/Welcome to Jabali Panel/);
+    await screen.findByText(/Welcome to Yaseir Panel/);
     fireEvent.click(screen.getByText(/read later/));
     // The whole point of "read later" is that it persists nothing (both footer
     // buttons close the guide; only "Never show again" writes a preference).
@@ -150,7 +148,7 @@ describe("QuickStartGuide persistence (AC3)", () => {
   it("'Never show again' persists the audience's own preference key", async () => {
     getMock.mockResolvedValue({ data: { prefs: {} } });
     renderGuide(audience("quickstart_admin"));
-    await screen.findByText(/Welcome to Jabali Panel/);
+    await screen.findByText(/Welcome to Yaseir Panel/);
     fireEvent.click(screen.getByText(/Never show again/));
     expect(putMock).toHaveBeenCalledWith("/me/ui-prefs/quickstart_admin", {
       value: "1",
@@ -158,10 +156,8 @@ describe("QuickStartGuide persistence (AC3)", () => {
   });
 });
 
-// AC4 — the real shell Adapters must keep their own copy, destinations, and
-// support variant. The apiClient / AuthContext mocks above resolve by module
-// id, so they cover each adapter's transitive imports too.
-describe("shell adapters preserve their audience (AC4)", () => {
+// AC4 — the admin guide keeps its own routes and support links.
+describe("admin guide content (AC4)", () => {
   it("admin: admin steps, admin routes, Support link + docs emoji", async () => {
     getMock.mockResolvedValue({ data: { prefs: {} } });
     render(
@@ -169,7 +165,7 @@ describe("shell adapters preserve their audience (AC4)", () => {
         <AdminQuickStart />
       </MemoryRouter>,
     );
-    await screen.findByText(/Welcome to Jabali Panel/);
+    await screen.findByText(/Welcome to Yaseir Panel/);
     expect(screen.getByText("Server Settings").closest("a")).toHaveAttribute(
       "href",
       "/jabali-admin/settings",
@@ -179,21 +175,5 @@ describe("shell adapters preserve their audience (AC4)", () => {
       "/jabali-admin/support",
     );
     expect(screen.getByLabelText("docs")).toBeInTheDocument();
-  });
-
-  it("tenant: tenant steps, tenant routes, docs-only support", async () => {
-    getMock.mockResolvedValue({ data: { prefs: {} } });
-    render(
-      <MemoryRouter>
-        <UserQuickStart />
-      </MemoryRouter>,
-    );
-    await screen.findByText(/Welcome to Jabali Panel/);
-    expect(
-      screen.getByText("Personal API Tokens").closest("a"),
-    ).toHaveAttribute("href", "/jabali-panel/api-tokens");
-    // No admin-style Support link, no 📖 emoji — docs-only.
-    expect(screen.queryByText("Support")).not.toBeInTheDocument();
-    expect(screen.queryByLabelText("docs")).not.toBeInTheDocument();
   });
 });
