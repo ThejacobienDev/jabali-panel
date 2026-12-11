@@ -622,7 +622,7 @@ export function DestinationsTab() {
           </p>
           <p>
             <strong>Make sure you have an off-host record</strong> of the
-            new password before closing the reveal dialog. Jabali stores
+            new password before closing the reveal dialog. Yaseir stores
             the encrypted blob, but the plaintext is shown only once.
           </p>
         </div>

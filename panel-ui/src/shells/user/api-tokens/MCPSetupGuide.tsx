@@ -196,7 +196,7 @@ export function MCPSetupGuide(): JSX.Element {
         return (
           <Space direction="vertical" size="small" style={{ width: "100%" }}>
             <Paragraph type="secondary" style={{ marginBottom: 8 }}>
-              This panel is pre-filled — paste its token. Add more Jabali panels
+              This panel is pre-filled — paste its token. Add more Yaseir panels
               to manage a fleet from one place; each needs its own token from
               that panel.
             </Paragraph>

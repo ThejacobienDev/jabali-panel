@@ -390,7 +390,7 @@ function JabaliPanelCard({ check }: { check: ReturnType<typeof useJabaliCheck> }
       title={
         <Space>
           <CodeOutlined />
-          <span>Jabali Panel</span>
+          <span>Yaseir Panel</span>
           {check.isPending ? (
             <Tag>checking…</Tag>
           ) : check.isError ? (
@@ -967,7 +967,7 @@ function AutomaticUpdatesCard() {
               <Text strong>OS security updates</Text>
               <div>
                 <Text type="secondary" style={{ fontSize: 12 }}>
-                  Apply Debian/Ubuntu security patches automatically via unattended-upgrades. Separate from the Jabali panel self-update below.
+                  Apply Debian/Ubuntu security patches automatically via unattended-upgrades. Separate from the Yaseir panel self-update below.
                 </Text>
               </div>
               <div style={{ marginTop: 4 }}>
@@ -1008,7 +1008,7 @@ function AutomaticUpdatesCard() {
                 Turning this off means this Internet-facing host will <Text strong>not</Text> apply
                 Debian/Ubuntu security patches automatically. Known vulnerabilities in the kernel,
                 OpenSSH, OpenSSL, and other exposed components can remain exploitable until you patch
-                manually. A Jabali panel update does <Text strong>not</Text> apply OS packages.
+                manually. A Yaseir panel update does <Text strong>not</Text> apply OS packages.
               </Text>
               <Checkbox checked={ackChecked} onChange={(e) => setAckChecked(e.target.checked)}>
                 I understand the risk and intentionally want OS security auto-updates off.
@@ -1021,7 +1021,7 @@ function AutomaticUpdatesCard() {
               type="warning"
               showIcon
               message="Security advisories do not apply automatically"
-              description="When Jabali publishes a security fix, this server only alerts you. You install the fix with the commands in the alert."
+              description="When Yaseir publishes a security fix, this server only alerts you. You install the fix with the commands in the alert."
             />
           )}
           <Row align="middle" gutter={[12, 12]}>
@@ -1029,7 +1029,7 @@ function AutomaticUpdatesCard() {
               <Text strong>Security advisories</Text>
               <div>
                 <Text type="secondary" style={{ fontSize: 12 }}>
-                  When Jabali publishes a security advisory, apply its fix within the hour: install the patched
+                  When Yaseir publishes a security advisory, apply its fix within the hour: install the patched
                   packages and update the panel, even with panel self-update off.
                 </Text>
               </div>
@@ -1046,7 +1046,7 @@ function AutomaticUpdatesCard() {
           <Row align="middle" gutter={[12, 12]}>
             <Col flex="auto">
               <Text strong>
-                Jabali panel self-update{" "}
+                Yaseir panel self-update{" "}
                 <Tooltip title={t("systemupdatespage.a_bad_self_update_can_take_the_panel_offline")}>
                   <Tag color="orange">advanced</Tag>
                 </Tooltip>
@@ -1118,7 +1118,7 @@ function RecentHistoryCard() {
                   {historyStatusTag(r.status)}
                 </Space>
                 <Text type="secondary">
-                  {r.kind === "jabali" ? "Jabali panel" : "System packages"} {r.action}
+                  {r.kind === "jabali" ? "Yaseir panel" : "System packages"} {r.action}
                   {r.summary ? ` — ${r.summary}` : ""}
                 </Text>
               </Space>

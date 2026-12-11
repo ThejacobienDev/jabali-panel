@@ -54,7 +54,7 @@ const SOURCE_DESC: Record<string, string> = {
   cloudpanel: "Live SSH — web sites, PHP, databases, cron, SSH keys (no mail)",
   cyberpanel: "Live SSH — web sites, databases, cron, SSH keys, DNS, mail",
   plesk: "Live SSH — subscriptions, WordPress, DBs (streamed), mail, DNS",
-  jabali: "Live SSH from another Jabali box — full account: files, DBs, mail bodies, cron; login + user id preserved",
+  jabali: "Live SSH from another compatible panel server — full account: files, DBs, mail bodies, cron; login + user id preserved",
   wordpress_ssh: "Cloudways / VPS / generic SSH — single WP site (files + DB + wp-config rewrite)",
   wordpress_plugin: "No SSH — jabali-migrator plugin on the source pushes over a token-authed API",
 };
@@ -91,7 +91,7 @@ const SOURCE_OPTIONS = [
   { value: "cloudpanel", label: "CloudPanel (live SSH source)" },
   { value: "cyberpanel", label: "CyberPanel (live SSH source)" },
   { value: "plesk", label: "Plesk (live SSH source)" },
-  { value: "jabali", label: "Jabali (live SSH source)" },
+  { value: "jabali", label: "Yaseir (live SSH source)" },
 ];
 
 // ─── sub-step components ───────────────────────────────────────────────────────
@@ -122,7 +122,7 @@ function SecretsStep({ jobId, kind, onDone }: { jobId: string; kind?: string; on
           type="info"
           showIcon
           message="Migration token from the jabali-migrator plugin"
-          description="On the source site, install the jabali-migrator plugin (Tools → Jabali Migrator), generate a token, and paste it here. Jabali pulls the DB + files over the plugin's token-authed REST API. The token is stored encrypted and deleted at terminal state."
+          description="On the source site, install the jabali-migrator plugin (Tools → migration plugin), generate a token, and paste it here. Yaseir pulls the DB + files over the plugin's token-authed REST API. The token is stored encrypted and deleted at terminal state."
           style={{ marginBottom: 16 }}
         />
         <Form.Item name="plugin_token" label="Migration token" rules={[{ required: true, message: "Token required" }]}>
@@ -289,7 +289,7 @@ function PullStep({ jobId, onDone }: { jobId: string; onDone: () => void }) {
         type="warning"
         showIcon
         message="Pre-flight — review before you start"
-        description="The source is left untouched (read-only). DNS is NOT switched automatically — Jabali imports the zones and prepares suggested records. Watch the job's progress timeline once it starts; you can retry a failed stage."
+        description="The source is left untouched (read-only). DNS is NOT switched automatically — Yaseir imports the zones and prepares suggested records. Watch the job's progress timeline once it starts; you can retry a failed stage."
         style={{ marginBottom: 12 }}
       />
       <Alert
@@ -407,7 +407,7 @@ function ImportStep({ jobId, onDone }: { jobId: string; onDone: () => void }) {
         name="target_user"
         label="Target username"
         rules={[{ required: true, message: "Username is required" }]}
-        tooltip="The local Jabali username the account will be imported into."
+        tooltip="The local Yaseir username the account will be imported into."
       >
         <Input placeholder="alice" />
       </Form.Item>
@@ -477,7 +477,7 @@ function WordPressImportStep({ jobId, onDone }: { jobId: string; onDone: () => v
         type="info"
         showIcon
         message="Import the staged WordPress site into a destination"
-        description="Provisions a Jabali DB, restores the dump, moves files into the docroot, rewrites wp-config.php, and (on a domain change) runs a serialized-safe search-replace."
+        description="Provisions a Yaseir DB, restores the dump, moves files into the docroot, rewrites wp-config.php, and (on a domain change) runs a serialized-safe search-replace."
         style={{ marginBottom: 16 }}
       />
       <Form.Item name="dest_user" label="Destination OS user" rules={[{ required: true, message: "Dest user required" }]}>

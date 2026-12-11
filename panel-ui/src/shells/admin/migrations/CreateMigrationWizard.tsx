@@ -56,7 +56,7 @@ const SOURCE_OPTIONS = [
   { value: "cloudpanel", label: "CloudPanel (site users)" },
   { value: "cyberpanel", label: "CyberPanel (websites)" },
   { value: "plesk", label: "Plesk (subscriptions)" },
-  { value: "jabali", label: "Jabali (accounts)" },
+  { value: "jabali", label: "Yaseir (accounts)" },
 ];
 
 const SOURCE_DESC: Record<string, string> = {
@@ -67,7 +67,7 @@ const SOURCE_DESC: Record<string, string> = {
   cloudpanel: "Live SSH — web sites, PHP, databases, cron, SSH keys (no mail)",
   cyberpanel: "Live SSH — web sites, databases, cron, SSH keys, DNS, mail",
   plesk: "Live SSH — subscriptions, WordPress, DBs (streamed), mail, DNS",
-  jabali: "Live SSH from another Jabali box — full account: files, DBs, mail bodies, cron; login password + user id preserved",
+  jabali: "Live SSH from another compatible panel server — full account: files, DBs, mail bodies, cron; login password + user id preserved",
   wordpress_ssh: "Cloudways / VPS / generic SSH — a single WordPress site",
 };
 
@@ -361,7 +361,7 @@ export const CreateMigrationWizard = ({ open, onClose, onCreated }: Props) => {
           content: (
             <div>
               <p>
-                WHM (pkgacct) is offline-only — Jabali can't SSH into
+                WHM (pkgacct) is offline-only — Yaseir can't SSH into
                 a WHM server and pull every account in one shot. For
                 each account you submitted, scp the cpmove tarball
                 into the staging directory:
@@ -778,7 +778,7 @@ export const CreateMigrationWizard = ({ open, onClose, onCreated }: Props) => {
                 label: "Show CLI (advanced)",
                 children: (
                   <pre style={{ fontSize: 12, background: "rgba(0,0,0,0.03)", padding: 8, borderRadius: 4, overflowX: "auto" }}>
-{`# equivalent CLI on the Jabali server (per job)
+{`# equivalent CLI on the Yaseir server (per job)
 jabali migrate pull-source --job-id <job-id> --ssh-user ${sourceUser || "root"}
 ${sourceKind === "wordpress_ssh" || sourceKind === "wordpress_plugin"
   ? "jabali migrate import-wp --job-id <job-id> --dest-user <user> --dest-domain <domain>"

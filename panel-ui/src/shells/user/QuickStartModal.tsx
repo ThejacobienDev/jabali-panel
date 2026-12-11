@@ -17,7 +17,7 @@ const STEPS: QuickStartStep[] = [
   {
     number: 1,
     title: "Web Domains",
-    desc: "Add your first web domain — Jabali provisions the vhost, DNS zone, and SSL automatically.",
+    desc: "Add your first web domain — Yaseir provisions the vhost, DNS zone, and SSL automatically.",
     href: "/jabali-panel/domains",
     color: "#f59e0b", // amber
   },

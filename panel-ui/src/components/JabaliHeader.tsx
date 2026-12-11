@@ -367,7 +367,7 @@ export function JabaliHeader({ showMenuButton = false, onMenuClick, searchNav }:
       icon: <GlobalOutlined />,
       label: (
         <a href="https://translate.jabali-panel.com/engage/jabali-panel/" target="_blank" rel="noreferrer">
-          {t("jabalifooter.translate", "Translate Jabali into your language")}
+          {t("jabalifooter.translate", "Help translate the panel")}
         </a>
       ),
     },
