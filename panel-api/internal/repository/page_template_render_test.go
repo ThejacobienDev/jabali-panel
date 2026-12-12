@@ -30,7 +30,7 @@ func TestDefaultIndexTemplateRenders(t *testing.T) {
 		t.Fatalf("execute failed: %v", err)
 	}
 	out := b.String()
-	for _, want := range []string{"example.com", "<svg", "</html>"} {
+	for _, want := range []string{`lang="ar"`, "Yaseir", "</html>"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("rendered index missing %q", want)
 		}
@@ -45,13 +45,15 @@ func TestDefaultIndexTemplateRenders(t *testing.T) {
 	}
 }
 
-// TestDefaultErrorTemplatesValid: the static 404/403/500 pages are branded,
-// self-contained (inline svg + style), and carry no template actions.
+// The shipped status pages use the embedded Yaseir logo and need no template data.
 func TestDefaultErrorTemplatesValid(t *testing.T) {
-	for _, k := range []string{models.PageTemplateError404, models.PageTemplateError403, models.PageTemplateError500} {
+	for _, k := range []string{
+		models.PageTemplateError404, models.PageTemplateError403, models.PageTemplateError500,
+		models.PageTemplateDomainDisabled, models.PageTemplateDomainUnconfigured,
+	} {
 		b := DefaultPageTemplateBody(k)
-		if !strings.Contains(b, "<svg") || !strings.Contains(b, "</html>") {
-			t.Errorf("%s: missing inline svg or closing html", k)
+		if !strings.Contains(b, `<img class="logo" src="data:image/svg+xml;base64,`) || !strings.Contains(b, "</html>") {
+			t.Errorf("%s: missing embedded logo or closing html", k)
 		}
 		if strings.Contains(b, "{{") {
 			t.Errorf("%s: error pages must not contain template actions", k)

@@ -17,6 +17,7 @@ import (
 	"text/template"
 
 	"git.jabali-panel.com/shukivaknin/jabali2/agentwire"
+	"git.jabali-panel.com/shukivaknin/jabali2/internal/branding"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/filesafe"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/frontcontroller"
 	"git.jabali-panel.com/shukivaknin/jabali2/internal/phpenv"
@@ -2072,28 +2073,7 @@ func defaultPagePath(domain string) string {
 // names only the domain; a custom template can still use {{.Username}} and
 // {{.DocRoot}}. domain is expected pre-validated (domainRegex) by the caller.
 func writeDefaultPage(username, domain, docRoot, customTmpl string) error {
-	const builtin = `<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>{{.Domain}}</title>
-  <style>
-    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; max-width: 640px; margin: 4rem auto; padding: 0 1.25rem; color: #222; line-height: 1.5; }
-    h1 { color: #1976d2; margin-bottom: 0.25em; }
-    .muted { color: #666; margin-top: 0; }
-    code { background: #f5f5f5; padding: 0.15rem 0.4rem; border-radius: 4px; font-size: 0.92em; font-family: ui-monospace, Menlo, Consolas, monospace; }
-    hr { border: none; border-top: 1px solid #eee; margin: 2rem 0; }
-    small { color: #888; }
-  </style>
-</head>
-<body>
-  <h1>{{.Domain}}</h1>
-  <p class="muted">This domain is hosted by Jabali Panel. The site is provisioned and waiting for its content.</p>
-</body>
-</html>
-`
-
+	builtin := branding.DomainDefaultIndex
 	tmplBody := builtin
 	if strings.TrimSpace(customTmpl) != "" {
 		tmplBody = customTmpl

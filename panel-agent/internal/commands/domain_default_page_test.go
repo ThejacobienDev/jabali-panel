@@ -93,7 +93,7 @@ func withDefaultPagesDir(t *testing.T) string {
 	return defaultPagesDir
 }
 
-func TestWriteDefaultPage_BuiltinNamesOnlyTheDomain(t *testing.T) {
+func TestWriteDefaultPage_BuiltinUsesYaseirBranding(t *testing.T) {
 	dir := withDefaultPagesDir(t)
 	docRoot := "/home/alice/domains/example.com/public_html"
 	if err := writeDefaultPage("alice", "example.com", docRoot, ""); err != nil {
@@ -108,8 +108,8 @@ func TestWriteDefaultPage_BuiltinNamesOnlyTheDomain(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read page: %v", err)
 	}
-	if !strings.Contains(string(body), "<h1>example.com</h1>") {
-		t.Errorf("page does not name the domain:\n%s", body)
+	if !strings.Contains(string(body), "Yaseir") {
+		t.Error("built-in page is missing Yaseir branding")
 	}
 	// The page is public: no login name, no server path.
 	for _, leak := range []string{"alice", docRoot, "/home/"} {
@@ -155,7 +155,7 @@ func TestWriteDefaultPage_MalformedTemplateFallsBack(t *testing.T) {
 		t.Fatalf("writeDefaultPage: %v", err)
 	}
 	body, _ := os.ReadFile(filepath.Join(dir, "example.com.html"))
-	if !strings.Contains(string(body), "<h1>example.com</h1>") {
+	if !strings.Contains(string(body), "Yaseir") {
 		t.Errorf("malformed template did not fall back to the built-in page:\n%s", body)
 	}
 }

@@ -100,9 +100,7 @@ export function logoURL(variant: "light" | "dark", hasCustom: boolean): string {
   if (hasCustom) {
     return `/api/v1/branding/logo/${variant}`;
   }
-  return variant === "dark"
-    ? "/images/jabali_logo_dark.svg"
-    : "/images/jabali_logo.svg";
+  return "/images/yaseir-cloud.svg";
 }
 
 // useApplyBrandingToTitle keeps document.title in sync with brandText.

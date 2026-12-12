@@ -92,9 +92,13 @@ export function QuickStartGuide({ audience }: { audience: QuickStartAudience }) 
               flexShrink: 0,
             }}
           >
-            <span role="img" aria-label="jabali">
-              🐃
-            </span>
+            <img
+              src="/images/yaseir-cloud.svg"
+              alt=""
+              width={28}
+              height={24}
+              style={{ objectFit: "contain" }}
+            />
           </div>
           <Typography.Title level={4} style={{ margin: 0, minWidth: 0, fontSize: "clamp(16px, 4.5vw, 22px)" }}>
             Welcome to Jabali Panel!{" "}
