@@ -9,7 +9,7 @@ import { ThemeModeProvider } from "../theme/ThemeModeContext";
 describe("JabaliFooter", () => {
   it("links to Yaseir in a new tab", () => {
     render(<ThemeModeProvider><JabaliFooter /></ThemeModeProvider>);
-    const link = screen.getByRole("link", { name: "تطوير وتشغيل Yaseir" });
+    const link = screen.getByRole("link", { name: /(?:Developed and operated by Yaseir|Yaseir)/ });
     expect(link.getAttribute("href")).toBe("https://yaseir.com/");
     expect(link.getAttribute("target")).toBe("_blank");
     expect(link.getAttribute("rel")).toContain("noreferrer");

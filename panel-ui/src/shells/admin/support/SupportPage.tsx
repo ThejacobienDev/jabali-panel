@@ -48,7 +48,7 @@ const CARDS: CardSpec[] = [
     iconColor: "#fa8c16",
     title: "Report a Bug",
     body:
-      `To help us diagnose issues faster, click "Send Diagnostic Report" above to generate an encrypted report with your system info, service statuses, and recent logs. Paste it in your GitHub issue — only the Jabali team can read it.`,
+      `To help us diagnose issues faster, click "Send Diagnostic Report" above to generate an encrypted report with your system info, service statuses, and recent logs. Paste it in your GitHub issue — only the Yaseir team can read it.`,
     cta: "Open GitHub Issues",
     href: SUPPORT_LINKS.githubIssues,
   },

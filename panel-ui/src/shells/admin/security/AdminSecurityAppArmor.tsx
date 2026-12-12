@@ -111,7 +111,7 @@ export const AdminSecurityAppArmor = () => {
           message={t("adminsecurityapparmor.apparmor_profiles_intentionally_not_loaded_o")}
           description={
             data?.reason ||
-            "This kernel lacks AppArmor unix-socket mediation (Debian 13 / Ubuntu 24.04). Jabali profiles are deliberately not loaded here — attaching them would break DNS/DB over unix sockets. This is expected, not a failure or a security regression."
+            "This kernel lacks AppArmor unix-socket mediation (Debian 13 / Ubuntu 24.04). Yaseir profiles are deliberately not loaded here — attaching them would break DNS/DB over unix sockets. This is expected, not a failure or a security regression."
           }
         />
       )}

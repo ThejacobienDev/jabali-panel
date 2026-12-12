@@ -55,6 +55,12 @@ describe("notificationTarget with a link outside the panel", () => {
 });
 
 describe("notificationTarget (GH #726)", () => {
+  it("updates a stored legacy link without losing query or fragment", () => {
+    expect(notificationTarget("01ABC", "/jabali-admin/updates?tab=history#latest")).toBe(
+      "/yaseir-admin/updates?tab=history#latest",
+    );
+  });
+
   it("uses the dedicated deeplink when present", () => {
     expect(notificationTarget("01ABC", "/yaseir-admin/updates")).toBe("/yaseir-admin/updates");
   });

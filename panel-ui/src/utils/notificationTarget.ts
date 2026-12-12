@@ -1,3 +1,5 @@
+import { canonicalPanelPath } from "./canonicalPanelPath";
+
 // notificationTarget — GH #726: every notification needs a click destination.
 //
 // Kinds with a dedicated deeplink use it (panel update -> Updates, ssh_login ->
@@ -5,7 +7,6 @@
 // used to dead-end on the dashboard when clicked. Fall back to the admin
 // Notifications > History tab, focused on this row, so the click always lands
 // somewhere useful.
-import { canonicalPanelPath } from "./canonicalPanelPath";
 
 export function notificationTarget(id: string, deeplink?: string | null): string {
   const link = panelPath(deeplink);

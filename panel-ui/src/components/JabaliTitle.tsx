@@ -4,10 +4,10 @@
 // current sider background. Operator branding (M28) overrides both the
 // logo source and the wordmark text via useBranding; empty brand text
 // falls back to "Jabali".
+import { YaseirCloudLogo, isYaseirBrand } from "./YaseirCloudLogo";
 import { Typography } from "antd";
 import { useThemeMode } from "../theme/ThemeModeContext";
 import { logoURL, useBranding } from "../hooks/useBranding";
-import { YaseirCloudLogo, isYaseirBrand } from "./YaseirCloudLogo";
 
 interface JabaliTitleProps {
   collapsed?: boolean;

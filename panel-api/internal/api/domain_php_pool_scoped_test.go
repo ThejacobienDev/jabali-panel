@@ -25,7 +25,7 @@ func TestScopedDomainPHPVersionBind(t *testing.T) {
 	}{
 		{"installed", "u1", "write:php", select83, []string{"8.3", "8.4"}, 200, ""},
 		{"read scope", "u1", "read:php", select83, []string{"8.3", "8.4"}, 403, ""},
-		{"foreign owner", "u2", "write:php", select83, []string{"8.3", "8.4"}, 403, ""},
+		{"foreign owner", "u2", "write:php", select83, []string{"8.3", "8.4"}, 404, "domain_not_found"},
 		{"missing install", "u1", "write:php", select83, []string{"8.4"}, 400, "unsupported_php_version"},
 		{"missing inventory", "u1", "write:php", select83, nil, 503, "php_versions_unavailable"},
 		{"pool selection", "u1", "write:php", `{"pool_id":"p84"}`, []string{"8.4"}, 400, "invalid_php_version"},

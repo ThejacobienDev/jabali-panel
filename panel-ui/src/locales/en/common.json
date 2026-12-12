@@ -21,7 +21,6 @@
     "deny": "Cancel",
     "allow": "Allow access"
   },
-  "pageLoading": "Loading",
   "nav": {
     "admin": {
       "dashboard": "Dashboard",
@@ -577,7 +576,7 @@
     "select_a_user": "Select a user",
     "tls_certificate": "TLS certificate",
     "user": "User",
-    "where_this_domain_s_email_is_hosted_none_and": "Where this domain's email is hosted. 'None' and the external providers skip Jabali's mail DNS records and mail certificate SANs.",
+    "where_this_domain_s_email_is_hosted_none_and": "Where this domain's email is hosted. 'None' and the external providers skip Yaseir's mail DNS records and mail certificate SANs.",
     "www_address_automatic_main_domain": "Automatic adds a www CNAME and puts www.<domain> in the certificate for a main domain (example.com, example.co.il), not for a subdomain (blog.example.com). You can switch it later on the domain."
   },
   "domaindeliverabilitysection": {
@@ -1777,7 +1776,7 @@
     "optional_paste_the_google_domainkey_txt_valu": "Optional. Paste the google._domainkey TXT value from Google Admin. MX/SPF are added automatically.",
     "optional_your_tenant_onmicrosoft_com_adds_th": "Optional. Your <tenant>.onmicrosoft.com — adds the selector1/2 DKIM CNAMEs. MX/SPF/autodiscover are added automatically.",
     "tls_certificate": "TLS certificate",
-    "where_this_domain_s_email_is_hosted_none_and": "Where this domain's email is hosted. 'None' and the external providers skip Jabali's mail DNS records and mail certificate SANs."
+    "where_this_domain_s_email_is_hosted_none_and": "Where this domain's email is hosted. 'None' and the external providers skip Yaseir's mail DNS records and mail certificate SANs."
   },
   "userdomainlist": {
     "actions": "Actions",
@@ -2069,7 +2068,8 @@
   },
   "jabalifooter": {
     "source_code": "Source code",
-    "translate": "Translate Jabali into your language"
+    "translate": "Help translate the panel",
+    "yaseir_credit": "Developed and operated by Yaseir"
   },
   "notificationbell": {
     "clear": "Clear",
@@ -2193,5 +2193,6 @@
   "impersonation": {
     "viewing": "Viewing as {{username}} — acting on this user's behalf. Every action is logged.",
     "exit": "Exit"
-  }
+  },
+  "pageLoading": "Loading"
 }

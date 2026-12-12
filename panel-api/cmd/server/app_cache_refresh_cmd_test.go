@@ -85,3 +85,48 @@ func TestRefreshCachePlugin_ResyncsTheACLAfterEachRefresh(t *testing.T) {
 		t.Fatal("the sweep must build the Redis + cache token deps the re-sync needs")
 	}
 }
+
+// A cache-enabled WordPress site gets the plugin re-staged; one with cache
+// off only has the plugin's dev files removed, never the plugin staged into
+// it; anything else is passed by.
+func TestCacheSweepCommand(t *testing.T) {
+	for _, c := range []struct {
+		app, status string
+		cache       bool
+		want        string
+	}{
+		{"wordpress", "ready", true, "wordpress.cache_plugin_refresh"},
+		{"wordpress", "ready", false, "wordpress.cache_plugin_strip"},
+		{"wordpress", "installing", true, ""},
+		{"wordpress", "failed", false, ""},
+		{"joomla", "ready", true, ""},
+		{"joomla", "ready", false, ""},
+	} {
+		if got := cacheSweepCommand(c.app, c.status, c.cache); got != c.want {
+			t.Errorf("cacheSweepCommand(%q, %q, %v) = %q, want %q", c.app, c.status, c.cache, got, c.want)
+		}
+	}
+}
+
+// A site whose plugin tests were just removed gets its page cache purged:
+// nginx would keep serving their cached output as STALE.
+func TestCacheSweep_PurgesThePageCacheOnlyWhenDevFilesWentAway(t *testing.T) {
+	for _, c := range []struct {
+		res  cachePluginRefreshResult
+		want bool
+	}{
+		{cachePluginRefreshResult{Refreshed: true, DevFilesRemoved: true}, true},
+		{cachePluginRefreshResult{Removed: []string{"tests"}}, true},
+		{cachePluginRefreshResult{Refreshed: true}, false},
+		{cachePluginRefreshResult{Removed: []string{}}, false},
+	} {
+		if got := c.res.devFilesGone(); got != c.want {
+			t.Errorf("devFilesGone(%+v) = %v, want %v", c.res, got, c.want)
+		}
+	}
+	src := stripLineComments(readGoSource(t, "app_cache_refresh_cmd.go"))
+	gone, purge := strings.Index(src, "if res.devFilesGone() {"), strings.Index(src, `"nginx.cache.purge"`)
+	if gone < 0 || purge < gone {
+		t.Fatalf("the sweep must purge the page cache under devFilesGone (at %d, purge at %d)", gone, purge)
+	}
+}

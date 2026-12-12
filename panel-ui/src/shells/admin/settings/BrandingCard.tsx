@@ -157,7 +157,7 @@ export const BrandingCard = () => {
             label={t("brandingcard.brand_text")}
             name="panel_brand_text"
             rules={[{ max: 60, message: "<= 60 chars" }]}
-            extra="Shown next to the logo, on the sign-in page and as the browser tab title. Empty keeps the Jabali name."
+            extra="Shown next to the logo, on the sign-in page and as the browser tab title. Empty keeps the Yaseir name."
           >
             <Input placeholder={t("brandingcard.jabali")} maxLength={60} showCount />
           </Form.Item>

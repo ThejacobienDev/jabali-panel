@@ -297,7 +297,7 @@ export function MigrateRemoteDrawer({ open, onClose, onSuccess }: Props) {
                 showIcon
                 style={{ marginBottom: 16 }}
                 message="Migration token"
-                description="On the source site install the jabali-migrator plugin (Tools → Jabali Migrator), generate a token, and paste it here."
+                description="On the source site install the jabali-migrator plugin (Tools → migration plugin), generate a token, and paste it here."
               />
               <Form.Item
                 name="plugin_token"
@@ -413,7 +413,7 @@ export function MigrateRemoteDrawer({ open, onClose, onSuccess }: Props) {
                 type="info"
                 showIcon
                 message="Start the migration"
-                description="Jabali pulls the database + files from the source and imports them into your domain. This runs as a background job — you can close this window and the site will appear in Applications when it finishes."
+                description="Yaseir pulls the database + files from the source and imports them into your domain. This runs as a background job — you can close this window and the site will appear in Applications when it finishes."
               />
               <Button
                 type="primary"

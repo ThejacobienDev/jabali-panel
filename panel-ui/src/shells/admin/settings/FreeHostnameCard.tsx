@@ -171,7 +171,7 @@ export const FreeHostnameCard = () => {
     <Card
       title={
         <>
-          Free Jabali hostname {registered && inUse && !moved && <Tag color="green">active</Tag>}
+          Free Yaseir hostname {registered && inUse && !moved && <Tag color="green">active</Tag>}
           {registered && moved && <Tag color="orange">address changed</Tag>}
         </>
       }

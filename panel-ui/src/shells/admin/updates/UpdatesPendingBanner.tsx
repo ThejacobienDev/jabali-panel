@@ -128,7 +128,7 @@ export const OsSecurityUpdatesBanner = () => {
           {disabled
             ? `This Internet-facing host will not apply OS security patches automatically${
                 pendingSecurity > 0 ? ` (${pendingSecurity} pending)` : ""
-              }. ${patchAge} A Jabali panel update does not apply OS packages.`
+              }. ${patchAge} A Yaseir panel update does not apply OS packages.`
             : rebootRequired
               ? `Security packages are installed but a reboot is needed to activate them (e.g. kernel/libc). ${patchAge}`
               : `${patchAge} They apply automatically in the maintenance window; review them now if urgent.`}

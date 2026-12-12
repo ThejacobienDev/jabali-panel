@@ -180,7 +180,7 @@
       "action_auto": "Открыть обновления"
     },
     "host": {
-      "build": "Jabali {{sha}}",
+      "build": "Yaseir {{sha}}",
       "uptime_days_one": "работает {{count}} день",
       "uptime_days_few": "работает {{count}} дня",
       "uptime_days_many": "работает {{count}} дней",
@@ -549,7 +549,7 @@
     "select_a_user": "Выберите пользователя",
     "tls_certificate": "Сертификат TLS",
     "user": "Пользователь",
-    "where_this_domain_s_email_is_hosted_none_and": "Где размещена почта этого домена. Варианты «Нет» и внешние провайдеры пропускают почтовые DNS-записи Jabali и имена SAN почтового сертификата."
+    "where_this_domain_s_email_is_hosted_none_and": "Где размещена почта этого домена. Варианты «Нет» и внешние провайдеры пропускают почтовые DNS-записи Yaseir и имена SAN почтового сертификата."
   },
   "domaindeliverabilitysection": {
     "deliverability_score": "Оценка доставляемости",
@@ -843,7 +843,7 @@
     "couldn_t_enable_browser_push": "Не удалось включить push-уведомления браузера",
     "notifications_appear_via_your_operating_syst": "Уведомления показываются через операционную систему, даже когда вкладка панели не активна. Отключить можно в любой момент ниже.",
     "open_the_site_permissions_for_this_domain_in": "Откройте разрешения сайта для этого домена в настройках браузера, снова разрешите уведомления и перезагрузите страницу.",
-    "this_browser_is_receiving_jabali_push_notifi": "Этот браузер получает push-уведомления Jabali",
+    "this_browser_is_receiving_jabali_push_notifi": "Этот браузер получает push-уведомления Yaseir",
     "web_push_relies_on_the_service_worker_push_a": "Web Push работает через Service Worker и Push API. Попробуйте современный Chrome, Firefox, Safari 16+ или Edge."
   },
   "packagecreate": {
@@ -1310,7 +1310,7 @@
   "brandingcard": {
     "brand_text": "Текст бренда",
     "browser_cache": "Кэш браузера",
-    "jabali": "Jabali",
+    "jabali": "Yaseir",
     "newly_uploaded_logos_may_take_up_to_5_minute": "Из-за HTTP-кэша новые логотипы могут появиться во всех сеансах только через 5 минут. Чтобы сразу увидеть свой, перезагрузите страницу без кэша (Ctrl+Shift+R).",
     "panel_branding": "Брендинг панели"
   },
@@ -1735,7 +1735,7 @@
     "optional_paste_the_google_domainkey_txt_valu": "Необязательно. Вставьте значение TXT google._domainkey из Google Admin. Записи MX/SPF добавляются автоматически.",
     "optional_your_tenant_onmicrosoft_com_adds_th": "Необязательно. Ваш <tenant>.onmicrosoft.com — добавляет записи CNAME DKIM selector1/2. Записи MX/SPF/autodiscover добавляются автоматически.",
     "tls_certificate": "Сертификат TLS",
-    "where_this_domain_s_email_is_hosted_none_and": "Где размещена почта этого домена. Варианты «Нет» и внешние провайдеры пропускают почтовые DNS-записи Jabali и имена SAN почтового сертификата."
+    "where_this_domain_s_email_is_hosted_none_and": "Где размещена почта этого домена. Варианты «Нет» и внешние провайдеры пропускают почтовые DNS-записи Yaseir и имена SAN почтового сертификата."
   },
   "userdomainlist": {
     "actions": "Действия",
@@ -2016,7 +2016,7 @@
   },
   "installappbutton": {
     "install_app": "Установить на устройство",
-    "install_jabali_as_an_app": "Установить Jabali как приложение"
+    "install_jabali_as_an_app": "Установить Yaseir как приложение"
   },
   "jabalifooter": {
     "source_code": "Исходный код"

@@ -155,6 +155,11 @@ const BrandingTitleApplier = () => {
 
 const PANEL_FONT_PX: Record<string, number> = { small: 13, medium: 15, large: 17 };
 
+function LegacyPanelRoute() {
+  const { pathname, search, hash } = useLocation();
+  return <Navigate replace to={{ pathname: canonicalPanelPath(pathname), search, hash }} />;
+}
+
 const ThemedApp = () => {
   const { mode } = useThemeMode();
   // Re-render the ConfigProvider when the language changes so AntD picks up
@@ -226,6 +231,8 @@ const ThemedApp = () => {
         <RouteErrorBoundary>
         <Suspense fallback={<PageLoader />}>
         <Routes>
+          <Route path="/jabali-admin/*" element={<LegacyPanelRoute />} />
+          <Route path="/jabali-panel/*" element={<LegacyPanelRoute />} />
           {/* ---------------- admin shell ---------------- */}
           <Route
             path="/yaseir-admin"

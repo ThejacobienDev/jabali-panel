@@ -207,7 +207,7 @@ export const AdminSystemJobs = () => {
     <div>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "center", justifyContent: "space-between", marginBottom: 16 }}>
         <Typography.Text type="secondary" style={{ flex: "1 1 320px" }}>
-          Scheduled jobs Jabali runs on this server. Security jobs always stay on. Jobs that are set up on another page
+          Scheduled jobs Yaseir runs on this server. Security jobs always stay on. Jobs that are set up on another page
           link there.
         </Typography.Text>
         <Space>

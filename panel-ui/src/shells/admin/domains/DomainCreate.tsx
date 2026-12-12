@@ -188,8 +188,8 @@ export const DomainCreate = () => {
               {
                 value: "jabali",
                 label: mailInstalled
-                  ? "Jabali mail (this server)"
-                  : "Jabali mail (not installed)",
+                  ? "Yaseir mail (this server)"
+                  : "Yaseir mail (not installed)",
                 disabled: !mailInstalled,
               },
               { value: "none", label: "No mail" },

@@ -179,7 +179,7 @@ export const DNSRecordsPanel = ({ domainId }: DNSRecordsPanelProps) => {
   const isCompact = !screens.md;
 
   // Back-link target: DNS list in the same shell we're currently in.
-  // Admin path prefix is /yaseir-admin; user path prefix is /jabali-panel.
+  // Admin path prefix is /yaseir-admin; user path prefix is /yaseir-panel.
   const dnsListPath = location.pathname.startsWith("/yaseir-admin")
     ? "/yaseir-admin/dns"
     : "/yaseir-panel/dns";
