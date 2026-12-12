@@ -27,6 +27,7 @@ server {
     }
 
 
+
     # JAB-271: no force-redirect on :80 -> serve the real docroot over plain
     # HTTP (what the CF-Flexible / grey-cloud / pre-redirect visitor hits),
     # the SAME site config as :443. Without this the :80 block had neither a
@@ -194,7 +195,7 @@ server {
         fastcgi_cache_background_update on;
         fastcgi_cache_revalidate on;
         access_log /var/log/nginx/jcache-example.com.log jcache buffer=8k flush=5s;
-        # A location's own access_log replaces the server's: keep the site log too.
+        # A location access_log replaces the server log; preserve the same privacy condition.
         access_log /var/log/nginx/example.com-access.log;
         add_header X-Jabali-Cache $upstream_cache_status always;
         # JAB-70: re-declare security headers (a location's add_header suppresses
@@ -272,7 +273,7 @@ server {
         fastcgi_cache_background_update on;
         fastcgi_cache_revalidate on;
         access_log /var/log/nginx/jcache-example.com.log jcache buffer=8k flush=5s;
-        # A location's own access_log replaces the server's: keep the site log too.
+        # A location access_log replaces the server log; preserve the same privacy condition.
         access_log /var/log/nginx/example.com-access.log;
         add_header X-Jabali-Cache $upstream_cache_status always;
         # JAB-70: re-declare security headers (a location's add_header suppresses
@@ -309,6 +310,7 @@ server {
     error_page 404 /jabali-err-404.html;
     error_page 403 /jabali-err-403.html;
     error_page 500 502 503 504 /jabali-err-500.html;
+
 
 
 

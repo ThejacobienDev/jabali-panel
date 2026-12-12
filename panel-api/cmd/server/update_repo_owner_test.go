@@ -120,6 +120,11 @@ func TestEnforceRepoOwnershipMovesJabaliOwnedCheckoutAside(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(repo, "panel-ui"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	if os.Geteuid() == 0 {
+		if err := os.Chown(filepath.Join(repo, ".git"), 65534, 65534); err != nil {
+			t.Fatal(err)
+		}
+	}
 	var calls []string
 	reclonedTo := ""
 	migrated, err := enforceRepoOwnership(repo,

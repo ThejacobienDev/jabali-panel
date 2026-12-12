@@ -32,9 +32,9 @@ func gh1999Vhost(fallback string, hasPHP bool) vhostData {
 // fallback written out literally, as it was.
 func TestVhost_NoFrontControllerIsByteIdentical(t *testing.T) {
 	const tok = "{{.TryFilesFallback}}"
-	// location / and, with the page cache on, the static-file locations.
-	if strings.Count(vhostTemplate, tok) != 2 {
-		t.Fatalf("expected the fallback token twice in vhostTemplate")
+	// The regular location, cached locations and cookie-gate map share the fallback.
+	if strings.Count(vhostTemplate, tok) != 3 {
+		t.Fatal("expected three fallback sites in the vhost template")
 	}
 	ref, err := templ.New("ref").Parse(strings.ReplaceAll(vhostTemplate, tok, "/index.php?$query_string"))
 	if err != nil {
