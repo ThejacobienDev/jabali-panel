@@ -103,3 +103,88 @@ func TestIniOverride_RejectsOverlongValue(t *testing.T) {
 		t.Fatalf("256 chars: %d %s, want 400", w.Code, w.Body.String())
 	}
 }
+
+// opcache.file_cache is on or off, kind value, on create and on update; the
+// agent renders the path itself, so a path is refused. A saved override starts
+// the pool's reconcile in the background, which reads the mock's shared pool,
+// so a successful save is always the last request on its router.
+func TestIniOverride_OpcacheFileCacheIsOnOrOff(t *testing.T) {
+	r, ov, pools := setupIniOverrideRouter(t)
+	ov.Create(context.Background(), &models.PHPPoolIniOverride{ID: "o-fc", PoolID: "p1", Directive: "opcache.file_cache", Value: "on", Kind: "value"})
+	// Refused saves start no reconcile.
+	for _, body := range []string{
+		`{"directive":"opcache.file_cache","value":"/tmp","kind":"value"}`,
+		`{"directive":"opcache.file_cache","value":"1","kind":"value"}`,
+		`{"directive":"opcache.file_cache","value":"on","kind":"flag"}`,
+	} {
+		if w := iniOverrideReq(t, r, http.MethodPost, "/api/v1/php-pools/p1/ini-overrides", body); w.Code != http.StatusBadRequest {
+			t.Fatalf("create %s: %d %s, want 400", body, w.Code, w.Body.String())
+		}
+	}
+	if w := iniOverrideReq(t, r, http.MethodPut, "/api/v1/php-pools/p1/ini-overrides/o-fc", `{"value":"/var/cache/jabali/opcache/alice"}`); w.Code != http.StatusBadRequest {
+		t.Fatalf("update to a path: %d %s, want 400", w.Code, w.Body.String())
+	}
+	if len(ov.rows) != 3 || ov.rows["o-fc"].Value != "on" {
+		t.Fatalf("a refused save was stored: %d rows, o-fc=%q", len(ov.rows), ov.rows["o-fc"].Value)
+	}
+	if w := iniOverrideReq(t, r, http.MethodPut, "/api/v1/php-pools/p1/ini-overrides/o-fc", `{"value":"Off"}`); w.Code != http.StatusOK {
+		t.Fatalf("update Off: %d %s, want 200", w.Code, w.Body.String())
+	}
+	pools.settleReconcile(t)
+	if got := ov.rows["o-fc"].Value; got != "off" {
+		t.Fatalf("stored %q, want off", got)
+	}
+
+	r, ov, pools = setupIniOverrideRouter(t)
+	w := iniOverrideReq(t, r, http.MethodPost, "/api/v1/php-pools/p1/ini-overrides", `{"directive":"opcache.file_cache","value":"ON","kind":"value"}`)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create ON: %d %s, want 201", w.Code, w.Body.String())
+	}
+	pools.settleReconcile(t)
+	if o, ok := ov.byDirective("p1", "opcache.file_cache"); !ok || o.Value != "on" {
+		t.Fatalf("stored %+v ok=%v, want on", o, ok)
+	}
+}
+
+// GH #2698 follow-up: opcache.enable is an on/off flag. Given as kind value with
+// a boolean word, it is saved as the flag the agent accepts, not as a value row
+// that fails every later apply of the pool.
+func TestIniOverride_FlagDirectiveAsValueIsSavedAsFlag(t *testing.T) {
+	r, ov, pools := setupIniOverrideRouter(t)
+	w := iniOverrideReq(t, r, http.MethodPost, "/api/v1/php-pools/p1/ini-overrides", `{"directive":"opcache.enable","value":"On","kind":"value"}`)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create opcache.enable On: %d %s, want 201", w.Code, w.Body.String())
+	}
+	pools.settleReconcile(t)
+	o, ok := ov.byDirective("p1", "opcache.enable")
+	if !ok || o.Kind != "flag" || o.Value != "on" {
+		t.Fatalf("stored %+v ok=%v, want kind flag value on", o, ok)
+	}
+}
+
+// A directive the agent does not know is refused when saving, with nothing
+// stored, on create and on update (a row saved before this check).
+func TestIniOverride_UnknownDirectiveIsRefused(t *testing.T) {
+	r, ov, _ := setupIniOverrideRouter(t)
+	for _, body := range []string{
+		`{"directive":"unknown.directive","value":"1","kind":"value"}`,
+		`{"directive":"open_basedir","value":"/","kind":"value"}`,
+	} {
+		w := iniOverrideReq(t, r, http.MethodPost, "/api/v1/php-pools/p1/ini-overrides", body)
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "invalid_directive") {
+			t.Fatalf("create %s: %d %s, want 400 invalid_directive", body, w.Code, w.Body.String())
+		}
+	}
+	if len(ov.rows) != 2 {
+		t.Fatalf("a refused create was stored: %d rows", len(ov.rows))
+	}
+
+	ov.Create(context.Background(), &models.PHPPoolIniOverride{ID: "o-bad", PoolID: "p1", Directive: "unknown.directive", Value: "1", Kind: "value"})
+	w := iniOverrideReq(t, r, http.MethodPut, "/api/v1/php-pools/p1/ini-overrides/o-bad", `{"value":"2"}`)
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "invalid_directive") {
+		t.Fatalf("update unknown directive: %d %s, want 400 invalid_directive", w.Code, w.Body.String())
+	}
+	if got := ov.rows["o-bad"].Value; got != "1" {
+		t.Fatalf("a refused update was stored: %q", got)
+	}
+}

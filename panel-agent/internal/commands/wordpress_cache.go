@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"os/user"
@@ -393,6 +394,9 @@ type wordpressCachePluginRefreshResult struct {
 	Refreshed bool   `json:"refreshed"` // false when the site was skipped
 	Version   string `json:"version,omitempty"`
 	Detail    string `json:"detail,omitempty"`
+	// DevFilesRemoved: the site's old copy had the plugin's tests or
+	// scripts (cachePluginDevOnly), which the re-staging removed.
+	DevFilesRemoved bool `json:"dev_files_removed,omitempty"`
 }
 
 // wordpressCachePluginRefreshHandler re-stages the jabali-cache plugin on one
@@ -402,15 +406,9 @@ type wordpressCachePluginRefreshResult struct {
 // plugin without a manual cache re-toggle. The panel tightens the site's Redis
 // ACL from the version reported here (ADR-0173).
 func wordpressCachePluginRefreshHandler(ctx context.Context, raw json.RawMessage) (any, error) {
-	var p wordpressCachePluginRefreshParams
-	if err := json.Unmarshal(raw, &p); err != nil {
-		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: fmt.Sprintf("parse params: %v", err)}
-	}
-	if !strings.HasPrefix(p.InstallPath, homesRoot+"/") || strings.Contains(p.InstallPath, "..") {
-		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: "install_path must be under " + homesRoot + "/ with no .."}
-	}
-	if p.OSUser == "" {
-		return nil, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: "os_user required"}
+	p, err := parseCachePluginParams(raw)
+	if err != nil {
+		return nil, err
 	}
 
 	if !strings.EqualFold(os.Getenv("JABALI_WP_CACHE_SOURCE"), "wordpress-org") {
@@ -422,6 +420,9 @@ func wordpressCachePluginRefreshHandler(ctx context.Context, raw json.RawMessage
 		return wordpressCachePluginRefreshResult{Refreshed: false, Detail: "plugin not installed: " + truncateReason(out, 200)}, nil
 	}
 
+	// --force replaces the whole folder, so any dev files an earlier bundled
+	// staging left there go too; report them so the panel purges the cache.
+	dev := cachePluginHasDevFiles(p.InstallPath, p.OSUser)
 	// Use `plugin install --force`, NOT `plugin update`: `update` honors
 	// WordPress's ~12h "update available?" transient, so right after a WP.org
 	// release it can report "nothing to do" and silently no-op. `install --force`
@@ -434,7 +435,23 @@ func wordpressCachePluginRefreshHandler(ctx context.Context, raw json.RawMessage
 	}
 	// Report the resulting version (best-effort).
 	ver, _ := runWPAsTenantOut(ctx, p.OSUser, p.InstallPath, "plugin", "get", "jabali-cache", "--field=version")
-	return wordpressCachePluginRefreshResult{Refreshed: true, Version: strings.TrimSpace(ver)}, nil
+	return wordpressCachePluginRefreshResult{Refreshed: true, Version: strings.TrimSpace(ver), DevFilesRemoved: dev}, nil
+}
+
+// parseCachePluginParams reads and checks the params of the cache_plugin
+// commands.
+func parseCachePluginParams(raw json.RawMessage) (wordpressCachePluginRefreshParams, error) {
+	var p wordpressCachePluginRefreshParams
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return p, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: fmt.Sprintf("parse params: %v", err)}
+	}
+	if !strings.HasPrefix(p.InstallPath, homesRoot+"/") || strings.Contains(p.InstallPath, "..") {
+		return p, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: "install_path must be under " + homesRoot + "/ with no .."}
+	}
+	if p.OSUser == "" {
+		return p, &agentwire.AgentError{Code: agentwire.CodeInvalidArgument, Message: "os_user required"}
+	}
+	return p, nil
 }
 
 // refreshBundledCachePlugin re-stages the release bundle on one site. It runs
@@ -447,10 +464,31 @@ func refreshBundledCachePlugin(ctx context.Context, installPath, osUser string) 
 	if fi, err := os.Stat(plugins); err != nil || !fi.IsDir() {
 		return wordpressCachePluginRefreshResult{Refreshed: false, Detail: "no wp-content/plugins directory"}, nil
 	}
+	dev := cachePluginHasDevFiles(installPath, osUser)
 	if err := stageBundledCachePlugin(ctx, installPath, osUser); err != nil {
 		return wordpressCachePluginRefreshResult{}, err
 	}
-	return wordpressCachePluginRefreshResult{Refreshed: true, Version: bundledCachePluginVersion()}, nil
+	return wordpressCachePluginRefreshResult{Refreshed: true, Version: bundledCachePluginVersion(), DevFilesRemoved: dev}, nil
+}
+
+// cachePluginHasDevFiles reports whether a site's jabali-cache folder holds a
+// cachePluginDevOnly entry, as releases before cachePluginShipped left there.
+// An error reads as false; the staging that follows reports it.
+func cachePluginHasDevFiles(installPath, osUser string) bool {
+	home, dest, err := cachePluginTarget(installPath, osUser)
+	if err != nil {
+		return false
+	}
+	scope, err := filesafe.NewScope("", osUser, []string{home})
+	if err != nil {
+		return false
+	}
+	for _, name := range cachePluginDevOnly {
+		if li, err := scope.ExistsInScope(filepath.Join(dest, name)); err == nil && li != nil {
+			return true
+		}
+	}
+	return false
 }
 
 // pluginHeaderVersionRe matches the Version: line of a WordPress plugin header.
@@ -525,10 +563,80 @@ func stageBundledCachePlugin(ctx context.Context, installPath, osUser string) er
 	if err := scope.RemoveAllInScope(ctx, dest); err != nil {
 		return cacheStageErr("clear old plugin", dest, err)
 	}
-	if _, err := scope.CopyTreeInScope(ctx, src, dest, uid, gid); err != nil {
+	if err := scope.MkdirChownInScope(dest, 0o755, false, uid, gid); err != nil {
 		return cacheStageErr("stage plugin (bundled)", dest, err)
 	}
+	for _, name := range cachePluginShipped {
+		from := filepath.Join(src, name)
+		if _, err := os.Lstat(from); errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if _, err := scope.CopyTreeInScope(ctx, from, filepath.Join(dest, name), uid, gid); err != nil {
+			return cacheStageErr("stage plugin (bundled)", dest, err)
+		}
+	}
 	return nil
+}
+
+// cachePluginShipped is all a site gets from the bundle: the files of the
+// WordPress.org build. The bundle is the plugin's source folder, which also
+// holds its tests and release scripts (cachePluginDevOnly); those have no
+// place in a site.
+var cachePluginShipped = []string{"jabali-cache.php", "uninstall.php", "includes", "dropins", "readme.txt", "LICENSE", "CHANGELOG.md"}
+
+// cachePluginDevOnly is the rest of the source folder. Releases before
+// cachePluginShipped staged it into sites; wordpress.cache_plugin_strip
+// removes it there.
+var cachePluginDevOnly = []string{"tests", "bin", ".wordpress-org", "README.md", "config-sample.php", ".distignore", ".gitignore"}
+
+type wordpressCachePluginStripResult struct {
+	Removed []string `json:"removed"` // the dev-only entries removed; empty when there were none
+	Detail  string   `json:"detail,omitempty"`
+}
+
+// wordpressCachePluginStripHandler removes cachePluginDevOnly from one site's
+// jabali-cache folder and stages nothing, for sites with cache turned off
+// (turning cache off only deactivates the plugin). A site without the folder,
+// or with a symlink in its place, is left alone. A separate command, not a
+// refresh flag: an agent that doesn't know it refuses the call instead of
+// staging the plugin into the site.
+func wordpressCachePluginStripHandler(ctx context.Context, raw json.RawMessage) (any, error) {
+	p, err := parseCachePluginParams(raw)
+	if err != nil {
+		return nil, err
+	}
+	home, dest, err := cachePluginTarget(p.InstallPath, p.OSUser)
+	if err != nil {
+		return nil, err
+	}
+	scope, err := filesafe.NewScope("", p.OSUser, []string{home})
+	if err != nil {
+		return nil, bkInternal("plugin strip scope", err)
+	}
+	res := wordpressCachePluginStripResult{Removed: []string{}}
+	li, err := scope.ExistsInScope(dest)
+	if err != nil {
+		return nil, cacheStageErr("look at the plugin", dest, err)
+	}
+	if li == nil || !li.IsDir {
+		res.Detail = "no jabali-cache folder"
+		return res, nil
+	}
+	for _, name := range cachePluginDevOnly {
+		target := filepath.Join(dest, name)
+		li, err := scope.ExistsInScope(target)
+		if err != nil {
+			return nil, cacheStageErr("look at "+name, dest, err)
+		}
+		if li == nil {
+			continue
+		}
+		if err := scope.RemoveAllInScope(ctx, target); err != nil {
+			return nil, cacheStageErr("remove "+name, dest, err)
+		}
+		res.Removed = append(res.Removed, name)
+	}
+	return res, nil
 }
 
 // cacheStageErr names a refused path, so an operator can tell it from a fault:
@@ -546,4 +654,5 @@ func cacheStageErr(step, dest string, err error) error {
 func init() {
 	Default.Register("wordpress.cache_set", wordpressCacheSetHandler)
 	Default.Register("wordpress.cache_plugin_refresh", wordpressCachePluginRefreshHandler)
+	Default.Register("wordpress.cache_plugin_strip", wordpressCachePluginStripHandler)
 }

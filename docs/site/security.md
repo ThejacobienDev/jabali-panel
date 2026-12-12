@@ -177,7 +177,7 @@ and every other rule still checks the `sbjs_…` cookies.
 
 `/jabali-admin/security` → AppArmor — per-profile status (enforce / complain / **missing**).
 
-Jabali ships and manages these daemon profiles: `jabali-panel` (panel API), `jabali-bulwark` (webmail), `stalwart-mail`, and `jabali-fpm-app` (the per-user PHP-FPM/WordPress workload profile, attached to fpm-exec; ships complain-first for the soak, flip to enforce per-host after soak-readiness shows 0 would-deny). In enforce mode `jabali-fpm-app` lets tenant PHP start only the shell (`sh`/`bash`/`dash`), `cat` and the `mail()` shim, so `exec()`/`shell_exec()` calls to other programs (`df`, `ls`, `grep`, `id`, …) fail with "Permission denied" even when the hosting package allows those functions; the domain's PHP Settings page marks them **Starts only the shell and cat**. Its explicit deny rules hold in complain mode too: tenant PHP can't read `/etc/shadow`, `/root` or any account's `.ssh`, and can't connect to the system D-Bus. While the profile is in complain mode or not loaded, an allowed exec function can run any program the site's user can run (shell access, for whoever takes over the site); PHP Settings then marks it **Can start any program**, and the package editor warns as soon as a package allows one. Nothing else limits it: PHP Defense lifts its exec ban for packages that allow exec. A profile that fails to load or is purged is reported as **missing** (red) rather than silently omitted — an absent profile means an unconfined daemon.
+Jabali ships and manages these daemon profiles: `jabali-panel` (panel API), `jabali-bulwark` (webmail), `stalwart-mail`, and `jabali-fpm-app` (the per-user PHP-FPM/WordPress workload profile, attached to fpm-exec; ships complain-first for the soak, flip to enforce per-host after soak-readiness shows 0 would-deny). In enforce mode `jabali-fpm-app` lets tenant PHP start only the shell (`sh`/`bash`/`dash`), `cat`, the `mail()` shim and the PHP Defense upload scan (which runs `yr` in a child profile of its own), so `exec()`/`shell_exec()` calls to other programs (`df`, `ls`, `grep`, `id`, …) fail with "Permission denied" even when the hosting package allows those functions; the domain's PHP Settings page marks them **Starts only the shell and cat**. Its explicit deny rules hold in complain mode too: tenant PHP can't read `/etc/shadow`, `/root` or any account's `.ssh`, and can't connect to the system D-Bus. While the profile is in complain mode or not loaded, an allowed exec function can run any program the site's user can run (shell access, for whoever takes over the site); PHP Settings then marks it **Can start any program**, and the package editor warns as soon as a package allows one. Nothing else limits it: PHP Defense lifts its exec ban for packages that allow exec. A profile that fails to load or is purged is reported as **missing** (red) rather than silently omitted — an absent profile means an unconfined daemon.
 
 `jabali-sendmail` confines the PHP `mail()` shim: `jabali-fpm-app` hands the shim to it whenever a site's PHP sends mail. It ships in its own profile file, so its mode is switched on its own: an admin can keep `jabali-fpm-app` in complain (so `df`, `ls` and the like work from PHP) and still enforce `jabali-sendmail`. `jabali update` keeps the mode each profile is loaded in, so a server where the shim was enforced along with `jabali-fpm-app` keeps it enforced. With a smarthost selected for website mail, the profile also lets the shim read the mode file and connect to the website mail relay's socket; the relay itself runs as its own `jabali-mailrelay` user under a systemd sandbox (no capabilities, read-only system, no `/home`). The daily auto-promotion timer (below) doesn't switch `jabali-fpm-app` or `jabali-sendmail`; an admin does.
 
@@ -197,7 +197,7 @@ The panel API daemon holds **no** AppArmor policy-management capability (`mac_ad
 
 ## Snuffleupagus
 
-PHP runtime hardening, built for every installed PHP version and loaded into PHP-FPM and the PHP command line. The mode is **off** by default; **simulation** logs what would be stopped and **enforce** stops it. The loaded rules block the command-execution functions (`system`, `exec`, `shell_exec`, `passthru`, `popen`, `proc_open`, `pcntl_exec`), `assert`, `show_source`, `highlight_file` and `phpinfo`, and harden sessions (SameSite cookie, signed `unserialize()` data, XXE protection). More rules ship in the bundle but are not loaded yet; see [PHP Defense](./admin/snuffleupagus.md).
+PHP runtime hardening, built for every installed PHP version and loaded into PHP-FPM and the PHP command line. The mode is **off** by default; **simulation** logs what would be stopped and **enforce** stops it. The loaded rules block the command-execution functions (`system`, `exec`, `shell_exec`, `passthru`, `popen`, `proc_open`, `pcntl_exec`), `assert`, `show_source`, `highlight_file` and `phpinfo`, and harden sessions (SameSite cookie, signed `unserialize()` data, XXE protection). Every file uploaded to a PHP site is scanned with YARA-X before the site sees it; in enforce mode a match stops the upload. More rules ship in the bundle but are not loaded yet; see [PHP Defense](./admin/snuffleupagus.md).
 
 ## AIDE host-integrity
 
@@ -209,22 +209,22 @@ Security → AIDE runs a check, or rebuilds the baseline, in the background; the
 
 nftables + cgroup v2 vmap. Each user's processes run in their slice; the nftables ruleset matches by cgroup ID and decides:
 
-- Allow `:443` to anywhere (HTTPS — legitimate API use).
-- Allow `:587/465/993` to the panel's own mail host (so PHP scripts can submit mail).
-- Drop everything else by default.
+- Allow loopback to any port.
+- Allow TCP `25, 53, 80, 110, 143, 443, 465, 587, 993, 995` and UDP `53` to any destination.
+- Drop everything else in an enforced policy. A learning policy allows and logs it.
 
 **External database ports are dropped by default**. The default
-allowlist is web + mail only (`25, 53, 80, 443, 465, 587`); outbound to a
+allowlist is web, mail and DNS only (TCP `25, 53, 80, 110, 143, 443, 465, 587, 993, 995`, UDP `53`); outbound to a
 **remote** database — MSSQL `1433`, MySQL/MariaDB `3306`, PostgreSQL `5432`,
 Redis `6379`, MongoDB `27017`, etc. — is dropped by the enforced chain. This is
 intentional (a compromised tenant can't exfiltrate to or pivot through an
 arbitrary remote DB), but it also blocks a *legitimate* app that connects to an
 external managed database. A dropped connection surfaces in the panel under
-**Users → Edit → Egress** (recent drops feed) so the operator can see *why* a
+**Security → Egress (per-user)** (click a user's drop count) so the operator can see *why* a
 tenant's outbound DB connection is failing rather than guessing.
 
-To allow a legitimate external DB, add the port (and optionally the destination
-CIDR) to that user's egress allowlist under **Users → Edit → Egress**. Prefer a
+To allow a legitimate external DB, add the port and the destination CIDR to that
+user's allowlist under **Security → Egress (per-user) → Edit policy**. Prefer a
 CIDR-scoped rule (the specific DB host) over opening the port to `0.0.0.0/0`.
 
 **FTP needs no egress entry.** An FTP session runs as its user, so the directory
@@ -235,7 +235,7 @@ against the allowlist. Earlier releases dropped those replies, so FTP logged in
 and then timed out on the first listing. An `0.0.0.0/0` entry added to work
 around that lets the user's processes connect to any IPv4 address on any port, and can be removed.
 
-Admin overrides per-user under Users → Edit → Egress.
+Admins override per user under Security → Egress (per-user) → Edit policy.
 
 **Every hosting user is enrolled.** The reconciler gives each user without a
 policy a row on every tick. On a host installed before the egress firewall
@@ -243,7 +243,7 @@ existed, the row starts in **learning**: each new connection the allowlist
 would block is allowed and logged (`journalctl -k | grep jabali-egress-learn-<user>`),
 and Security → Egress lists it as **Allowed (learning)**. After 7 days
 the nightly timer switches it to **enforced**. On newer hosts it starts
-enforced. Watch **Users → Edit → Egress** during those 7 days, and add the
+enforced. Watch **Security → Egress (per-user)** during those 7 days, and add the
 extras a tenant's app needs. To hold every learning user in learning, run
 `echo learning > /etc/jabali/per-user-egress.pin`. The
 `/etc/jabali/per-user-egress.mode` file only picks the starting state; it is
@@ -288,6 +288,19 @@ is picked up on the next reconciler pass, within a minute.
 
 ## Additional hardening
 
+- **Another account's data looks like missing data** — when a request names
+  something that belongs to another account (an id in the URL path, the query
+  string or the request body), the panel answers `404 Not Found`, exactly as it
+  does for an id that doesn't exist. A user can't probe which ids exist on the
+  server. API clients that expected `403` for this case now get `404`.
+- **Uploads never run as PHP** — on every site, nginx refuses (`403`) a `.php`
+  file under WordPress's `wp-content/uploads` folder or Drupal's
+  `sites/<site>/files` folder instead of running it, so a web shell dropped
+  through a vulnerable upload form can't execute. nginx also never serves the
+  folders WordPress plugins keep private on Apache with `.htaccess`:
+  WooCommerce's paid downloads (served only through the store) and logs,
+  FunnelKit's data and All-in-One WP Migration's backups. To allow a path
+  anyway, add a `^~` prefix location for it in the domain's nginx directives.
 - **Step-up auth for high-risk admin tools** — the admin File Manager
   and Root Terminal require a fresh (recent-auth / MFA) re-authentication before
   they open, so a stolen session alone can't reach a root shell or the whole

@@ -4433,6 +4433,9 @@ DROPIN_EOF
   /usr/local/bin/jabali-docker-egress-rules || _warn "could not apply docker egress drops now (will retry on docker restart)"
   _ok "docker container egress drops applied (link-local/metadata blocked)"
 
+  # SECURITY: published ports must obey UFW (see ensure_docker_port_firewall).
+  ensure_docker_port_firewall
+
   # SECURITY (#519): isolate tenant Docker app loopback ports. Apps publish on
   # 127.0.0.1:<10000-19999>, which every local process can otherwise reach — so
   # one tenant could curl another tenant's app backend. Drop traffic from any
@@ -4505,6 +4508,33 @@ UNIT
   fi
 
   _ok "docker engine ready (live-restore + journald; panel user NOT in docker group)"
+}
+
+# SECURITY: Docker publishes a port with DNAT + FORWARD, so the packets never
+# pass UFW's INPUT rules: a published port was reachable from anywhere, whatever
+# UFW said (Docker docs, "Packet filtering and firewalls"). The script mirrors
+# UFW's incoming rules into DOCKER-USER, keeps open the ports an admin made
+# public for a panel app, and drops the rest; it fails closed. It re-runs before
+# and after dockerd starts, whenever a UFW rule file changes, and after the
+# agent brings a panel app up. Called from install_docker_engine AND
+# provision_new_software: install_docker_engine is opt-in and never runs on
+# `jabali update`, so this is how existing Docker hosts get it.
+ensure_docker_port_firewall() {
+  command -v dockerd >/dev/null 2>&1 || return 0
+  install -m 0755 "$REPO_DIR/install/docker/jabali-docker-port-firewall" /usr/local/bin/jabali-docker-port-firewall
+  install -m 0644 "$REPO_DIR/install/systemd/jabali-docker-port-firewall.service" \
+    "$REPO_DIR/install/systemd/jabali-docker-port-firewall.path" /etc/systemd/system/
+  install -d -m 0755 /etc/systemd/system/docker.service.d
+  install -m 0644 "$REPO_DIR/install/systemd/docker-jabali-port-firewall.conf" \
+    /etc/systemd/system/docker.service.d/jabali-port-firewall.conf
+  systemctl daemon-reload 2>/dev/null || true
+  systemctl enable --now jabali-docker-port-firewall.path >/dev/null 2>&1 \
+    || _warn "could not enable jabali-docker-port-firewall.path (UFW changes reach Docker ports on the next docker restart)"
+  if /usr/local/bin/jabali-docker-port-firewall; then
+    _ok "Docker published ports now follow UFW"
+  else
+    _warn "could not apply the Docker published-port filter now (see the messages above); it is retried when docker starts"
+  fi
 }
 
 # Package redis-server is installed in install_base_packages' one-shot
@@ -9692,6 +9722,20 @@ install_wp_cli() {
   _ok "wp-cli $wp_version installed; wp -> $wp_phar"
 }
 
+# ensure_upload_scan_hook: install the script Snuffleupagus runs on every
+# file uploaded to PHP (install/snuffleupagus/rules/20-upload-scan.rules).
+# Runs before the rule bundle sync. The renderer also leaves the rule out while
+# the script is missing: Snuffleupagus then rejects the whole rules file.
+# Copied only when it changed: a PHP upload exec'ing it mid-copy is rejected.
+ensure_upload_scan_hook() {
+  local src="${1:-${REPO_DIR:-/opt/jabali-panel}/install/maldet/jabali-upload-scan}"
+  local dst="${2:-/usr/local/libexec/jabali/jabali-upload-scan}"
+  [[ -f "$src" ]] || return 0
+  cmp -s "$src" "$dst" 2>/dev/null && return 0
+  install -d -m 0755 "$(dirname "$dst")"
+  install -m 0755 "$src" "$dst.new" && mv -f "$dst.new" "$dst"
+}
+
 # ensure_snuffleupagus_bundle_synced — mirror the repo rule bundle into
 # /usr/share so SnuffleupagusReconciler (which prefers /usr/share and
 # only falls back to the repo when /usr/share is ABSENT) renders the
@@ -11678,8 +11722,11 @@ install_crowdsec_appsec() {
   # first interface address: a NAT'd box lost its public IP, a box mid IP move
   # lost the new one. The IP pool's default addresses too: promoting one
   # (system.default_ipv4_rehost) adds it here without touching public_ipv4.
+  # The query's own `|| true` is needed: a here-string's $(...) does not inherit
+  # the outer `|| true`, so on a fresh host (no jabali_panel DB yet) the failed
+  # query fired the ERR trap and printed a false "install.sh died" banner.
   read -r -a _db_ips <<<"$(reconstruct_server_env_from_db; printf '%s %s ' "${JABALI_SRV_IPV4:-}" "${JABALI_SRV_IPV6:-}"
-    command -v mariadb >/dev/null 2>&1 && mariadb jabali_panel -Ns -e "SELECT address FROM managed_ips WHERE is_default=1" 2>/dev/null | tr '\n' ' ')" || true
+    command -v mariadb >/dev/null 2>&1 && { mariadb jabali_panel -Ns -e "SELECT address FROM managed_ips WHERE is_default=1" 2>/dev/null || true; } | tr '\n' ' ')" || true
   for _ip in "${JABALI_SRV_IPV4:-}" "${JABALI_SRV_IPV6:-}" "${_db_ips[@]}" \
              "$(_detect_public_ipv4 2>/dev/null || true)" \
              "$(_detect_public_ipv6 2>/dev/null || true)"; do
@@ -12851,8 +12898,9 @@ email_alert="0"
 # falls back to libyara4. Loads sigs from:
 #   - sigs/rfxn.yara (upstream YARA-Forge pack, refreshed by `maldet -u`)
 #   - sigs/custom.yara (single file)
-#   - sigs/custom.yara.d/*.yar (drop-in dir — Jabali symlinks signature-base
-#     webshells/crime + admin uploads here)
+#   - sigs/custom.yara.d/*.yar (drop-in dir, one scan pass per file)
+#   - sigs/compiled.yarc (one pass; jabali-yara-build compiles signature-base
+#     + the admin rules in /etc/jabali/yara into it)
 # scope=all means native YARA handles everything (no clamscan dependency).
 scan_yara="1"
 scan_yara_scope="all"
@@ -12970,10 +13018,8 @@ YARA_EX
   # PR review, same as LMD_VERSION/LMD_SHA256.
   local SIGBASE_COMMIT="a09dc48ba4078e10d725169e860ef6a7fa598d79" # 2026-11-30 "Merge pull request #443 from X-Junior/rule-updates-nov30-2026"
   #
-  # Custom YARA scanner picks up rules via the maldet 2.0.1 drop-in dir
-  # at /usr/local/maldetect/sigs/custom.yara.d/. We symlink:
-  #   custom.yara.d/signature-base/  → /opt/jabali/signature-base/yara/  (subset)
-  #   custom.yara.d/jabali/          → /etc/jabali/yara/                  (admin uploads)
+  # maldet loads signature-base and the admin rules (/etc/jabali/yara) from
+  # sigs/compiled.yarc, built by jabali-yara-build (see below).
   install -d -m 0755 /opt/jabali
   # Fetch-by-SHA (GitHub serves reachable SHAs to shallow fetches) +
   # detached checkout: works for both fresh installs and existing hosts
@@ -13015,14 +13061,15 @@ YARA_EX
     setfacl -m u:jabali:rx /usr/local/maldetect/sigs 2>/dev/null || true
     setfacl -m u:jabali:rx /usr/local/maldetect/sigs/custom.yara.d 2>/dev/null || true
   fi
-  # signature-base subset: webshells/ + crime/ are the highest-relevance
-  # for shared-PHP hosting. Could add more (apt/, exploit_kits/, etc.) but
-  # webshells is the load-bearing one.
-  if [[ -d /opt/jabali/signature-base/yara ]]; then
-    rm -f /usr/local/maldetect/sigs/custom.yara.d/signature-base 2>/dev/null
-    ln -sf /opt/jabali/signature-base/yara \
-      /usr/local/maldetect/sigs/custom.yara.d/signature-base
-  fi
+  # Older installs linked whole directories into custom.yara.d. maldet only
+  # reads the *.yar files directly in that dir, so those links loaded nothing;
+  # jabali-yara-build below replaces them.
+  local _old_link
+  for _old_link in signature-base jabali; do
+    if [[ -L /usr/local/maldetect/sigs/custom.yara.d/$_old_link ]]; then
+      rm -f "/usr/local/maldetect/sigs/custom.yara.d/$_old_link"
+    fi
+  done
   # git clone runs under install.sh umask 077 -> the tree is 0700 dirs /
   # 0600 files. The M33.2 mailscan tick spawns a `yr` subprocess as the
   # unprivileged `jabali` user against these rules; a 0700 tree makes
@@ -13034,12 +13081,25 @@ YARA_EX
   if [[ -d /opt/jabali/signature-base ]]; then
     chmod -R a+rX /opt/jabali/signature-base 2>/dev/null || true
   fi
-  # admin-editable YARA dir — /etc/jabali/yara/ already exists from
-  # earlier install (legacy path used by upload UI). Symlink so files
-  # written there are scanned without an extra copy step.
+  # admin-editable YARA dir (the panel's upload UI writes here).
   install -d -m 0755 -o root -g root /etc/jabali/yara
-  rm -f /usr/local/maldetect/sigs/custom.yara.d/jabali 2>/dev/null
-  ln -sf /etc/jabali/yara /usr/local/maldetect/sigs/custom.yara.d/jabali
+
+  # maldet runs one yr pass over every file per loose rule file, so
+  # signature-base (hundreds of files) and the admin rules go in as ONE
+  # compiled set: sigs/compiled.yarc. The path unit rebuilds it when an admin
+  # rule changes or the signature-base checkout moves.
+  install -d -m 0755 /usr/local/libexec/jabali
+  install -m 0755 "$REPO_DIR/install/maldet/jabali-yara-build" /usr/local/libexec/jabali/jabali-yara-build
+  install -m 0644 "$REPO_DIR/install/systemd/jabali-yara-build.service" \
+    "$REPO_DIR/install/systemd/jabali-yara-build.path" /etc/systemd/system/
+  systemctl daemon-reload 2>/dev/null || true
+  systemctl enable --now jabali-yara-build.path >/dev/null 2>&1 \
+    || _warn "could not enable jabali-yara-build.path (YARA rule changes apply on the next update)"
+  if /usr/local/libexec/jabali/jabali-yara-build; then
+    _ok "maldet YARA set built (signature-base + admin rules)"
+  else
+    _warn "could not build maldet's YARA set (see above); the previous set stays in use"
+  fi
 
   # Cleanup of M33 amendment artifacts that this stack replaces.
   rm -f /etc/jabali/maldet/build-rfxn-yara.sh 2>/dev/null
@@ -13383,6 +13443,8 @@ Type=oneshot
 # TimeoutStartSec guards a hung scan from blocking every later run; it stays
 # below the daily period, so a slow but healthy scan is never cut.
 ExecStart=/usr/local/maldetect/maldet -r /home 1
+# maldet exits 2 for a run that found hits (the post-scan hook reports them); 1 = error still fails the unit.
+SuccessExitStatus=2
 TimeoutStartSec=20h
 Nice=19
 IOSchedulingClass=idle
@@ -18277,6 +18339,7 @@ EOF_CLI
   # the panel reconciler reads from a stable on-disk path independent of
   # the source checkout layout.
   install -d -m 0755 /usr/share/jabali/snuffleupagus/rules
+  ensure_upload_scan_hook
   ensure_snuffleupagus_bundle_synced \
     "${REPO_DIR}/install/snuffleupagus/rules" /usr/share/jabali/snuffleupagus/rules
 
@@ -19382,6 +19445,9 @@ EOF
     ensure_crowdsec_diag_isolation
   fi
 
+  # Docker-published ports follow UFW (no-op without Docker).
+  ensure_docker_port_firewall
+
   # nginx refuses a Host header that disagrees with the request line's
   # host. install_crowdsec_nginx_bouncer runs when the security module is
   # installed, not on update.
@@ -19427,6 +19493,7 @@ EOF
     ensure_wpcli_symlink
   fi
   if declare -f ensure_snuffleupagus_bundle_synced >/dev/null 2>&1; then
+    ensure_upload_scan_hook
     ensure_snuffleupagus_bundle_synced
   fi
   if declare -f ensure_mariadb_socket_acl_for_jabali >/dev/null 2>&1; then
@@ -19795,9 +19862,9 @@ main() {
   tune_mariadb_for_ram
   install_php_opcache_tuning   # #597: opcache defaults for multi-tenant WP
   install_php_cli_sendmail_path  # JAB-230: CLI mail() through the shim
-  ensure_security_updates  # vendor security updates via unattended-upgrades + service refresh
-  ensure_security_feed_timer  # hourly security advisory check
-  ensure_node_runtime_timer  # daily update of the Node.js majors added for apps
+  # ensure_security_updates, ensure_security_feed_timer and
+  # ensure_node_runtime_timer copy from $REPO_DIR/install/: they run after
+  # clone_or_update_repo below.
   # M48 Phase 8 (opt-in): install_docker_engine no longer runs on
   # fresh install. Operator flips server_settings.docker_marketplace_enabled
   # in Server Settings; panel-api dispatches docker.install which
@@ -19848,7 +19915,8 @@ main() {
   # clone_or_update_repo. They run just after it.
   run_if_module security install_crowdsec_blocklists
   cleanup_modsecurity
-  run_if_module security install_malware_stack
+  # install_malware_stack runs after clone_or_update_repo: it installs the YARA
+  # build helper from $REPO_DIR/install/maldet/.
   # UFW is part of the security suite (it fronts the CrowdSec firewall bouncer).
   # A Minimal install opted out of security, so don't enable an unprompted
   # default-deny firewall — gate it on the security module.
@@ -19869,6 +19937,20 @@ main() {
   run_if_module security install_aide
   install_logrotate
   install_notify_template
+  # Same group: each reads $REPO_DIR/install/. Called above the clone they
+  # either killed a fresh install (install_malware_stack, whose YARA build
+  # helper is installed with a bare `install`) or warned and skipped, so the
+  # host ran without them until its first `jabali update`. The diag isolation
+  # and the nginx Host check are also called inside install_crowdsec and
+  # install_crowdsec_nginx_bouncer above, where they skip on a fresh host;
+  # these calls are the ones that apply them, as provision_new_software does
+  # on an update.
+  run_if_module security install_malware_stack
+  run_if_module security ensure_crowdsec_diag_isolation
+  ensure_nginx_host_match
+  ensure_security_updates  # vendor security updates via unattended-upgrades + service refresh
+  ensure_security_feed_timer  # hourly security advisory check
+  ensure_node_runtime_timer  # daily update of the Node.js majors added for apps
   run_if_module dns install_pdns_local_address_helper
   run_if_module security install_crowdsec_jabali_stalwart_scenarios
   run_if_module security install_crowdsec_jabali_kratos_scenarios

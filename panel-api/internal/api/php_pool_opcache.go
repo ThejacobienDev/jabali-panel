@@ -9,6 +9,7 @@ import (
 
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/ids"
 	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/models"
+	"git.jabali-panel.com/shukivaknin/jabali2/panel-api/internal/phppoolops"
 )
 
 // OPcache / JIT controls (GH #1332). Per-pool = per (user, PHP version): a
@@ -63,6 +64,9 @@ type opcacheSettings struct {
 	RevalidateFreq      *uint32 `json:"revalidate_freq"`
 	JitEnabled          *bool   `json:"jit_enabled"`
 	JitBufferSizeMB     *uint32 `json:"jit_buffer_size_mb"`
+	// FileCache is the administrator's OPcache file cache switch. Read-only
+	// here: setOpcacheRequest has no such field.
+	FileCache *bool `json:"file_cache"`
 }
 
 // getOpcache returns the caller's OPcache/JIT overrides for a PHP version.
@@ -107,6 +111,8 @@ func (h *phpUserTuningHandler) readOpcache(c *gin.Context, pool *models.PHPPool)
 				v = v[:len(v)-1]
 			}
 			s.JitBufferSizeMB = uint32PtrFromStr(v)
+		case phppoolops.DirectiveOpcacheFileCache:
+			s.FileCache = boolPtr(strings.EqualFold(rows[i].Value, "on"))
 		}
 	}
 	return s
@@ -159,35 +165,64 @@ func (h *phpUserTuningHandler) setOpcache(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "pool_not_found"})
 		return
 	}
+	// The agent forces JIT off while the file cache is on; refuse a JIT the
+	// pool would never get, before anything is written.
+	if req.JitEnabled != nil && *req.JitEnabled {
+		on, err := h.fileCacheOn(c, pool.ID)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "internal"})
+			return
+		}
+		if on {
+			c.JSON(http.StatusBadRequest, gin.H{
+				"error":  "jit_conflicts_with_file_cache",
+				"detail": "Your administrator turned on the OPcache file cache for this PHP version; JIT stays off while it is on.",
+			})
+			return
+		}
+	}
 
 	// Map struct → directive rows (upsert on set, delete on unset).
-	apply := func(dir string, set bool, value, kind string) bool {
-		if set {
-			return h.upsertOverride(c, pool.ID, dir, value, kind) == nil
-		}
-		return h.deleteOverride(c, pool.ID, dir) == nil
-	}
-	okAll := true
-	okAll = apply(dirOpcacheEnable, req.Enable != nil, onOff(req.Enable), "flag") && okAll
-	okAll = apply(dirOpcacheValidateTS, req.ValidateTimestamps != nil, onOff(req.ValidateTimestamps), "flag") && okAll
-	okAll = apply(dirOpcacheMemory, req.MemoryConsumptionMB != nil, u32str(req.MemoryConsumptionMB), "value") && okAll
-	okAll = apply(dirOpcacheMaxFiles, req.MaxAcceleratedFiles != nil, u32str(req.MaxAcceleratedFiles), "value") && okAll
-	okAll = apply(dirOpcacheRevalFreq, req.RevalidateFreq != nil, u32str(req.RevalidateFreq), "value") && okAll
 	// JIT: two controls, three directives. Enabled → opcache.jit=tracing (+
 	// buffer); disabled → opcache.jit=off and the buffer override is dropped.
-	if req.JitEnabled != nil {
-		if *req.JitEnabled {
-			okAll = h.upsertOverride(c, pool.ID, dirOpcacheJit, opcacheJitOn, "value") == nil && okAll
-		} else {
-			okAll = h.upsertOverride(c, pool.ID, dirOpcacheJit, opcacheJitOff, "value") == nil && okAll
-		}
-	} else {
-		okAll = h.deleteOverride(c, pool.ID, dirOpcacheJit) == nil && okAll
+	jit := opcacheJitOff
+	if req.JitEnabled != nil && *req.JitEnabled {
+		jit = opcacheJitOn
 	}
-	if req.JitBufferSizeMB != nil {
-		okAll = h.upsertOverride(c, pool.ID, dirOpcacheJitBufferSize, u32str(req.JitBufferSizeMB)+"M", "value") == nil && okAll
-	} else {
-		okAll = h.deleteOverride(c, pool.ID, dirOpcacheJitBufferSize) == nil && okAll
+	type opcacheRow struct {
+		dir         string
+		set         bool
+		value, kind string
+	}
+	rows := []opcacheRow{
+		{dirOpcacheEnable, req.Enable != nil, onOff(req.Enable), "flag"},
+		{dirOpcacheValidateTS, req.ValidateTimestamps != nil, onOff(req.ValidateTimestamps), "flag"},
+		{dirOpcacheMemory, req.MemoryConsumptionMB != nil, u32str(req.MemoryConsumptionMB), "value"},
+		{dirOpcacheMaxFiles, req.MaxAcceleratedFiles != nil, u32str(req.MaxAcceleratedFiles), "value"},
+		{dirOpcacheRevalFreq, req.RevalidateFreq != nil, u32str(req.RevalidateFreq), "value"},
+		{dirOpcacheJit, req.JitEnabled != nil, jit, "value"},
+		{dirOpcacheJitBufferSize, req.JitBufferSizeMB != nil, u32str(req.JitBufferSizeMB) + "M", "value"},
+	}
+	// The agent's checks, before anything is written (GH #2698): a refused
+	// row must not leave the others half saved.
+	for i := range rows {
+		if !rows[i].set {
+			continue
+		}
+		kind, value, problem := phppoolops.ValidIniOverride(rows[i].dir, rows[i].kind, rows[i].value)
+		if problem != "" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_value", "detail": problem})
+			return
+		}
+		rows[i].kind, rows[i].value = kind, value
+	}
+	okAll := true
+	for _, row := range rows {
+		if row.set {
+			okAll = h.upsertOverride(c, pool.ID, row.dir, row.value, row.kind) == nil && okAll
+		} else {
+			okAll = h.deleteOverride(c, pool.ID, row.dir) == nil && okAll
+		}
 	}
 	if !okAll {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "override_write_failed"})
@@ -227,6 +262,20 @@ func (h *phpUserTuningHandler) setOpcache(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, h.readOpcache(c, pool))
+}
+
+// fileCacheOn reports whether an admin turned on the pool's OPcache file cache.
+func (h *phpUserTuningHandler) fileCacheOn(c *gin.Context, poolID string) (bool, error) {
+	rows, err := h.cfg.PHPPoolIniOverrides.ListByPool(c.Request.Context(), poolID)
+	if err != nil {
+		return false, err
+	}
+	for i := range rows {
+		if rows[i].Directive == phppoolops.DirectiveOpcacheFileCache && strings.EqualFold(rows[i].Value, "on") {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // upsertOverride writes (or replaces) one directive override on a pool.

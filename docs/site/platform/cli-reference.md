@@ -251,6 +251,14 @@ jabali app install [flags]
 - `--wait` — Poll until status is ready or failed
 - `--wait-timeout` — Seconds to wait when --wait is set (default `600`)
 
+#### `jabali app integrity-check`
+
+Compare a WordPress install's core and plugin files with WordPress.org's checksums (read-only)
+
+```
+jabali app integrity-check <install-id>
+```
+
 #### `jabali app list`
 
 List installed apps (direct DB)
@@ -269,7 +277,7 @@ jabali app magic-link <install-id>
 
 #### `jabali app refresh-cache-plugin`
 
-Re-install the bundled jabali-cache plugin on every cache-enabled WordPress site
+Re-install the bundled jabali-cache plugin on every cache-enabled WordPress site, and remove its dev files from the others
 
 ```
 jabali app refresh-cache-plugin
