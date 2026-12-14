@@ -4433,6 +4433,9 @@ DROPIN_EOF
   /usr/local/bin/jabali-docker-egress-rules || _warn "could not apply docker egress drops now (will retry on docker restart)"
   _ok "docker container egress drops applied (link-local/metadata blocked)"
 
+  # SECURITY: published ports must obey UFW (see ensure_docker_port_firewall).
+  ensure_docker_port_firewall
+
   # SECURITY (#519): isolate tenant Docker app loopback ports. Apps publish on
   # 127.0.0.1:<10000-19999>, which every local process can otherwise reach — so
   # one tenant could curl another tenant's app backend. Drop traffic from any
@@ -4505,6 +4508,33 @@ UNIT
   fi
 
   _ok "docker engine ready (live-restore + journald; panel user NOT in docker group)"
+}
+
+# SECURITY: Docker publishes a port with DNAT + FORWARD, so the packets never
+# pass UFW's INPUT rules: a published port was reachable from anywhere, whatever
+# UFW said (Docker docs, "Packet filtering and firewalls"). The script mirrors
+# UFW's incoming rules into DOCKER-USER, keeps open the ports an admin made
+# public for a panel app, and drops the rest; it fails closed. It re-runs before
+# and after dockerd starts, whenever a UFW rule file changes, and after the
+# agent brings a panel app up. Called from install_docker_engine AND
+# provision_new_software: install_docker_engine is opt-in and never runs on
+# `jabali update`, so this is how existing Docker hosts get it.
+ensure_docker_port_firewall() {
+  command -v dockerd >/dev/null 2>&1 || return 0
+  install -m 0755 "$REPO_DIR/install/docker/jabali-docker-port-firewall" /usr/local/bin/jabali-docker-port-firewall
+  install -m 0644 "$REPO_DIR/install/systemd/jabali-docker-port-firewall.service" \
+    "$REPO_DIR/install/systemd/jabali-docker-port-firewall.path" /etc/systemd/system/
+  install -d -m 0755 /etc/systemd/system/docker.service.d
+  install -m 0644 "$REPO_DIR/install/systemd/docker-jabali-port-firewall.conf" \
+    /etc/systemd/system/docker.service.d/jabali-port-firewall.conf
+  systemctl daemon-reload 2>/dev/null || true
+  systemctl enable --now jabali-docker-port-firewall.path >/dev/null 2>&1 \
+    || _warn "could not enable jabali-docker-port-firewall.path (UFW changes reach Docker ports on the next docker restart)"
+  if /usr/local/bin/jabali-docker-port-firewall; then
+    _ok "Docker published ports now follow UFW"
+  else
+    _warn "could not apply the Docker published-port filter now (see the messages above); it is retried when docker starts"
+  fi
 }
 
 # Package redis-server is installed in install_base_packages' one-shot
@@ -7151,6 +7181,17 @@ _stable_tag_commit() {
   printf '%s' "$c"
 }
 
+# _development_tag_commit prints the commit the `development` tag names in a
+# ref advertisement. Prefer the peeled line for annotated tags.
+_development_tag_commit() {
+  local c
+  c="$(grep -a -m1 -o -E '[0-9a-f]{40} refs/tags/development\^\{\}$' "$1" | cut -c1-40)" || c=""
+  if [[ -z "$c" ]]; then
+    c="$(grep -a -m1 -o -E '[0-9a-f]{40} refs/tags/development$' "$1" | cut -c1-40)" || c=""
+  fi
+  printf '%s' "$c"
+}
+
 # _installed_release_channel prints this server's release channel, or nothing
 # on a new server.
 _installed_release_channel() {
@@ -7159,14 +7200,11 @@ _installed_release_channel() {
 }
 
 # follow_stable_release: a source install (README's classic `curl …/main/
-# install.sh | bash`, no prebuilt release) installs the stable release, as
-# get.jabali-panel.com does, so a new server doesn't start ahead of the stable
-# channel it follows. It runs the stable release's own install.sh, so the
-# script matches the code it installs, and that one checks the stable commit
-# out (_source_install_commit), refusing to move the server to an older release.
+# install.sh | bash`, no prebuilt release) installs the selected release tag,
+# so a new server starts on the channel it follows. It runs that release's own
+# install.sh, so the script matches the code it installs.
 #
-# The newest $REPO_BRANCH stays the target with JABALI_RELEASE_CHANNEL=
-# development, on a server already on the development channel, with
+# The newest $REPO_BRANCH stays the target on a server already on the development channel, with
 # JABALI_REPO_URL or JABALI_REPO_BRANCH set, and while the stable release's
 # install.sh predates this. An install from get.jabali-panel.com (bootstrap.sh)
 # is left alone: it runs the chosen release's install.sh already.
@@ -7175,9 +7213,9 @@ follow_stable_release() {
   # get.jabali-panel.com already chose a release.
   [[ -n "${JABALI_PREBUILT_BIN:-}${JABALI_RELEASE_MANIFEST:-}" ]] && return 0
   [[ -n "${JABALI_REPO_URL:-}${JABALI_REPO_BRANCH:-}" ]] && return 0
-  case "${JABALI_RELEASE_CHANNEL:-stable}" in
-    stable) ;;
-    development) return 0 ;;
+  local channel="${JABALI_RELEASE_CHANNEL:-stable}"
+  case "$channel" in
+    stable|development) ;;
     *) _die "JABALI_RELEASE_CHANNEL must be stable or development, not '${JABALI_RELEASE_CHANNEL}'" ;;
   esac
   [[ "$(_installed_release_channel)" == "development" ]] && return 0
@@ -7188,20 +7226,37 @@ follow_stable_release() {
   dir="$(mktemp -d)" || _die "could not create a temporary directory"
   curl_ipv4_retry -fsSL --retry 3 -o "$dir/refs" \
     "https://github.com/shukiv/jabali-panel.git/info/refs?service=git-upload-pack" \
-    || _die "could not read the stable release's commit from GitHub. To install the newest main instead, set JABALI_RELEASE_CHANNEL=development"
-  sha="$(_stable_tag_commit "$dir/refs")"
-  [[ -n "$sha" ]] \
-    || _die "GitHub lists no stable release. To install the newest main instead, set JABALI_RELEASE_CHANNEL=development"
+    || {
+      if [[ "$channel" == "development" ]]; then
+        _warn "could not read the development release tag from GitHub; installing the newest $REPO_BRANCH instead"
+        rm -rf "$dir"
+        return 0
+      fi
+      _die "could not read the ${channel} release's commit from GitHub. To install the newest main instead, set JABALI_RELEASE_CHANNEL=development"
+    }
+  if [[ "$channel" == "development" ]]; then
+    sha="$(_development_tag_commit "$dir/refs")"
+  else
+    sha="$(_stable_tag_commit "$dir/refs")"
+  fi
+  if [[ -z "$sha" ]]; then
+    if [[ "$channel" == "development" ]]; then
+      _warn "GitHub has no development release tag yet; installing the newest $REPO_BRANCH instead"
+      rm -rf "$dir"
+      return 0
+    fi
+    _die "GitHub lists no stable release. To install the newest main instead, set JABALI_RELEASE_CHANNEL=development"
+  fi
   curl_ipv4_retry -fsSL --retry 3 -o "$dir/install.sh" \
     "https://raw.githubusercontent.com/shukiv/jabali-panel/$sha/install.sh" \
-    || _die "could not download the stable release's install.sh (${sha:0:9})"
+    || _die "could not download the ${channel} release's install.sh (${sha:0:9})"
   if ! grep -q '^_source_install_commit() {$' "$dir/install.sh"; then
-    _warn "the stable release (${sha:0:9}) can't be installed from source; installing the newest $REPO_BRANCH"
+    _warn "the ${channel} release (${sha:0:9}) can't be installed from source; installing the newest $REPO_BRANCH"
     rm -rf "$dir"
     return 0
   fi
-  _log "installing the stable release ${sha:0:9} with its own install.sh"
-  exec env JABALI_INSTALL_COMMIT="$sha" JABALI_RELEASE_CHANNEL=stable \
+  _log "installing the ${channel} release ${sha:0:9} with its own install.sh"
+  exec env JABALI_INSTALL_COMMIT="$sha" JABALI_RELEASE_CHANNEL="$channel" \
     bash "$dir/install.sh" "${_cli_args[@]}"
 }
 
@@ -9692,6 +9747,20 @@ install_wp_cli() {
   _ok "wp-cli $wp_version installed; wp -> $wp_phar"
 }
 
+# ensure_upload_scan_hook: install the script Snuffleupagus runs on every
+# file uploaded to PHP (install/snuffleupagus/rules/20-upload-scan.rules).
+# Runs before the rule bundle sync. The renderer also leaves the rule out while
+# the script is missing: Snuffleupagus then rejects the whole rules file.
+# Copied only when it changed: a PHP upload exec'ing it mid-copy is rejected.
+ensure_upload_scan_hook() {
+  local src="${1:-${REPO_DIR:-/opt/jabali-panel}/install/maldet/jabali-upload-scan}"
+  local dst="${2:-/usr/local/libexec/jabali/jabali-upload-scan}"
+  [[ -f "$src" ]] || return 0
+  cmp -s "$src" "$dst" 2>/dev/null && return 0
+  install -d -m 0755 "$(dirname "$dst")"
+  install -m 0755 "$src" "$dst.new" && mv -f "$dst.new" "$dst"
+}
+
 # ensure_snuffleupagus_bundle_synced — mirror the repo rule bundle into
 # /usr/share so SnuffleupagusReconciler (which prefers /usr/share and
 # only falls back to the repo when /usr/share is ABSENT) renders the
@@ -11678,8 +11747,11 @@ install_crowdsec_appsec() {
   # first interface address: a NAT'd box lost its public IP, a box mid IP move
   # lost the new one. The IP pool's default addresses too: promoting one
   # (system.default_ipv4_rehost) adds it here without touching public_ipv4.
+  # The query's own `|| true` is needed: a here-string's $(...) does not inherit
+  # the outer `|| true`, so on a fresh host (no jabali_panel DB yet) the failed
+  # query fired the ERR trap and printed a false "install.sh died" banner.
   read -r -a _db_ips <<<"$(reconstruct_server_env_from_db; printf '%s %s ' "${JABALI_SRV_IPV4:-}" "${JABALI_SRV_IPV6:-}"
-    command -v mariadb >/dev/null 2>&1 && mariadb jabali_panel -Ns -e "SELECT address FROM managed_ips WHERE is_default=1" 2>/dev/null | tr '\n' ' ')" || true
+    command -v mariadb >/dev/null 2>&1 && { mariadb jabali_panel -Ns -e "SELECT address FROM managed_ips WHERE is_default=1" 2>/dev/null || true; } | tr '\n' ' ')" || true
   for _ip in "${JABALI_SRV_IPV4:-}" "${JABALI_SRV_IPV6:-}" "${_db_ips[@]}" \
              "$(_detect_public_ipv4 2>/dev/null || true)" \
              "$(_detect_public_ipv6 2>/dev/null || true)"; do
@@ -12709,6 +12781,33 @@ cleanup_modsecurity() {
   fi
 }
 
+merge_maldet_ignore_sigs() {
+  local ignore_file="$1"
+  shift
+  local entry
+
+  # LMD creates this file as root:640 when absent (lmd_scan.sh:909-912).
+  if [[ ! -e "$ignore_file" ]]; then
+    install -m 0640 -o root -g root /dev/null "$ignore_file"
+  fi
+
+  # LMD treats entries as extended-regex substrings; blank patterns match
+  # every signature. LMD normally strips blanks at scan startup, but ensure
+  # none can make it into the managed file before that happens.
+  sed -i '/^[[:space:]]*$/d' "$ignore_file"
+
+  for entry in "$@"; do
+    [[ -n "$entry" ]] || continue
+    if ! grep -Fqx -- "$entry" "$ignore_file"; then
+      # A file without a final newline needs a separator before appending.
+      if [[ -s "$ignore_file" ]] && [[ "$(tail -c 1 "$ignore_file" | wc -l)" -eq 0 ]]; then
+        printf '\n' >>"$ignore_file"
+      fi
+      printf '%s\n' "$entry" >>"$ignore_file"
+    fi
+  done
+}
+
 install_malware_stack() {
   # M33 — Linux Malware Detect + YARA-X + signature-base stack.
   # ADR-0072 (Tetragon removed 2026-04-30 by M39 — see ADR-0072
@@ -12798,6 +12897,20 @@ install_malware_stack() {
     fi
     rm -rf "$tmp_lmd"
   fi
+  # LMD ignore_sigs entries are regex substrings over signature names. Keep
+  # the exception list here, with the reason beside each entry; do not put
+  # comments in ignore_sigs because LMD treats them as patterns.
+  local -a jabali_ignored_maldet_signatures=(
+    # Known false positive on wp-config.php with a long Plesk WP Toolkit token before its header.
+    "Wordpress_Config_Webshell_Preprend"
+  )
+  if [[ -d /usr/local/maldetect ]]; then
+    merge_maldet_ignore_sigs /usr/local/maldetect/ignore_sigs \
+      "${jabali_ignored_maldet_signatures[@]}"
+  else
+    _warn "LMD directory missing; could not merge managed ignore_sigs entries"
+  fi
+
   # LMD's installer adds and enables its own maldet.service (`maldet
   # --monitor`), so after a reboot every box ran real-time scanning whatever
   # the panel's toggle said, and the toggle's jabali-maldet-monitor.service
@@ -12851,8 +12964,9 @@ email_alert="0"
 # falls back to libyara4. Loads sigs from:
 #   - sigs/rfxn.yara (upstream YARA-Forge pack, refreshed by `maldet -u`)
 #   - sigs/custom.yara (single file)
-#   - sigs/custom.yara.d/*.yar (drop-in dir — Jabali symlinks signature-base
-#     webshells/crime + admin uploads here)
+#   - sigs/custom.yara.d/*.yar (drop-in dir, one scan pass per file)
+#   - sigs/compiled.yarc (one pass; jabali-yara-build compiles signature-base
+#     + the admin rules in /etc/jabali/yara into it)
 # scope=all means native YARA handles everything (no clamscan dependency).
 scan_yara="1"
 scan_yara_scope="all"
@@ -12970,10 +13084,8 @@ YARA_EX
   # PR review, same as LMD_VERSION/LMD_SHA256.
   local SIGBASE_COMMIT="a09dc48ba4078e10d725169e860ef6a7fa598d79" # 2026-11-30 "Merge pull request #443 from X-Junior/rule-updates-nov30-2026"
   #
-  # Custom YARA scanner picks up rules via the maldet 2.0.1 drop-in dir
-  # at /usr/local/maldetect/sigs/custom.yara.d/. We symlink:
-  #   custom.yara.d/signature-base/  → /opt/jabali/signature-base/yara/  (subset)
-  #   custom.yara.d/jabali/          → /etc/jabali/yara/                  (admin uploads)
+  # maldet loads signature-base and the admin rules (/etc/jabali/yara) from
+  # sigs/compiled.yarc, built by jabali-yara-build (see below).
   install -d -m 0755 /opt/jabali
   # Fetch-by-SHA (GitHub serves reachable SHAs to shallow fetches) +
   # detached checkout: works for both fresh installs and existing hosts
@@ -13015,14 +13127,15 @@ YARA_EX
     setfacl -m u:jabali:rx /usr/local/maldetect/sigs 2>/dev/null || true
     setfacl -m u:jabali:rx /usr/local/maldetect/sigs/custom.yara.d 2>/dev/null || true
   fi
-  # signature-base subset: webshells/ + crime/ are the highest-relevance
-  # for shared-PHP hosting. Could add more (apt/, exploit_kits/, etc.) but
-  # webshells is the load-bearing one.
-  if [[ -d /opt/jabali/signature-base/yara ]]; then
-    rm -f /usr/local/maldetect/sigs/custom.yara.d/signature-base 2>/dev/null
-    ln -sf /opt/jabali/signature-base/yara \
-      /usr/local/maldetect/sigs/custom.yara.d/signature-base
-  fi
+  # Older installs linked whole directories into custom.yara.d. maldet only
+  # reads the *.yar files directly in that dir, so those links loaded nothing;
+  # jabali-yara-build below replaces them.
+  local _old_link
+  for _old_link in signature-base jabali; do
+    if [[ -L /usr/local/maldetect/sigs/custom.yara.d/$_old_link ]]; then
+      rm -f "/usr/local/maldetect/sigs/custom.yara.d/$_old_link"
+    fi
+  done
   # git clone runs under install.sh umask 077 -> the tree is 0700 dirs /
   # 0600 files. The M33.2 mailscan tick spawns a `yr` subprocess as the
   # unprivileged `jabali` user against these rules; a 0700 tree makes
@@ -13034,12 +13147,25 @@ YARA_EX
   if [[ -d /opt/jabali/signature-base ]]; then
     chmod -R a+rX /opt/jabali/signature-base 2>/dev/null || true
   fi
-  # admin-editable YARA dir — /etc/jabali/yara/ already exists from
-  # earlier install (legacy path used by upload UI). Symlink so files
-  # written there are scanned without an extra copy step.
+  # admin-editable YARA dir (the panel's upload UI writes here).
   install -d -m 0755 -o root -g root /etc/jabali/yara
-  rm -f /usr/local/maldetect/sigs/custom.yara.d/jabali 2>/dev/null
-  ln -sf /etc/jabali/yara /usr/local/maldetect/sigs/custom.yara.d/jabali
+
+  # maldet runs one yr pass over every file per loose rule file, so
+  # signature-base (hundreds of files) and the admin rules go in as ONE
+  # compiled set: sigs/compiled.yarc. The path unit rebuilds it when an admin
+  # rule changes or the signature-base checkout moves.
+  install -d -m 0755 /usr/local/libexec/jabali
+  install -m 0755 "$REPO_DIR/install/maldet/jabali-yara-build" /usr/local/libexec/jabali/jabali-yara-build
+  install -m 0644 "$REPO_DIR/install/systemd/jabali-yara-build.service" \
+    "$REPO_DIR/install/systemd/jabali-yara-build.path" /etc/systemd/system/
+  systemctl daemon-reload 2>/dev/null || true
+  systemctl enable --now jabali-yara-build.path >/dev/null 2>&1 \
+    || _warn "could not enable jabali-yara-build.path (YARA rule changes apply on the next update)"
+  if /usr/local/libexec/jabali/jabali-yara-build; then
+    _ok "maldet YARA set built (signature-base + admin rules)"
+  else
+    _warn "could not build maldet's YARA set (see above); the previous set stays in use"
+  fi
 
   # Cleanup of M33 amendment artifacts that this stack replaces.
   rm -f /etc/jabali/maldet/build-rfxn-yara.sh 2>/dev/null
@@ -13383,6 +13509,8 @@ Type=oneshot
 # TimeoutStartSec guards a hung scan from blocking every later run; it stays
 # below the daily period, so a slow but healthy scan is never cut.
 ExecStart=/usr/local/maldetect/maldet -r /home 1
+# maldet exits 2 for a run that found hits (the post-scan hook reports them); 1 = error still fails the unit.
+SuccessExitStatus=2
 TimeoutStartSec=20h
 Nice=19
 IOSchedulingClass=idle
@@ -16050,11 +16178,14 @@ stalwart_cache_sizes_mb() {
 # Per-domain isolation via Stalwart tenants is Enterprise-only; on the OSS
 # edition the lever is to disable the enumeration permissions on the User role.
 # disabledPermissions takes precedence over enabled/inherited perms, so this
-# fails closed. Get + GetAvailability stay enabled (they require a known
-# principal id and so can't enumerate) to preserve self-account reads and
-# free/busy lookups. Trade-off: in-webmail sharing-by-search stops working,
-# since Bulwark resolves share targets through the same query — accepted,
-# because cross-tenant enumeration is a data-isolation leak.
+# fails closed. Principal ids are short sequential strings, so they can be
+# guessed. Stalwart 1.x filters Principal/get to the caller's own and visible
+# principals, and Bulwark needs it for shared-account owner names; keep it
+# enabled there. Stalwart 0.16 lets Principal/get expose every account, so
+# disable it there. Principal/getAvailability does not get the same filtering
+# and exposes other accounts' free/busy across domains, so disable it on every
+# version. Bulwark resolves principals through Principal/query first, so it
+# loses nothing it still had for free/busy.
 #
 # The same patch disables API keys (sysApiKey*) and passkeys (sysPasskey*,
 # Stalwart 1.1+). Stalwart checks both itself, not against the panel's
@@ -16095,7 +16226,14 @@ print(u[0]["id"] if u else "")' 2>/dev/null || true)"
   fi
   # Object-of-bools is how Stalwart serializes a set<Permission> (see
   # `stalwart-cli get x:Role <id> --json`); an array is rejected.
-  local base='"jmapPrincipalQuery":true,"jmapPrincipalQueryChanges":true,"jmapPrincipalChanges":true,"davPrincipalList":true,"davPrincipalMatch":true,"davPrincipalSearch":true,"davPrincipalSearchPropSet":true,"sysApiKeyCreate":true,"sysApiKeyUpdate":true,"sysApiKeyGet":true,"sysApiKeyQuery":true,"sysApiKeyDestroy":true'
+  local base='"jmapPrincipalQuery":true,"jmapPrincipalQueryChanges":true,"jmapPrincipalChanges":true,"jmapPrincipalGetAvailability":true,"davPrincipalList":true,"davPrincipalMatch":true,"davPrincipalSearch":true,"davPrincipalSearchPropSet":true,"sysApiKeyCreate":true,"sysApiKeyUpdate":true,"sysApiKeyGet":true,"sysApiKeyQuery":true,"sysApiKeyDestroy":true'
+  local version
+  version="$("${JABALI_STALWART_BIN:-/usr/local/bin/stalwart}" --version 2>&1 | grep -oP '[0-9]+\.[0-9]+\.[0-9]+' | head -n1 || true)"
+  # 1.x and later filter Principal/get; 0.x leaks it. Treat an unreadable or unknown
+  # version as 0.x so the account list remains protected.
+  if [[ ! "$version" =~ ^[1-9][0-9]*\. ]]; then
+    base+=',"jmapPrincipalGet":true'
+  fi
   local passkeys='"sysPasskeyCreate":true,"sysPasskeyUpdate":true,"sysPasskeyGet":true,"sysPasskeyQuery":true,"sysPasskeyDestroy":true'
   local out
   if out="$(STALWART_URL="http://127.0.0.1:${jmap_port}" \
@@ -18277,6 +18415,7 @@ EOF_CLI
   # the panel reconciler reads from a stable on-disk path independent of
   # the source checkout layout.
   install -d -m 0755 /usr/share/jabali/snuffleupagus/rules
+  ensure_upload_scan_hook
   ensure_snuffleupagus_bundle_synced \
     "${REPO_DIR}/install/snuffleupagus/rules" /usr/share/jabali/snuffleupagus/rules
 
@@ -19382,6 +19521,9 @@ EOF
     ensure_crowdsec_diag_isolation
   fi
 
+  # Docker-published ports follow UFW (no-op without Docker).
+  ensure_docker_port_firewall
+
   # nginx refuses a Host header that disagrees with the request line's
   # host. install_crowdsec_nginx_bouncer runs when the security module is
   # installed, not on update.
@@ -19427,6 +19569,7 @@ EOF
     ensure_wpcli_symlink
   fi
   if declare -f ensure_snuffleupagus_bundle_synced >/dev/null 2>&1; then
+    ensure_upload_scan_hook
     ensure_snuffleupagus_bundle_synced
   fi
   if declare -f ensure_mariadb_socket_acl_for_jabali >/dev/null 2>&1; then
@@ -19795,9 +19938,9 @@ main() {
   tune_mariadb_for_ram
   install_php_opcache_tuning   # #597: opcache defaults for multi-tenant WP
   install_php_cli_sendmail_path  # JAB-230: CLI mail() through the shim
-  ensure_security_updates  # vendor security updates via unattended-upgrades + service refresh
-  ensure_security_feed_timer  # hourly security advisory check
-  ensure_node_runtime_timer  # daily update of the Node.js majors added for apps
+  # ensure_security_updates, ensure_security_feed_timer and
+  # ensure_node_runtime_timer copy from $REPO_DIR/install/: they run after
+  # clone_or_update_repo below.
   # M48 Phase 8 (opt-in): install_docker_engine no longer runs on
   # fresh install. Operator flips server_settings.docker_marketplace_enabled
   # in Server Settings; panel-api dispatches docker.install which
@@ -19848,7 +19991,8 @@ main() {
   # clone_or_update_repo. They run just after it.
   run_if_module security install_crowdsec_blocklists
   cleanup_modsecurity
-  run_if_module security install_malware_stack
+  # install_malware_stack runs after clone_or_update_repo: it installs the YARA
+  # build helper from $REPO_DIR/install/maldet/.
   # UFW is part of the security suite (it fronts the CrowdSec firewall bouncer).
   # A Minimal install opted out of security, so don't enable an unprompted
   # default-deny firewall — gate it on the security module.
@@ -19869,6 +20013,20 @@ main() {
   run_if_module security install_aide
   install_logrotate
   install_notify_template
+  # Same group: each reads $REPO_DIR/install/. Called above the clone they
+  # either killed a fresh install (install_malware_stack, whose YARA build
+  # helper is installed with a bare `install`) or warned and skipped, so the
+  # host ran without them until its first `jabali update`. The diag isolation
+  # and the nginx Host check are also called inside install_crowdsec and
+  # install_crowdsec_nginx_bouncer above, where they skip on a fresh host;
+  # these calls are the ones that apply them, as provision_new_software does
+  # on an update.
+  run_if_module security install_malware_stack
+  run_if_module security ensure_crowdsec_diag_isolation
+  ensure_nginx_host_match
+  ensure_security_updates  # vendor security updates via unattended-upgrades + service refresh
+  ensure_security_feed_timer  # hourly security advisory check
+  ensure_node_runtime_timer  # daily update of the Node.js majors added for apps
   run_if_module dns install_pdns_local_address_helper
   run_if_module security install_crowdsec_jabali_stalwart_scenarios
   run_if_module security install_crowdsec_jabali_kratos_scenarios

@@ -168,7 +168,7 @@ jabali app cache-doctor [flags]
 - `--json` — emit a JSON report
 - `--legacy-only` — with --migrate-acl, only migrate accounts that still have a legacy shared Redis user
 - `--migrate-acl` — re-provision every cache-enabled install to a per-install Redis ACL user, then reap orphaned legacy shared users (safe/idempotent)
-- `--repair` — re-provision drifted installs (re-stamp constants, re-provision ACL, re-verify)
+- `--repair` — clear stale cached options and re-provision drifted installs (re-stamp constants, re-provision ACL, re-verify)
 
 #### `jabali app cache-doctor-run`
 
@@ -250,6 +250,14 @@ jabali app install [flags]
 - `--user` — Owner user (email, username, or ULID; default: domain owner)
 - `--wait` — Poll until status is ready or failed
 - `--wait-timeout` — Seconds to wait when --wait is set (default `600`)
+
+#### `jabali app integrity-check`
+
+Compare a WordPress install's core and plugin files with WordPress.org's checksums (read-only)
+
+```
+jabali app integrity-check <install-id>
+```
 
 #### `jabali app list`
 
@@ -2050,6 +2058,33 @@ List a path under the domain's docroot (as the domain owner)
 ```
 jabali domain browse <domain-name|domain-id> [relative-path]
 ```
+
+#### `jabali domain cache`
+
+Page cache
+
+```
+jabali domain cache
+```
+
+##### `jabali domain cache purge`
+
+Purge a domain's page cache
+
+**Example:**
+
+```
+jabali domain cache purge example.test
+jabali domain cache purge example.test --path /about
+```
+
+```
+jabali domain cache purge <domain-name|domain-id> [flags]
+```
+
+**Flags:**
+
+- `--path` — URL path to purge (repeat for multiple paths) (default `[]`)
 
 #### `jabali domain catchall`
 
@@ -6060,6 +6095,14 @@ Strip TOTP, security keys and recovery codes from a user (CLI escape hatch when 
 jabali user 2fa-reset <email|username|user-id>
 ```
 
+#### `jabali user check-os-accounts`
+
+Check panel users against their server accounts without changing anything
+
+```
+jabali user check-os-accounts
+```
+
 #### `jabali user create`
 
 Create a new user (direct DB + Kratos; bypasses HTTP auth)
@@ -6080,7 +6123,7 @@ jabali user create [username] [flags]
 
 #### `jabali user delete`
 
-Delete a user — destructive: domains, databases, mailboxes, OS account, /home, all related rows.
+Delete a user — removes owned data and any server account created by the panel.
 
 ```
 jabali user delete <email|username|user-id> [flags]

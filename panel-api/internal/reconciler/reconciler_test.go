@@ -831,13 +831,13 @@ func (f *fakePHPPoolRepo) Update(ctx context.Context, p *models.PHPPool) error {
 	return nil
 }
 
-func (f *fakePHPPoolRepo) MergeVersionedIntoDefault(_ context.Context, def *models.PHPPool, versionedID, version string) error {
+func (f *fakePHPPoolRepo) MergeVersionedIntoDefault(_ context.Context, def *models.PHPPool, versionedID, version string) ([]string, []string, error) {
 	delete(f.pools, versionedID)
 	def.PHPVersion = version
 	def.Status = "pending"
 	def.LastError = nil
 	f.pools[def.ID] = def
-	return nil
+	return nil, nil, nil
 }
 
 func (f *fakePHPPoolRepo) Delete(ctx context.Context, id string) error {
@@ -2694,7 +2694,8 @@ func TestApplyPHPPool_CarriesIniOverrides(t *testing.T) {
 	p := applyCallParams(t, agent)
 	require.Equal(t, []map[string]string{{"name": "memory_limit", "value": "256M"}},
 		p["admin_values"], "sweep must carry the pool's php_admin_value overrides")
-	require.Equal(t, []map[string]string{{"name": "display_errors", "value": "On"}},
+	// Sent as the agent takes a flag: lowercase on/off (GH #2698).
+	require.Equal(t, []map[string]string{{"name": "display_errors", "value": "on"}},
 		p["admin_flags"], "sweep must carry the pool's php_admin_flag overrides")
 }
 

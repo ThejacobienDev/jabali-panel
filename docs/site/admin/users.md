@@ -23,6 +23,8 @@ Filters: by role, by package, by suspension state, by free-text search across em
 
 - **Edit** — opens [Edit User](./users-edit.md).
 - **Reset password** — generates a new password (shown once) and sets it for the panel login, the account's SSH and SFTP, and the stored password, the same way as a password set on **Edit**. If the server account can't be updated, the new password still works for the panel, and the dialog says SSH and SFTP keep the old one; reset again to retry.
+- **Reprovision** — on a user's page, creates the server account and home folder again using a new password. If a server account with that name already exists, reprovision stops with `os_account_exists` and the panel does not take the account over. A warning after user creation means the panel account was saved but server account setup failed; the warning includes the failure reason and links to this action.
+- PHP pool reconciliation requires the user's home folder. If the pool is marked **error** with a missing-home message, use **Reprovision** to restore the home before the next pool apply.
 - **Reset 2FA** — strips TOTP, security keys and recovery codes; the user keeps their password and passkeys, and can re-enrol on next login.
 - **Suspend** — sets `users.is_suspended=1`; the reconciler returns a "suspended" page on every vhost owned by the user. The user's mailboxes stop signing in: IMAP, POP3, SMTP submission, JMAP and webmail. Mail to them is still accepted and stored, so nothing is lost, and they can sign in again as soon as the user is unsuspended. Suspending and unsuspending both clear Stalwart's webmail login cache, so the change reaches webmail at once.
 - **Delete** — destructive; removes domains, databases, mailboxes, OS account, `/home/<user>`, and all related rows.
@@ -45,7 +47,7 @@ jabali user delete <email>
 
 Direct-DB path; bypasses the HTTP layer, runs from the panel host.
 
-Deleting a user now removes its Kratos identity as well as the DB row and OS account, so the username and email free up immediately and the same user can be recreated. To clear an identity orphaned by an older build (a delete that left the identity behind, so recreate failed with "username taken"):
+Deleting a user removes its Kratos identity and panel row. The panel removes the Linux account only when its UID is recorded as created by the panel; otherwise the server account stays in place. A username that already exists as a server account is refused during user creation. SSH/SFTP sync also skips server accounts the panel did not create. To clear an identity orphaned by an older build (a delete that left the identity behind, so recreate failed with "username taken"):
 
 ```bash
 jabali admin purge-orphan-identities                       # dry-run, lists orphans
